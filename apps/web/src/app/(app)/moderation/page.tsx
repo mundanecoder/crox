@@ -7,10 +7,14 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useCurrentCroxUser } from "@/hooks/current-crox-user-provider";
 import {
+  assignIssueRequestReviewer,
+  listIssueRequestReviewers,
   listIssueRequestReviewQueue,
   reviewIssueRequest,
+  type AssignedToFilter,
   type DuplicateCheckStatus,
   type IssueRequest,
+  type IssueRequestReviewer,
 } from "@/lib/crox-issue-requests";
 import { can } from "@/lib/crox-permissions";
 
@@ -28,13 +32,22 @@ export default function ModerationPage() {
   const [duplicateFilter, setDuplicateFilter] = useState<
     "all" | DuplicateCheckStatus
   >("all");
+  const [assignmentFilter, setAssignmentFilter] =
+    useState<AssignedToFilter>("all");
+  const [reviewers, setReviewers] = useState<IssueRequestReviewer[]>([]);
   const [reviewReasons, setReviewReasons] = useState<Record<string, string>>({});
   const [isLoadingQueue, setIsLoadingQueue] = useState(false);
+  const [isLoadingReviewers, setIsLoadingReviewers] = useState(false);
   const [actionId, setActionId] = useState<string | null>(null);
+  const [assignmentActionId, setAssignmentActionId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const canReview = can(user, "issue_request:review_issue_request");
+  const canAssign = can(user, "issue_request:assign_reviewer");
   const requests = requestPage.items;
+  const reviewerById = useMemo(() => {
+    return new Map(reviewers.map((reviewer) => [reviewer.id, reviewer]));
+  }, [reviewers]);
   const selectedRequest = useMemo(() => {
     return (
       requests.find((request) => request.id === selectedRequestId) ??
@@ -55,6 +68,7 @@ export default function ModerationPage() {
 
     try {
       const nextPage = await listIssueRequestReviewQueue(getToken, {
+        assignedTo: assignmentFilter,
         duplicateCheckStatus:
           duplicateFilter === "all" ? undefined : duplicateFilter,
         limit: requestPage.limit,
@@ -74,6 +88,7 @@ export default function ModerationPage() {
       setIsLoadingQueue(false);
     }
   }, [
+    assignmentFilter,
     canReview,
     duplicateFilter,
     getToken,
@@ -89,6 +104,56 @@ export default function ModerationPage() {
 
     return () => window.clearTimeout(timeoutId);
   }, [canReview, refreshQueue]);
+
+  useEffect(() => {
+    if (!canAssign) return;
+    let isCurrent = true;
+
+    async function loadReviewers() {
+      setIsLoadingReviewers(true);
+      try {
+        const nextReviewers = await listIssueRequestReviewers(getToken);
+        if (isCurrent) {
+          setReviewers(nextReviewers);
+        }
+      } catch {
+        if (isCurrent) {
+          setErrorMessage("Could not load reviewers.");
+        }
+      } finally {
+        if (isCurrent) {
+          setIsLoadingReviewers(false);
+        }
+      }
+    }
+
+    void loadReviewers();
+
+    return () => {
+      isCurrent = false;
+    };
+  }, [canAssign, getToken]);
+
+  async function assignReviewer(
+    issueRequestId: string,
+    assignedReviewerUserId: string | null,
+  ) {
+    setAssignmentActionId(issueRequestId);
+    setErrorMessage(null);
+
+    try {
+      await assignIssueRequestReviewer(
+        issueRequestId,
+        assignedReviewerUserId,
+        getToken,
+      );
+      await refreshQueue(requestPage.offset);
+    } catch {
+      setErrorMessage("Could not save reviewer assignment.");
+    } finally {
+      setAssignmentActionId(null);
+    }
+  }
 
   async function reviewRequest(
     issueRequestId: string,
@@ -168,7 +233,7 @@ export default function ModerationPage() {
                 ) : null}
               </div>
 
-              <div className="grid gap-3 border-b border-border/25 p-3 dark:border-white/8 lg:grid-cols-[minmax(16rem,1fr)_13rem_8rem]">
+              <div className="grid gap-3 border-b border-border/25 p-3 dark:border-white/8 md:grid-cols-2 xl:grid-cols-[minmax(16rem,1fr)_12rem_13rem_8rem]">
                 <label className="relative block">
                   <span className="sr-only">Search issue requests</span>
                   <Icon
@@ -185,6 +250,22 @@ export default function ModerationPage() {
                     placeholder="Search title, place, topic, or facts"
                     className="h-10 w-full rounded-lg bg-background pl-9 pr-3 text-sm outline-none ring-1 ring-border/30 transition placeholder:text-muted-foreground/70 focus:ring-brand"
                   />
+                </label>
+
+                <label>
+                  <span className="sr-only">Assignment filter</span>
+                  <select
+                    value={assignmentFilter}
+                    onChange={(event) => {
+                      setRequestPage((current) => ({ ...current, offset: 0 }));
+                      setAssignmentFilter(event.target.value as AssignedToFilter);
+                    }}
+                    className="h-10 w-full cursor-pointer rounded-lg bg-background px-3 text-xs font-bold outline-none ring-1 ring-border/30 transition focus:ring-brand"
+                  >
+                    <option value="all">All owners</option>
+                    <option value="me">Assigned to me</option>
+                    <option value="unassigned">Unassigned</option>
+                  </select>
                 </label>
 
                 <label>
@@ -230,21 +311,22 @@ export default function ModerationPage() {
 
               <div className="grid min-h-[30rem] lg:grid-cols-[minmax(0,1fr)_24rem]">
                 <div className="overflow-x-auto">
-                  <table className="min-w-[760px] table-fixed text-left text-sm">
+                  <table className="min-w-[880px] table-fixed text-left text-sm">
                     <thead className="border-b border-border/25 bg-muted/20 text-[11px] font-bold uppercase tracking-[0.12em] text-muted-foreground dark:border-white/8">
                       <tr>
-                        <th className="w-[38%] px-4 py-3">Issue</th>
-                        <th className="w-[18%] px-3 py-3">Place</th>
-                        <th className="w-[14%] px-3 py-3">Topic</th>
-                        <th className="w-[15%] px-3 py-3">Duplicate</th>
-                        <th className="w-[15%] px-3 py-3">Submitted</th>
+                        <th className="w-[32%] px-4 py-3">Issue</th>
+                        <th className="w-[16%] px-3 py-3">Place</th>
+                        <th className="w-[12%] px-3 py-3">Topic</th>
+                        <th className="w-[16%] px-3 py-3">Reviewer</th>
+                        <th className="w-[12%] px-3 py-3">Duplicate</th>
+                        <th className="w-[12%] px-3 py-3">Submitted</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border/20 dark:divide-white/8">
                       {!isLoadingQueue && requests.length === 0 ? (
                         <tr>
                           <td
-                            colSpan={5}
+                            colSpan={6}
                             className="px-4 py-8 text-center text-sm font-medium text-muted-foreground"
                           >
                             No submitted issue requests.
@@ -281,6 +363,11 @@ export default function ModerationPage() {
                                 {request.topic}
                               </span>
                             </td>
+                            <td className="px-3 py-3 text-xs font-semibold text-muted-foreground">
+                              <span className="line-clamp-2">
+                                {reviewerNameForRequest(request, reviewerById)}
+                              </span>
+                            </td>
                             <td className="px-3 py-3">
                               <DuplicateBadge status={request.duplicate_check_status} />
                             </td>
@@ -296,8 +383,17 @@ export default function ModerationPage() {
 
                 <IssueReviewPanel
                   actionId={actionId}
+                  assignmentActionId={assignmentActionId}
+                  canAssign={canAssign}
+                  isLoadingReviewers={isLoadingReviewers}
                   request={selectedRequest}
+                  reviewerById={reviewerById}
+                  reviewers={reviewers}
                   reviewReason={selectedRequest ? reviewReasons[selectedRequest.id] ?? "" : ""}
+                  onAssign={(assignedReviewerUserId) => {
+                    if (!selectedRequest) return;
+                    void assignReviewer(selectedRequest.id, assignedReviewerUserId);
+                  }}
                   onReasonChange={(value) => {
                     if (!selectedRequest) return;
                     setReviewReasons((current) => ({
@@ -362,14 +458,26 @@ function StatusPanel({ icon, title }: { icon: string; title: string }) {
 
 function IssueReviewPanel({
   actionId,
+  assignmentActionId,
+  canAssign,
+  isLoadingReviewers,
   request,
+  reviewerById,
+  reviewers,
   reviewReason,
+  onAssign,
   onReasonChange,
   onReview,
 }: {
   actionId: string | null;
+  assignmentActionId: string | null;
+  canAssign: boolean;
+  isLoadingReviewers: boolean;
   request: IssueRequest | null;
+  reviewerById: Map<string, IssueRequestReviewer>;
+  reviewers: IssueRequestReviewer[];
   reviewReason: string;
+  onAssign: (assignedReviewerUserId: string | null) => void;
   onReasonChange: (value: string) => void;
   onReview: (status: "approved" | "rejected") => void;
 }) {
@@ -385,6 +493,10 @@ function IssueReviewPanel({
   }
 
   const isActing = actionId === request.id;
+  const isAssigning = assignmentActionId === request.id;
+  const assignedReviewer = request.assigned_reviewer_user_id
+    ? reviewerById.get(request.assigned_reviewer_user_id)
+    : null;
 
   return (
     <aside className="border-t border-border/25 bg-background/45 p-4 dark:border-white/8 lg:border-l lg:border-t-0">
@@ -421,6 +533,41 @@ function IssueReviewPanel({
             Submitted {formatDate(request.created_at)}
           </p>
         </div>
+
+        <label className="block space-y-2 rounded-lg bg-muted/20 p-3 ring-1 ring-border/20 dark:ring-white/8">
+          <span className="flex items-center justify-between gap-2 text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+            Reviewer
+            {isAssigning ? (
+              <Icon
+                icon="material-symbols:progress-activity"
+                className="size-4 animate-spin text-brand"
+                aria-hidden="true"
+              />
+            ) : null}
+          </span>
+          <select
+            value={request.assigned_reviewer_user_id ?? "unassigned"}
+            disabled={!canAssign || isLoadingReviewers || isAssigning}
+            onChange={(event) => {
+              onAssign(
+                event.target.value === "unassigned" ? null : event.target.value,
+              );
+            }}
+            className="h-10 w-full cursor-pointer rounded-lg bg-background px-3 text-xs font-bold outline-none ring-1 ring-border/30 transition focus:ring-brand disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <option value="unassigned">Unassigned</option>
+            {request.assigned_reviewer_user_id && !assignedReviewer ? (
+              <option value={request.assigned_reviewer_user_id}>
+                Current reviewer
+              </option>
+            ) : null}
+            {reviewers.map((reviewer) => (
+              <option key={reviewer.id} value={reviewer.id}>
+                {reviewerLabel(reviewer)}
+              </option>
+            ))}
+          </select>
+        </label>
 
         {request.duplicate_check_status === "possible_duplicate" ? (
           <div className="rounded-lg bg-amber-500/10 p-3 text-xs leading-5 text-amber-700 ring-1 ring-amber-500/20 dark:text-amber-300">
@@ -514,4 +661,24 @@ function formatDate(value: string) {
     month: "short",
     year: "numeric",
   }).format(new Date(value));
+}
+
+function reviewerNameForRequest(
+  request: IssueRequest,
+  reviewerById: Map<string, IssueRequestReviewer>,
+) {
+  if (!request.assigned_reviewer_user_id) {
+    return "Unassigned";
+  }
+
+  const reviewer = reviewerById.get(request.assigned_reviewer_user_id);
+  if (!reviewer) {
+    return "Assigned reviewer";
+  }
+
+  return reviewerLabel(reviewer);
+}
+
+function reviewerLabel(reviewer: IssueRequestReviewer) {
+  return reviewer.display_name || reviewer.email || "Reviewer";
 }

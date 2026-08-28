@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
+from crox.audit_logs.repository import AuditLogRepository
 from crox.authz.context import ActorContext
 from crox.duplicates.bloom import (
     IssueDuplicateInput,
@@ -11,8 +12,14 @@ from crox.duplicates.bloom import (
 )
 from crox.issue_requests.models import DuplicateCheckStatus, IssueRequestStatus
 from crox.issue_requests.repository import IssueRequestRepository
-from crox.issue_requests.schemas import IssueRequestCreate, IssueRequestReview
+from crox.issue_requests.schemas import (
+    IssueRequestAssignment,
+    IssueRequestCreate,
+    IssueRequestReview,
+)
 from crox.issues.service import IssueService
+from crox.users.models import PlatformRole
+from crox.users.repository import UserRepository
 
 
 class IssueRequestService:
@@ -66,15 +73,72 @@ class IssueRequestService:
         *,
         limit: int,
         offset: int,
+        actor: ActorContext | None = None,
         search: str | None = None,
+        assigned_to: str = "all",
         duplicate_check_status: DuplicateCheckStatus | None = None,
     ):
+        assigned_to_user_id = actor.user_id if actor and assigned_to == "me" else None
         return self._repository.list_review_queue_page(
             limit=limit,
             offset=offset,
             search=search,
+            assigned_to_user_id=assigned_to_user_id,
+            only_unassigned=assigned_to == "unassigned",
             duplicate_check_status=duplicate_check_status,
         )
+
+    def assign_reviewer(
+        self,
+        *,
+        issue_request_id: str,
+        actor: ActorContext,
+        payload: IssueRequestAssignment,
+    ):
+        issue_request = self._repository.get_by_id(issue_request_id)
+        if issue_request is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Issue request not found.",
+            )
+
+        if issue_request.status != IssueRequestStatus.SUBMITTED:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Only submitted issue requests can be assigned.",
+            )
+
+        reviewer_id = payload.assigned_reviewer_user_id
+        if reviewer_id is not None:
+            reviewer = UserRepository(self._repository.db).get_by_id(reviewer_id)
+            if reviewer is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Reviewer not found.",
+                )
+            if reviewer.platform_role not in {PlatformRole.MODERATOR, PlatformRole.ADMIN}:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Reviewer must be a moderator or admin.",
+                )
+
+        previous_reviewer_id = issue_request.assigned_reviewer_user_id
+        issue_request.assigned_reviewer_user_id = reviewer_id
+        saved_request = self._repository.save(issue_request)
+        AuditLogRepository(self._repository.db).record(
+            event_type="issue_request.assignment_changed",
+            actor_user_id=actor.user_id,
+            target_user_id=reviewer_id,
+            metadata_json={
+                "issue_request_id": saved_request.id,
+                "old_assigned_reviewer_user_id": previous_reviewer_id,
+                "new_assigned_reviewer_user_id": reviewer_id,
+            },
+        )
+        return saved_request
+
+    def list_reviewers(self):
+        return UserRepository(self._repository.db).list_reviewers()
 
     def review(
         self,

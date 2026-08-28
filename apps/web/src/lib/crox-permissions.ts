@@ -6,6 +6,7 @@ export type CroxPermission =
   | "issue_request:view_own"
   | "issue_request:view_queue"
   | "issue_request:review_issue_request"
+  | "issue_request:assign_reviewer"
   | "moderation:view_queue"
   | "moderation:review_issue_request"
   | "admin:manage_roles"
@@ -39,6 +40,7 @@ const rolePermissions: Record<CroxPlatformRole, CroxPermission[]> = {
     "issue_request:view_own",
     "issue_request:view_queue",
     "issue_request:review_issue_request",
+    "issue_request:assign_reviewer",
     "moderation:view_queue",
     "moderation:review_issue_request",
   ],
@@ -48,6 +50,7 @@ const rolePermissions: Record<CroxPlatformRole, CroxPermission[]> = {
     "issue_request:view_own",
     "issue_request:view_queue",
     "issue_request:review_issue_request",
+    "issue_request:assign_reviewer",
     "moderation:view_queue",
     "moderation:review_issue_request",
     "admin:manage_roles",

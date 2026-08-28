@@ -15,7 +15,7 @@ class AlembicConfigTest(unittest.TestCase):
         config = Config("alembic.ini")
         script = ScriptDirectory.from_config(config)
 
-        self.assertEqual(script.get_heads(), ["20260827_0007"])
+        self.assertEqual(script.get_heads(), ["20260827_0008"])
 
     def test_initial_migration_creates_auth_foundation_tables(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -53,6 +53,7 @@ class AlembicConfigTest(unittest.TestCase):
             self.assertIn("duplicate_check_status", issue_request_columns)
             self.assertIn("duplicate_filter_bits", issue_request_columns)
             self.assertIn("possible_duplicate_issue_request_id", issue_request_columns)
+            self.assertIn("assigned_reviewer_user_id", issue_request_columns)
 
             issue_columns = {column["name"] for column in inspect(engine).get_columns("issues")}
             self.assertIn("source_issue_request_id", issue_columns)

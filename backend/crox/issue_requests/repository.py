@@ -76,6 +76,8 @@ class IssueRequestRepository:
         limit: int,
         offset: int,
         search: str | None = None,
+        assigned_to_user_id: str | None = None,
+        only_unassigned: bool = False,
         duplicate_check_status: DuplicateCheckStatus | None = None,
     ) -> tuple[list[IssueRequest], int]:
         query = select(IssueRequest).where(
@@ -104,6 +106,14 @@ class IssueRequestRepository:
             filters.append(
                 IssueRequest.duplicate_check_status == duplicate_check_status.value
             )
+
+        if assigned_to_user_id is not None:
+            filters.append(
+                IssueRequest.assigned_reviewer_user_id == assigned_to_user_id
+            )
+
+        if only_unassigned:
+            filters.append(IssueRequest.assigned_reviewer_user_id.is_(None))
 
         if filters:
             query = query.where(*filters)
