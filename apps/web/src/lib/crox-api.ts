@@ -1,0 +1,58 @@
+type GetClerkToken = () => Promise<string | null>;
+
+const API_ORIGIN = process.env.NEXT_PUBLIC_CROX_API_URL ?? "http://127.0.0.1:8000";
+
+type CroxApiFetchOptions = Omit<RequestInit, "headers"> & {
+  headers?: HeadersInit;
+  getToken: GetClerkToken;
+};
+
+export async function croxApiFetch(path: string, options: CroxApiFetchOptions) {
+  const token = await options.getToken();
+  const headers = new Headers(options.headers);
+
+  if (token) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+
+  if (!headers.has("Content-Type") && options.body) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  return fetch(new URL(path, API_ORIGIN), {
+    ...options,
+    headers,
+  });
+}
+
+export async function croxApiErrorMessage(
+  response: Response,
+  fallback = "Something went wrong. Try again.",
+) {
+  let detail: unknown;
+
+  try {
+    const body = await response.clone().json();
+    detail = body?.detail;
+  } catch {
+    detail = null;
+  }
+
+  if (response.status === 401) {
+    return "Your sign-in token could not be verified. Sign out, sign in again, and retry.";
+  }
+
+  if (response.status === 403) {
+    return "You do not have permission to do this.";
+  }
+
+  if (response.status === 422) {
+    return "Check the highlighted details and try again.";
+  }
+
+  if (typeof detail === "string" && detail.trim()) {
+    return detail;
+  }
+
+  return fallback;
+}

@@ -1,5 +1,8 @@
+import { ClerkProvider } from "@clerk/nextjs";
 import type { Metadata } from "next";
 import { Geist, Newsreader } from "next/font/google";
+import { CroxUserProvider } from "@/hooks/current-crox-user-provider";
+import "maplibre-gl/dist/maplibre-gl.css";
 import "./globals.css";
 
 const geist = Geist({
@@ -20,6 +23,27 @@ export const metadata: Metadata = {
     "Crox turns public issues into rooms for evidence, expert help, discussion, and accountable action.",
 };
 
+const themeInitScript = `
+(() => {
+  try {
+    const root = document.documentElement;
+    const brand = window.localStorage.getItem("crox-brand-theme");
+    const radius = window.localStorage.getItem("crox-radius-theme");
+    const mode = window.localStorage.getItem("crox-mode-theme");
+    const allowedBrands = new Set(["deep-teal", "red", "violet", "zinc", "sky", "purple", "emerald", "cyan"]);
+    const allowedRadii = new Set(["none", "sm", "md", "lg"]);
+
+    if (brand && allowedBrands.has(brand)) root.dataset.brand = brand;
+    if (radius && allowedRadii.has(radius)) root.dataset.radius = radius;
+
+    if (mode === "light" || mode === "dark") {
+      root.classList.toggle("dark", mode === "dark");
+      root.style.colorScheme = mode;
+    }
+  } catch {}
+})();
+`;
+
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
@@ -28,8 +52,13 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       style={{ colorScheme: "dark" }}
       suppressHydrationWarning
     >
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+      </head>
       <body className="flex min-h-full flex-col bg-background text-foreground">
-        {children}
+        <ClerkProvider>
+          <CroxUserProvider>{children}</CroxUserProvider>
+        </ClerkProvider>
       </body>
     </html>
   );

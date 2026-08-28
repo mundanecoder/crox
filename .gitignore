@@ -11,3 +11,8 @@ coverage
 
 *.log
 pnpm-debug.log*
+
+__pycache__/
+*.py[cod]
+backend/.data/
+backend/.venv/

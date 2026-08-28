@@ -1,0 +1,153 @@
+import ast
+import unittest
+from dataclasses import dataclass
+from pathlib import Path
+
+
+API_DIR = Path(__file__).resolve().parents[1] / "crox"
+HTTP_METHODS = frozenset({"get", "post", "put", "patch", "delete"})
+
+PUBLIC_ROUTES = frozenset(
+    {
+        ("main.py", "health"),
+        ("webhooks/router.py", "handle_clerk_webhook"),
+    }
+)
+
+AUTH_ONLY_ROUTES = frozenset(
+    {
+        ("users/router.py", "complete_onboarding"),
+        ("users/router.py", "get_me"),
+    }
+)
+
+PERMISSION_ROUTES = frozenset(
+    {
+        ("admin/router.py", "admin_ping"),
+        ("admin/router.py", "list_role_catalog"),
+        ("admin/router.py", "list_users"),
+        ("admin/router.py", "update_role_permissions"),
+        ("admin/router.py", "update_user_platform_role"),
+        ("issue_requests/router.py", "create_issue_request"),
+        ("issue_requests/router.py", "list_issue_request_review_queue"),
+        ("issue_requests/router.py", "list_my_issue_requests"),
+        ("issue_requests/router.py", "review_issue_request"),
+        ("issues/router.py", "get_issue"),
+        ("issues/router.py", "list_issues"),
+        ("moderation/router.py", "moderation_ping"),
+    }
+)
+
+AUTH_DEPENDENCIES = frozenset({"get_current_user", "get_actor_context"})
+PERMISSION_DEPENDENCIES = frozenset(
+    {"require_permission", "require_admin", "require_moderator"}
+)
+
+
+@dataclass(frozen=True)
+class RouteHandler:
+    file: str
+    name: str
+    lineno: int
+    dependency_names: frozenset[str]
+
+    @property
+    def key(self) -> tuple[str, str]:
+        return (self.file, self.name)
+
+
+def _is_route_decorator(node: ast.expr) -> bool:
+    if not isinstance(node, ast.Call):
+        return False
+    func = node.func
+    return (
+        isinstance(func, ast.Attribute)
+        and func.attr in HTTP_METHODS
+        and isinstance(func.value, ast.Name)
+        and func.value.id in {"app", "router"}
+    )
+
+
+def _depends_name(node: ast.expr) -> str | None:
+    if not isinstance(node, ast.Call):
+        return None
+    func = node.func
+    is_depends = (isinstance(func, ast.Name) and func.id == "Depends") or (
+        isinstance(func, ast.Attribute) and func.attr == "Depends"
+    )
+    if not is_depends or not node.args:
+        return None
+    target = node.args[0]
+    if isinstance(target, ast.Name):
+        return target.id
+    if (
+        isinstance(target, ast.Call)
+        and isinstance(target.func, ast.Name)
+        and target.func.id in PERMISSION_DEPENDENCIES
+    ):
+        return target.func.id
+    return None
+
+
+def _route_handlers() -> list[RouteHandler]:
+    handlers: list[RouteHandler] = []
+    for path in sorted(API_DIR.rglob("*.py")):
+        if path.name == "__init__.py":
+            continue
+        tree = ast.parse(path.read_text(), filename=str(path))
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            if not any(_is_route_decorator(dec) for dec in node.decorator_list):
+                continue
+
+            deps = set()
+            for default in (*node.args.defaults, *node.args.kw_defaults):
+                if default is None:
+                    continue
+                dep = _depends_name(default)
+                if dep:
+                    deps.add(dep)
+
+            handlers.append(
+                RouteHandler(
+                    file=path.relative_to(API_DIR).as_posix(),
+                    name=node.name,
+                    lineno=node.lineno,
+                    dependency_names=frozenset(deps),
+                )
+            )
+    return handlers
+
+
+class RouteAuthPolicyTest(unittest.TestCase):
+    def test_every_route_is_classified(self) -> None:
+        expected = PUBLIC_ROUTES | AUTH_ONLY_ROUTES | PERMISSION_ROUTES
+        found = {handler.key for handler in _route_handlers()}
+
+        self.assertEqual(found - expected, set())
+        self.assertEqual(expected - found, set())
+
+    def test_auth_only_routes_have_auth_dependency(self) -> None:
+        missing = [
+            handler
+            for handler in _route_handlers()
+            if handler.key in AUTH_ONLY_ROUTES
+            and not (handler.dependency_names & AUTH_DEPENDENCIES)
+        ]
+
+        self.assertEqual(missing, [])
+
+    def test_permission_routes_have_permission_dependency(self) -> None:
+        missing = [
+            handler
+            for handler in _route_handlers()
+            if handler.key in PERMISSION_ROUTES
+            and not (handler.dependency_names & PERMISSION_DEPENDENCIES)
+        ]
+
+        self.assertEqual(missing, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

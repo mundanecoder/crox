@@ -5,8 +5,12 @@
   "packageManager": "pnpm@10.12.4",
   "scripts": {
     "dev:web": "pnpm --dir apps/web dev",
+    "dev:api": "cd backend && uv run uvicorn crox.main:app --reload --host 127.0.0.1 --port 8000",
+    "test:api": "cd backend && uv run python -m unittest discover -s tests",
+    "test:web-auth": "node scripts/test-web-auth-routes.mjs",
     "build": "pnpm --dir apps/web build",
     "lint": "pnpm --dir apps/web lint",
-    "typecheck": "pnpm --dir apps/web exec tsc --noEmit"
+    "typecheck": "pnpm --dir apps/web exec tsc --noEmit",
+    "test:web-onboarding": "node scripts/test-web-onboarding-flow.mjs"
   }
 }
