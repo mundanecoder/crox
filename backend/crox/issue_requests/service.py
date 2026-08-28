@@ -67,12 +67,18 @@ class IssueRequestService:
         limit: int,
         offset: int,
         search: str | None = None,
+        topic: str | None = None,
+        scope: str | None = None,
+        created_after: datetime | None = None,
         duplicate_check_status: DuplicateCheckStatus | None = None,
     ):
         return self._repository.list_review_queue_page(
             limit=limit,
             offset=offset,
             search=search,
+            topic=topic,
+            scope=scope,
+            created_after=created_after,
             duplicate_check_status=duplicate_check_status,
         )
 
