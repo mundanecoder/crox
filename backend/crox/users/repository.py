@@ -19,6 +19,15 @@ class UserRepository:
     def list_all(self) -> list[User]:
         return list(self._db.scalars(select(User).order_by(User.email, User.created_at)))
 
+    def list_reviewers(self) -> list[User]:
+        return list(
+            self._db.scalars(
+                select(User)
+                .where(User.platform_role.in_([PlatformRole.MODERATOR.value, PlatformRole.ADMIN.value]))
+                .order_by(User.email, User.created_at)
+            )
+        )
+
     def list_page(
         self,
         *,

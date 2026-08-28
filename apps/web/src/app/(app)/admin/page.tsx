@@ -41,6 +41,7 @@ const permissionLabels: Record<string, string> = {
   "issue:create": "Create issue",
   "issue:view": "View issues",
   "issue_request:create": "Create issue request",
+  "issue_request:assign_reviewer": "Assign reviewer",
   "issue_request:review_issue_request": "Review issue request",
   "issue_request:view_own": "View own requests",
   "issue_request:view_queue": "View request queue",

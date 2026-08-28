@@ -1,9 +1,11 @@
 import { croxApiErrorMessage, croxApiFetch } from "@/lib/crox-api";
+import type { CroxPlatformRole } from "@/lib/crox-permissions";
 
 type GetToken = () => Promise<string | null>;
 
 export type IssueRequestStatus = "submitted" | "approved" | "rejected";
 export type DuplicateCheckStatus = "not_checked" | "clear" | "possible_duplicate";
+export type AssignedToFilter = "all" | "me" | "unassigned";
 
 export type IssueRequest = {
   id: string;
@@ -20,6 +22,7 @@ export type IssueRequest = {
   possible_duplicate_issue_request_id: string | null;
   status: IssueRequestStatus;
   reviewed_by_user_id: string | null;
+  assigned_reviewer_user_id: string | null;
   review_reason: string | null;
   reviewed_at: string | null;
   created_at: string;
@@ -34,6 +37,7 @@ export type IssueRequestPage = {
 };
 
 export type ReviewQueueParams = {
+  assignedTo?: AssignedToFilter;
   duplicateCheckStatus?: DuplicateCheckStatus;
   createdAfter?: string;
   limit?: number;
@@ -41,6 +45,13 @@ export type ReviewQueueParams = {
   search?: string;
   scope?: string;
   topic?: string;
+};
+
+export type IssueRequestReviewer = {
+  id: string;
+  email: string | null;
+  display_name: string | null;
+  platform_role: CroxPlatformRole;
 };
 
 export type IssueRequestCreatePayload = {
@@ -99,16 +110,8 @@ export async function listIssueRequestReviewQueue(
     searchParams.set("search", params.search.trim());
   }
 
-  if (params.topic?.trim()) {
-    searchParams.set("topic", params.topic.trim().toLowerCase());
-  }
-
-  if (params.scope?.trim()) {
-    searchParams.set("scope", params.scope.trim());
-  }
-
-  if (params.createdAfter) {
-    searchParams.set("created_after", params.createdAfter);
+  if (params.assignedTo && params.assignedTo !== "all") {
+    searchParams.set("assigned_to", params.assignedTo);
   }
 
   if (params.duplicateCheckStatus) {
@@ -126,6 +129,45 @@ export async function listIssueRequestReviewQueue(
   }
 
   return (await response.json()) as IssueRequestPage;
+}
+
+export async function listIssueRequestReviewers(getToken: GetToken) {
+  const response = await croxApiFetch("/api/v1/issue-requests/reviewers", {
+    getToken,
+  });
+
+  if (!response.ok) {
+    throw new Error(
+      await croxApiErrorMessage(response, "Reviewers could not be loaded."),
+    );
+  }
+
+  return (await response.json()) as IssueRequestReviewer[];
+}
+
+export async function assignIssueRequestReviewer(
+  issueRequestId: string,
+  assignedReviewerUserId: string | null,
+  getToken: GetToken,
+) {
+  const response = await croxApiFetch(
+    `/api/v1/issue-requests/${issueRequestId}/assignment`,
+    {
+      method: "PATCH",
+      getToken,
+      body: JSON.stringify({
+        assigned_reviewer_user_id: assignedReviewerUserId,
+      }),
+    },
+  );
+
+  if (!response.ok) {
+    throw new Error(
+      await croxApiErrorMessage(response, "Reviewer assignment could not be saved."),
+    );
+  }
+
+  return (await response.json()) as IssueRequest;
 }
 
 export async function reviewIssueRequest(

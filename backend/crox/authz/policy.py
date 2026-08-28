@@ -19,6 +19,7 @@ DEFAULT_ROLE_PERMISSIONS: dict[PlatformRole, frozenset[PermissionTuple]] = {
             (AuthzFeature.ISSUE_REQUEST, AuthzAction.VIEW_OWN),
             (AuthzFeature.ISSUE_REQUEST, AuthzAction.VIEW_QUEUE),
             (AuthzFeature.ISSUE_REQUEST, AuthzAction.REVIEW_ISSUE_REQUEST),
+            (AuthzFeature.ISSUE_REQUEST, AuthzAction.ASSIGN_REVIEWER),
             (AuthzFeature.MODERATION, AuthzAction.VIEW_QUEUE),
             (AuthzFeature.MODERATION, AuthzAction.REVIEW_ISSUE_REQUEST),
         }
@@ -30,6 +31,7 @@ DEFAULT_ROLE_PERMISSIONS: dict[PlatformRole, frozenset[PermissionTuple]] = {
             (AuthzFeature.ISSUE_REQUEST, AuthzAction.VIEW_OWN),
             (AuthzFeature.ISSUE_REQUEST, AuthzAction.VIEW_QUEUE),
             (AuthzFeature.ISSUE_REQUEST, AuthzAction.REVIEW_ISSUE_REQUEST),
+            (AuthzFeature.ISSUE_REQUEST, AuthzAction.ASSIGN_REVIEWER),
             (AuthzFeature.MODERATION, AuthzAction.VIEW_QUEUE),
             (AuthzFeature.MODERATION, AuthzAction.REVIEW_ISSUE_REQUEST),
             (AuthzFeature.ADMIN, AuthzAction.MANAGE_ROLES),

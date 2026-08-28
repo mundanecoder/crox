@@ -1,4 +1,4 @@
-from datetime import datetime
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
@@ -8,10 +8,12 @@ from crox.authz.dependencies import require_permission
 from crox.authz.features import AuthzAction, AuthzFeature
 from crox.core.database import get_db
 from crox.issue_requests.schemas import (
+    IssueRequestAssignment,
     IssueRequestCreate,
     IssueRequestPageResponse,
     IssueRequestResponse,
     IssueRequestReview,
+    IssueRequestReviewerResponse,
 )
 from crox.issue_requests.service import IssueRequestService
 from crox.issue_requests.models import DuplicateCheckStatus
@@ -46,14 +48,12 @@ def list_my_issue_requests(
 
 @router.get("/review-queue", response_model=IssueRequestPageResponse)
 def list_issue_request_review_queue(
-    _: ActorContext = Depends(
+    actor: ActorContext = Depends(
         require_permission(AuthzFeature.ISSUE_REQUEST, AuthzAction.VIEW_QUEUE)
     ),
     db: Session = Depends(get_db),
     search: str | None = Query(default=None, max_length=100),
-    topic: str | None = Query(default=None, max_length=80),
-    scope: str | None = Query(default=None, max_length=40),
-    created_after: datetime | None = None,
+    assigned_to: Literal["all", "me", "unassigned"] = "all",
     duplicate_check_status: DuplicateCheckStatus | None = None,
     limit: int = Query(default=25, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
@@ -61,10 +61,9 @@ def list_issue_request_review_queue(
     items, total = IssueRequestService(db).list_review_queue(
         limit=limit,
         offset=offset,
+        actor=actor,
         search=search,
-        topic=topic,
-        scope=scope,
-        created_after=created_after,
+        assigned_to=assigned_to,
         duplicate_check_status=duplicate_check_status,
     )
     return IssueRequestPageResponse(
@@ -72,6 +71,35 @@ def list_issue_request_review_queue(
         total=total,
         limit=limit,
         offset=offset,
+    )
+
+
+@router.get("/reviewers", response_model=list[IssueRequestReviewerResponse])
+def list_issue_request_reviewers(
+    _: ActorContext = Depends(
+        require_permission(AuthzFeature.ISSUE_REQUEST, AuthzAction.ASSIGN_REVIEWER)
+    ),
+    db: Session = Depends(get_db),
+) -> list[IssueRequestReviewerResponse]:
+    return [
+        IssueRequestReviewerResponse.model_validate(reviewer)
+        for reviewer in IssueRequestService(db).list_reviewers()
+    ]
+
+
+@router.patch("/{issue_request_id}/assignment", response_model=IssueRequestResponse)
+def assign_issue_request_reviewer(
+    issue_request_id: str,
+    payload: IssueRequestAssignment,
+    actor: ActorContext = Depends(
+        require_permission(AuthzFeature.ISSUE_REQUEST, AuthzAction.ASSIGN_REVIEWER)
+    ),
+    db: Session = Depends(get_db),
+):
+    return IssueRequestService(db).assign_reviewer(
+        issue_request_id=issue_request_id,
+        actor=actor,
+        payload=payload,
     )
 
 

@@ -3,6 +3,7 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from crox.issue_requests.models import DuplicateCheckStatus, IssueRequestStatus
+from crox.users.models import PlatformRole
 
 
 class IssueRequestCreate(BaseModel):
@@ -33,6 +34,7 @@ class IssueRequestResponse(BaseModel):
     possible_duplicate_issue_request_id: str | None
     status: IssueRequestStatus
     reviewed_by_user_id: str | None
+    assigned_reviewer_user_id: str | None
     review_reason: str | None
     reviewed_at: datetime | None
     created_at: datetime
@@ -57,3 +59,16 @@ class IssueRequestReview(BaseModel):
         if self.status == IssueRequestStatus.SUBMITTED:
             raise ValueError("Review status must be approved or rejected.")
         return self
+
+
+class IssueRequestAssignment(BaseModel):
+    assigned_reviewer_user_id: str | None = None
+
+
+class IssueRequestReviewerResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    email: str | None
+    display_name: str | None
+    platform_role: PlatformRole

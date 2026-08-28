@@ -1019,8 +1019,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(page["items"]), 1)
         self.assertEqual(page["items"][0]["duplicate_check_status"], "possible_duplicate")
 
-    async def test_moderator_review_queue_supports_topic_scope_and_age_filters(self) -> None:
-        now = datetime.now(UTC)
+    async def test_moderator_can_assign_issue_request_reviewer(self) -> None:
         session_factory = self.app.state.db_session_factory
         with session_factory() as db:
             normal_user = UserRepository(db).create_clerk_user(
@@ -1028,63 +1027,182 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 email="citizen@example.com",
                 display_name="Crox Citizen",
             )
-            UserRepository(db).create_clerk_user(
+            reviewer = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
                 platform_role=PlatformRole.MODERATOR,
             )
-            db.add_all(
-                [
-                    IssueRequest(
-                        creator_user_id=normal_user.id,
-                        title="Recent locality water request",
-                        description="Water contamination reported this week.",
-                        topic="water",
-                        scope="Locality",
-                        location="Bengaluru, Karnataka",
-                        evidence_note="",
-                        created_at=now - timedelta(days=3),
-                    ),
-                    IssueRequest(
-                        creator_user_id=normal_user.id,
-                        title="Old locality water request",
-                        description="Older water complaint should be filtered out.",
-                        topic="water",
-                        scope="Locality",
-                        location="Bengaluru, Karnataka",
-                        evidence_note="",
-                        created_at=now - timedelta(days=45),
-                    ),
-                    IssueRequest(
-                        creator_user_id=normal_user.id,
-                        title="Recent district education request",
-                        description="Different topic and scope should be filtered out.",
-                        topic="education",
-                        scope="District",
-                        location="Barpeta, Assam",
-                        evidence_note="",
-                        created_at=now - timedelta(days=2),
-                    ),
-                ]
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Needs assignment",
+                description="This request needs a clear queue owner.",
+                topic="education",
+                scope="District",
+                location="Barpeta, Assam",
+                evidence_note="",
             )
+            db.add(issue_request)
             db.commit()
+            request_id = issue_request.id
+            reviewer_id = reviewer.id
 
-        response = await self.client.get(
-            "/api/v1/issue-requests/review-queue",
-            params={
-                "topic": "water",
-                "scope": "Locality",
-                "created_after": (now - timedelta(days=30)).isoformat(),
-            },
+        response = await self.client.patch(
+            f"/api/v1/issue-requests/{request_id}/assignment",
+            json={"assigned_reviewer_user_id": reviewer_id},
             headers={"Authorization": "Bearer moderator"},
         )
 
         self.assertEqual(response.status_code, 200)
-        page = response.json()
-        self.assertEqual(page["total"], 1)
-        self.assertEqual(len(page["items"]), 1)
-        self.assertEqual(page["items"][0]["title"], "Recent locality water request")
+        body = response.json()
+        self.assertEqual(body["assigned_reviewer_user_id"], reviewer_id)
+
+    async def test_normal_user_cannot_assign_issue_request_reviewer(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            reviewer = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Normal user assignment attempt",
+                description="Normal users should not be able to assign reviewers.",
+                topic="education",
+                scope="District",
+                location="Barpeta, Assam",
+                evidence_note="",
+            )
+            db.add(issue_request)
+            db.commit()
+            request_id = issue_request.id
+            reviewer_id = reviewer.id
+
+        response = await self.client.patch(
+            f"/api/v1/issue-requests/{request_id}/assignment",
+            json={"assigned_reviewer_user_id": reviewer_id},
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(response.status_code, 403)
+
+    async def test_moderator_review_queue_supports_assigned_to_filter(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            reviewer = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            assigned_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Assigned to current reviewer",
+                description="This request should appear in my assigned queue.",
+                topic="water",
+                scope="Locality",
+                location="Bengaluru, Karnataka",
+                evidence_note="",
+                assigned_reviewer_user_id=reviewer.id,
+            )
+            unassigned_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Unassigned request",
+                description="This request should appear only in unassigned queue.",
+                topic="roads",
+                scope="District",
+                location="Guwahati, Assam",
+                evidence_note="",
+            )
+            db.add_all([assigned_request, unassigned_request])
+            db.commit()
+
+        my_response = await self.client.get(
+            "/api/v1/issue-requests/review-queue",
+            params={"assigned_to": "me"},
+            headers={"Authorization": "Bearer moderator"},
+        )
+        unassigned_response = await self.client.get(
+            "/api/v1/issue-requests/review-queue",
+            params={"assigned_to": "unassigned"},
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(my_response.status_code, 200)
+        self.assertEqual(unassigned_response.status_code, 200)
+        self.assertEqual(my_response.json()["total"], 1)
+        self.assertEqual(
+            my_response.json()["items"][0]["title"],
+            "Assigned to current reviewer",
+        )
+        self.assertEqual(unassigned_response.json()["total"], 1)
+        self.assertEqual(
+            unassigned_response.json()["items"][0]["title"],
+            "Unassigned request",
+        )
+
+    async def test_issue_request_assignment_writes_audit_event(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            reviewer = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Audit assignment",
+                description="Assignment changes must be auditable.",
+                topic="health",
+                scope="District",
+                location="Barpeta, Assam",
+                evidence_note="",
+            )
+            db.add(issue_request)
+            db.commit()
+            request_id = issue_request.id
+            reviewer_id = reviewer.id
+
+        response = await self.client.patch(
+            f"/api/v1/issue-requests/{request_id}/assignment",
+            json={"assigned_reviewer_user_id": reviewer_id},
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        with session_factory() as db:
+            event = db.scalar(
+                select(AuditLog).where(
+                    AuditLog.event_type == "issue_request.assignment_changed"
+                )
+            )
+            self.assertIsNotNone(event)
+            assert event is not None
+            self.assertEqual(event.target_user_id, reviewer_id)
+            self.assertEqual(event.metadata_json["issue_request_id"], request_id)
+            self.assertIsNone(event.metadata_json["old_assigned_reviewer_user_id"])
+            self.assertEqual(
+                event.metadata_json["new_assigned_reviewer_user_id"],
+                reviewer_id,
+            )
 
     async def test_moderator_can_reject_issue_request_with_reason(self) -> None:
         session_factory = self.app.state.db_session_factory

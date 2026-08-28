@@ -78,9 +78,8 @@ class IssueRequestRepository:
         limit: int,
         offset: int,
         search: str | None = None,
-        topic: str | None = None,
-        scope: str | None = None,
-        created_after: datetime | None = None,
+        assigned_to_user_id: str | None = None,
+        only_unassigned: bool = False,
         duplicate_check_status: DuplicateCheckStatus | None = None,
     ) -> tuple[list[IssueRequest], int]:
         query = select(IssueRequest).where(
@@ -110,16 +109,13 @@ class IssueRequestRepository:
                 IssueRequest.duplicate_check_status == duplicate_check_status.value
             )
 
-        normalized_topic = topic.strip().lower() if topic else ""
-        if normalized_topic:
-            filters.append(func.lower(IssueRequest.topic) == normalized_topic)
+        if assigned_to_user_id is not None:
+            filters.append(
+                IssueRequest.assigned_reviewer_user_id == assigned_to_user_id
+            )
 
-        normalized_scope = scope.strip().lower() if scope else ""
-        if normalized_scope:
-            filters.append(func.lower(IssueRequest.scope) == normalized_scope)
-
-        if created_after is not None:
-            filters.append(IssueRequest.created_at >= created_after)
+        if only_unassigned:
+            filters.append(IssueRequest.assigned_reviewer_user_id.is_(None))
 
         if filters:
             query = query.where(*filters)
