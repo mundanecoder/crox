@@ -3,15 +3,15 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --brand: oklch(66.5% 0.1804 47.04);
-  --brand-foreground: oklch(75.77% 0.159 55.91);
+  --brand: #115e59;
+  --brand-foreground: #5eead4;
   --background: oklch(97.65% 0.001 17.18);
   --foreground: oklch(0.141 0.005 285.823);
   --card: oklch(1 0 0);
   --card-foreground: oklch(0.141 0.005 285.823);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.141 0.005 285.823);
-  --primary: oklch(66.5% 0.1804 47.04);
+  --primary: #115e59;
   --primary-foreground: oklch(0.985 0 0);
   --secondary: oklch(0.967 0.001 286.375);
   --secondary-foreground: oklch(0.21 0.006 285.885);
@@ -106,8 +106,8 @@
 }
 
 .dark {
-  --brand: oklch(83.6% 0.1177 66.87);
-  --brand-foreground: oklch(75.77% 0.159 55.91);
+  --brand: #2dd4bf;
+  --brand-foreground: #5eead4;
   --background: oklch(0.141 0.005 285.823);
   --foreground: oklch(0.985 0 0);
   --card: oklch(0.141 0.005 285.823);
@@ -138,10 +138,10 @@
   --shadow-strong: #00000088;
 }
 
-[data-brand="orange"] {
-  --brand: oklch(66.5% 0.1804 47.04);
-  --brand-foreground: oklch(75.77% 0.159 55.91);
-  --primary: oklch(66.5% 0.1804 47.04);
+[data-brand="deep-teal"] {
+  --brand: #115e59;
+  --brand-foreground: #5eead4;
+  --primary: #115e59;
 }
 
 [data-brand="red"] {
@@ -184,10 +184,6 @@
   --brand: oklch(71.5% 0.143 215.221);
   --brand-foreground: oklch(78.9% 0.154 211.53);
   --primary: oklch(71.5% 0.143 215.221);
-}
-
-.dark[data-brand] {
-  --primary: oklch(0.985 0 0);
 }
 
 [data-radius="none"] {
@@ -246,7 +242,19 @@ h2 {
 }
 
 a {
+  cursor: pointer;
   text-underline-offset: 4px;
+}
+
+button:not(:disabled),
+[role="button"]:not([aria-disabled="true"]),
+summary {
+  cursor: pointer;
+}
+
+button:disabled,
+[aria-disabled="true"] {
+  cursor: not-allowed;
 }
 
 html {
@@ -305,6 +313,83 @@ html {
   will-change: transform;
 }
 
+.crox-map-marker {
+  width: 2.1rem;
+  height: 2.1rem;
+  border: 2px solid var(--marker-color);
+  border-radius: 999px;
+  background:
+    radial-gradient(circle, var(--marker-color) 0 22%, transparent 24%),
+    color-mix(in oklch, var(--background) 86%, transparent);
+  box-shadow:
+    0 0 0 0 color-mix(in oklch, var(--marker-color) 45%, transparent),
+    0 0 26px color-mix(in oklch, var(--marker-color) 32%, transparent);
+  cursor: pointer;
+  animation: map-marker-pulse 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.crox-request-map-marker {
+  width: 2rem;
+  height: 2rem;
+  border: 3px solid var(--background);
+  border-radius: 999px;
+  background: var(--brand);
+  box-shadow:
+    0 0 0 2px color-mix(in oklch, var(--brand) 72%, transparent),
+    0 14px 30px var(--shadow-strong);
+  cursor: grab;
+}
+
+.crox-map-popup .maplibregl-popup-content {
+  border-radius: 1rem;
+  border: 1px solid color-mix(in oklch, var(--border) 55%, transparent);
+  background: color-mix(in oklch, var(--popover) 94%, transparent);
+  color: var(--popover-foreground);
+  box-shadow: 0 24px 60px var(--shadow-strong);
+  padding: 0;
+  backdrop-filter: blur(18px);
+}
+
+.crox-map-popup .maplibregl-popup-tip {
+  border-top-color: color-mix(in oklch, var(--popover) 94%, transparent);
+}
+
+.crox-map-popup-card {
+  width: 15rem;
+  padding: 0.85rem;
+}
+
+.crox-map-popup-topic {
+  color: var(--brand);
+  font-size: 0.65rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.crox-map-popup-title {
+  margin-top: 0.4rem;
+  font-size: 0.85rem;
+  font-weight: 800;
+  line-height: 1.25;
+}
+
+.crox-map-popup-meta {
+  margin-top: 0.45rem;
+  color: var(--muted-foreground);
+  font-size: 0.72rem;
+  font-weight: 650;
+  line-height: 1.45;
+}
+
+.maplibregl-ctrl-bottom-right {
+  opacity: 0.72;
+}
+
+.maplibregl-ctrl button {
+  color: var(--foreground);
+}
+
 @keyframes issue-screen-float {
   0%,
   100% {
@@ -357,11 +442,33 @@ html {
   }
 }
 
+@keyframes map-marker-pulse {
+  0% {
+    box-shadow:
+      0 0 0 0 color-mix(in oklch, var(--marker-color) 42%, transparent),
+      0 0 26px color-mix(in oklch, var(--marker-color) 26%, transparent);
+  }
+  70% {
+    box-shadow:
+      0 0 0 16px color-mix(in oklch, var(--marker-color) 0%, transparent),
+      0 0 26px color-mix(in oklch, var(--marker-color) 26%, transparent);
+  }
+  100% {
+    box-shadow:
+      0 0 0 0 color-mix(in oklch, var(--marker-color) 0%, transparent),
+      0 0 26px color-mix(in oklch, var(--marker-color) 26%, transparent);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .issue-screen-motion,
   .issue-screen-sheen,
   .faq-topic-enter,
   .ambient-issue-chip {
+    animation: none;
+  }
+
+  .crox-map-marker {
     animation: none;
   }
 }

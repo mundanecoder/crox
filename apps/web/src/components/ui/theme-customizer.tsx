@@ -9,9 +9,9 @@ import { Button } from "./button";
 
 const brandThemes = [
   {
-    id: "orange",
-    label: "Orange",
-    color: "oklch(66.5% 0.1804 47.04)",
+    id: "deep-teal",
+    label: "Deep teal",
+    color: "#115E59",
   },
   {
     id: "red",
@@ -61,6 +61,36 @@ type BrandTheme = (typeof brandThemes)[number]["id"];
 type RadiusTheme = (typeof radiusOptions)[number]["id"];
 type Mode = "light" | "dark";
 
+function isBrandTheme(value: string | null): value is BrandTheme {
+  return brandThemes.some((theme) => theme.id === value);
+}
+
+function isRadiusTheme(value: string | null): value is RadiusTheme {
+  return radiusOptions.some((option) => option.id === value);
+}
+
+function isMode(value: string | null): value is Mode {
+  return value === "light" || value === "dark";
+}
+
+function getSavedBrand() {
+  if (typeof window === "undefined") return "deep-teal";
+  const savedBrand = window.localStorage.getItem("crox-brand-theme");
+  return isBrandTheme(savedBrand) ? savedBrand : "deep-teal";
+}
+
+function getSavedRadius() {
+  if (typeof window === "undefined") return "md";
+  const savedRadius = window.localStorage.getItem("crox-radius-theme");
+  return isRadiusTheme(savedRadius) ? savedRadius : "md";
+}
+
+function getSavedMode() {
+  if (typeof window === "undefined") return "dark";
+  const savedMode = window.localStorage.getItem("crox-mode-theme");
+  return isMode(savedMode) ? savedMode : "dark";
+}
+
 export function ThemeCustomizer({
   isOpen,
   onClose,
@@ -68,9 +98,9 @@ export function ThemeCustomizer({
   isOpen: boolean;
   onClose: () => void;
 }) {
-  const [brand, setBrand] = useState<BrandTheme>("orange");
-  const [radius, setRadius] = useState<RadiusTheme>("md");
-  const [mode, setMode] = useState<Mode>("dark");
+  const [brand, setBrand] = useState<BrandTheme>(getSavedBrand);
+  const [radius, setRadius] = useState<RadiusTheme>(getSavedRadius);
+  const [mode, setMode] = useState<Mode>(getSavedMode);
 
   const randomTargets = useMemo(
     () => ({
@@ -79,30 +109,6 @@ export function ThemeCustomizer({
     }),
     [],
   );
-
-  useEffect(() => {
-    const timeout = window.setTimeout(() => {
-      const savedBrand = window.localStorage.getItem("crox-brand-theme") as
-        | BrandTheme
-        | null;
-      const savedRadius = window.localStorage.getItem("crox-radius-theme") as
-        | RadiusTheme
-        | null;
-      const savedMode = window.localStorage.getItem("crox-mode-theme") as
-        | Mode
-        | null;
-
-      const nextBrand = savedBrand || "orange";
-      const nextRadius = savedRadius || "md";
-      const nextMode = savedMode || "dark";
-
-      setBrand(nextBrand);
-      setRadius(nextRadius);
-      setMode(nextMode);
-    }, 0);
-
-    return () => window.clearTimeout(timeout);
-  }, []);
 
   useEffect(() => {
     const root = document.documentElement;

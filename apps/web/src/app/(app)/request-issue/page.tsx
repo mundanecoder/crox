@@ -1,0 +1,372 @@
+"use client";
+
+import { useAuth } from "@clerk/nextjs";
+import { Icon } from "@iconify/react";
+import Link from "next/link";
+import { FormEvent, type ReactNode, type Ref, useEffect, useRef, useState } from "react";
+
+import { IssueAttachmentControls } from "@/components/app/issue-attachment-controls";
+import {
+  IssueLocationPicker,
+  type IssueCoordinates,
+} from "@/components/app/issue-location-picker";
+import { Button } from "@/components/ui/button";
+import {
+  createIssueRequest,
+  listMyIssueRequests,
+  type IssueRequest,
+} from "@/lib/crox-issue-requests";
+import { cn } from "@/lib/utils";
+
+const issueTypes = ["Floods", "Education", "Health", "Water", "Exams", "Governance", "Roads"];
+const scopes = ["Locality", "District", "State", "India-wide"];
+
+export default function RequestIssuePage() {
+  const { getToken } = useAuth();
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
+  const locationSectionRef = useRef<HTMLElement | null>(null);
+  const evidenceSectionRef = useRef<HTMLElement | null>(null);
+  const reviewSectionRef = useRef<HTMLDivElement | null>(null);
+  const [issueRequests, setIssueRequests] = useState<IssueRequest[]>([]);
+  const [selectedTopic, setSelectedTopic] = useState(getInitialTopic);
+  const [selectedScope, setSelectedScope] = useState("District");
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [location, setLocation] = useState("");
+  const [coordinates, setCoordinates] = useState<IssueCoordinates | null>(null);
+  const [evidenceNote, setEvidenceNote] = useState("");
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    const searchParams = new URLSearchParams(window.location.search);
+    const step = searchParams.get("step");
+    window.requestAnimationFrame(() => {
+      if (step === "location") {
+        locationSectionRef.current?.scrollIntoView({ block: "center" });
+        return;
+      }
+
+      if (step === "evidence") {
+        evidenceSectionRef.current?.scrollIntoView({ block: "center" });
+        return;
+      }
+
+      if (step === "review") {
+        reviewSectionRef.current?.scrollIntoView({ block: "center" });
+        return;
+      }
+
+      if (step === "describe") titleInputRef.current?.focus();
+    });
+  }, []);
+
+  async function refreshMine() {
+    try {
+      setIssueRequests(await listMyIssueRequests(getToken));
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : "Could not load your issue requests.",
+      );
+    }
+  }
+
+  useEffect(() => {
+    let isCancelled = false;
+
+    async function loadMine() {
+      try {
+        const mine = await listMyIssueRequests(getToken);
+        if (isCancelled) return;
+        setIssueRequests(mine);
+      } catch {
+        if (isCancelled) return;
+        setErrorMessage("Could not load your issue requests.");
+      }
+    }
+
+    void loadMine();
+    return () => {
+      isCancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function submitRequest(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setErrorMessage(null);
+    setStatusMessage(null);
+
+    if (title.trim().length < 8) {
+      setErrorMessage("Add a clearer issue title.");
+      return;
+    }
+
+    if (description.trim().length < 20) {
+      setErrorMessage("Add a few more facts for moderators.");
+      return;
+    }
+
+    if (location.trim().length < 2) {
+      setErrorMessage("Add the place name.");
+      return;
+    }
+
+    if (!coordinates) {
+      setErrorMessage("Choose the issue location on the map.");
+      return;
+    }
+
+    setIsSubmitting(true);
+
+    try {
+      await createIssueRequest(
+        {
+          title: title.trim(),
+          description: description.trim(),
+          topic: selectedTopic.toLowerCase(),
+          scope: selectedScope,
+          location: location.trim(),
+          latitude: Number(coordinates.latitude.toFixed(6)),
+          longitude: Number(coordinates.longitude.toFixed(6)),
+          evidence_note: evidenceNote.trim(),
+        },
+        getToken,
+      );
+      setTitle("");
+      setDescription("");
+      setLocation("");
+      setCoordinates(null);
+      setEvidenceNote("");
+      setStatusMessage("Submitted for moderator review.");
+      await refreshMine();
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : "Could not submit this issue request.",
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  return (
+    <>
+      <header className="sticky top-0 z-20 border-b border-border/35 bg-background/88 px-4 py-4 backdrop-blur-xl dark:border-white/8">
+        <p className="text-xs font-bold uppercase tracking-[0.18em] text-brand">Request issue</p>
+        <h1 className="mt-1 font-serif text-2xl font-semibold">Start with facts, not noise.</h1>
+      </header>
+
+      <form className="space-y-5 px-4 py-5" onSubmit={submitRequest}>
+        <section className="rounded-3xl bg-muted/20 p-4 ring-1 ring-border/20 dark:ring-white/8">
+          <h2 className="text-sm font-bold">What should moderators review?</h2>
+          <div className="mt-4 space-y-4">
+            <label className="block space-y-2">
+              <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">Issue title</span>
+              <input
+                ref={titleInputRef}
+                value={title}
+                onChange={(event) => setTitle(event.target.value)}
+                placeholder="Example: Scholarship payments delayed for six months"
+                className="h-12 w-full rounded-2xl bg-background px-4 text-sm font-semibold outline-none ring-1 ring-border/30 focus:ring-brand"
+              />
+            </label>
+            <label className="block space-y-2">
+              <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">Short description</span>
+              <textarea
+                value={description}
+                onChange={(event) => setDescription(event.target.value)}
+                rows={5}
+                placeholder="Explain who is affected, where it is happening, what proof exists, and why it needs public review."
+                className="w-full resize-none rounded-2xl bg-background px-4 py-3 text-sm leading-6 outline-none ring-1 ring-border/30 focus:ring-brand"
+              />
+            </label>
+          </div>
+        </section>
+
+        <section className="grid gap-4 md:grid-cols-2">
+          <Panel title="Topic">
+            <div className="flex flex-wrap gap-2">
+              {issueTypes.map((type) => (
+                <button
+                  key={type}
+                  type="button"
+                  onClick={() => setSelectedTopic(type)}
+                  className={cn(
+                    "rounded-full px-3 py-2 text-xs font-bold transition",
+                    selectedTopic === type
+                      ? "bg-brand text-primary-foreground"
+                      : "bg-background ring-1 ring-border/25 hover:bg-muted/45",
+                  )}
+                >
+                  {type}
+                </button>
+              ))}
+            </div>
+          </Panel>
+
+          <Panel title="Scope">
+            <div className="flex flex-wrap gap-2">
+              {scopes.map((scope) => (
+                <button
+                  key={scope}
+                  type="button"
+                  onClick={() => setSelectedScope(scope)}
+                  className={cn(
+                    "rounded-full px-3 py-2 text-xs font-bold transition",
+                    selectedScope === scope
+                      ? "bg-brand text-primary-foreground"
+                      : "bg-background ring-1 ring-border/25 hover:bg-muted/45",
+                  )}
+                >
+                  {scope}
+                </button>
+              ))}
+            </div>
+          </Panel>
+        </section>
+
+        <section className="grid gap-4">
+          <Panel title="Location" ref={locationSectionRef}>
+            <div className="space-y-3">
+              <label className="block space-y-2">
+                <span className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                  <Icon icon="material-symbols:location-on-rounded" className="size-3.5 text-brand" aria-hidden="true" />
+                  Place name
+                </span>
+                <input
+                  value={location}
+                  onChange={(event) => setLocation(event.target.value)}
+                  placeholder="Barpeta, Assam"
+                  className="h-12 w-full rounded-2xl bg-background px-4 text-sm font-semibold outline-none ring-1 ring-border/30 focus:ring-brand"
+                />
+              </label>
+              <IssueLocationPicker
+                value={coordinates}
+                onChange={setCoordinates}
+              />
+            </div>
+          </Panel>
+
+          <Panel title="Evidence" ref={evidenceSectionRef}>
+            <label className="block space-y-2">
+              <span className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                <Icon icon="material-symbols:image-search-rounded" className="size-3.5 text-brand" aria-hidden="true" />
+                Evidence note
+              </span>
+              <textarea
+                value={evidenceNote}
+                onChange={(event) => setEvidenceNote(event.target.value)}
+                rows={4}
+                placeholder="Add links, document names, photo details, or where evidence can be verified."
+                className="w-full resize-none rounded-2xl bg-background px-4 py-3 text-sm leading-6 outline-none ring-1 ring-border/30 focus:ring-brand"
+              />
+            </label>
+            <IssueAttachmentControls />
+          </Panel>
+        </section>
+
+        <section className="rounded-3xl bg-brand/10 p-4 ring-1 ring-brand/15">
+          <div className="flex items-start gap-3">
+            <Icon icon="material-symbols:verified-user-rounded" className="mt-0.5 size-5 shrink-0 text-brand" aria-hidden="true" />
+            <p className="text-sm leading-6 text-muted-foreground">
+              Requests are not public immediately. Moderators check duplicate rooms, evidence quality, scope, public value, and fake-issue challenges before approval.
+            </p>
+          </div>
+        </section>
+
+        <div ref={reviewSectionRef} className="space-y-3">
+          {errorMessage ? (
+            <p className="rounded-2xl bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">
+              {errorMessage}
+            </p>
+          ) : null}
+          {statusMessage ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-brand/10 px-4 py-3 text-sm font-semibold text-brand">
+              <span>{statusMessage}</span>
+              <Link href="/requests" className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs hover:bg-brand/10">
+                Track request
+                <Icon icon="material-symbols:arrow-forward-rounded" className="size-3.5" aria-hidden="true" />
+              </Link>
+            </div>
+          ) : null}
+
+          <Button
+            className="w-full bg-brand text-primary-foreground hover:bg-brand/90"
+            disabled={isSubmitting}
+          >
+            {isSubmitting ? "Submitting..." : "Submit for review"}
+            <Icon icon="material-symbols:send-rounded" className="size-4" aria-hidden="true" />
+          </Button>
+        </div>
+      </form>
+
+      <section className="space-y-3 px-4 pb-28">
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="text-sm font-bold">My requests</h2>
+          <Link href="/requests" className="text-xs font-bold text-brand hover:underline">
+            View tracker
+          </Link>
+        </div>
+        {issueRequests.length === 0 ? (
+          <p className="rounded-3xl bg-muted/20 p-4 text-sm text-muted-foreground ring-1 ring-border/20 dark:ring-white/8">
+            Your submitted requests will appear here.
+          </p>
+        ) : (
+          issueRequests.map((request) => (
+            <article
+              key={request.id}
+              className="rounded-3xl bg-muted/20 p-4 ring-1 ring-border/20 dark:ring-white/8"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-black">{request.title}</h3>
+                <span className="rounded-full bg-brand/10 px-2.5 py-1 text-[10px] font-black uppercase tracking-[0.12em] text-brand">
+                  {request.status}
+                </span>
+              </div>
+              <p className="mt-2 text-sm leading-6 text-muted-foreground">
+                {request.description}
+              </p>
+              {request.review_reason ? (
+                <p className="mt-3 rounded-2xl bg-background/70 p-3 text-xs font-semibold text-muted-foreground">
+                  Decision reason: {request.review_reason}
+                </p>
+              ) : null}
+            </article>
+          ))
+        )}
+      </section>
+    </>
+  );
+}
+
+function getInitialTopic() {
+  if (typeof window === "undefined") return "Education";
+
+  const topic = new URLSearchParams(window.location.search).get("topic");
+  return (
+    issueTypes.find((issueType) => issueType.toLowerCase() === topic?.toLowerCase()) ??
+    "Education"
+  );
+}
+
+const Panel = ({
+  title,
+  children,
+  ref,
+}: {
+  title: string;
+  children: ReactNode;
+  ref?: Ref<HTMLElement>;
+}) => {
+  return (
+    <section ref={ref} className="rounded-3xl bg-muted/20 p-4 ring-1 ring-border/20 dark:ring-white/8">
+      <h2 className="mb-4 text-sm font-bold">{title}</h2>
+      {children}
+    </section>
+  );
+};

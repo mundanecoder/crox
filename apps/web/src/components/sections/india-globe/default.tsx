@@ -243,9 +243,8 @@ function seededUnit(index: number) {
 
 export function IndiaGlobe() {
   const globeRef = useRef<GlobeMethods | undefined>(undefined);
-  const globeWrapRef = useRef<HTMLDivElement | null>(null);
   const [hovered, setHovered] = useState<StateMarker | null>(null);
-  const [globeWidth, setGlobeWidth] = useState(620);
+  const [globeWidth, setGlobeWidth] = useState(760);
   const [stateFeatures, setStateFeatures] = useState<IndiaStateFeature[]>([]);
 
   const globeMaterial = useMemo(
@@ -347,27 +346,28 @@ export function IndiaGlobe() {
   }, []);
 
   useEffect(() => {
-    const node = globeWrapRef.current;
-
-    if (!node) {
-      return;
-    }
-
     const updateWidth = () => {
-      const compact = node.clientWidth < 640;
-      const scale = compact ? 0.92 : 0.78;
-      const minWidth = compact ? 300 : 340;
-      const maxWidth = compact ? 430 : 720;
+      const viewportWidth = window.innerWidth;
+      const compact = viewportWidth < 640;
+      const scale = compact ? 1.08 : 0.52;
+      const minWidth = compact ? 340 : 680;
+      const maxWidth = compact ? 470 : 860;
 
-      setGlobeWidth(Math.min(Math.max(node.clientWidth * scale, minWidth), maxWidth));
+      setGlobeWidth(Math.min(Math.max(viewportWidth * scale, minWidth), maxWidth));
     };
 
-    updateWidth();
+    const firstFrame = window.requestAnimationFrame(updateWidth);
+    const secondFrame = window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(updateWidth);
+    });
 
-    const observer = new ResizeObserver(updateWidth);
-    observer.observe(node);
+    window.addEventListener("resize", updateWidth);
 
-    return () => observer.disconnect();
+    return () => {
+      window.cancelAnimationFrame(firstFrame);
+      window.cancelAnimationFrame(secondFrame);
+      window.removeEventListener("resize", updateWidth);
+    };
   }, []);
 
   const handleGlobeReady = useCallback(() => {
@@ -397,7 +397,7 @@ export function IndiaGlobe() {
   }, [globeWidth, stateFeatures.length]);
 
   const isCompact = globeWidth < 500;
-  const globeHeight = isCompact ? 330 : 560;
+  const globeHeight = isCompact ? 360 : 640;
   const getFeatureName = useCallback((feature: object) =>
     ((feature as IndiaStateFeature).properties.STNAME_SH ??
       (feature as IndiaStateFeature).properties.STNAME ??
@@ -464,7 +464,7 @@ export function IndiaGlobe() {
   }, [getFeatureIssue, getFeatureName, stateFeatures]);
 
   return (
-    <div className="animate-appear pointer-events-auto relative -mb-14 mt-0 h-[330px] w-full max-w-none opacity-0 delay-500 sm:-mb-28 sm:-mt-4 sm:h-[560px] sm:w-screen md:-mt-6 md:h-[640px]">
+    <div className="animate-appear pointer-events-auto relative -mb-14 mt-0 h-[360px] w-full max-w-none opacity-0 delay-500 sm:-mb-28 sm:-mt-4 sm:h-[640px] sm:w-screen md:-mt-6 md:h-[720px]">
       <div
         className="pointer-events-none absolute left-1/2 top-8 h-64 w-[min(84vw,840px)] -translate-x-1/2 rounded-full opacity-45 blur-3xl [mask-image:radial-gradient(ellipse_at_center,black_0%,black_38%,transparent_70%)] sm:top-10 sm:h-80 md:h-96"
         style={{
@@ -472,13 +472,9 @@ export function IndiaGlobe() {
             "radial-gradient(ellipse at center, color-mix(in oklch, var(--foreground) 9%, transparent) 0%, color-mix(in oklch, var(--brand) 6%, transparent) 38%, transparent 72%)",
         }}
       />
-      <div className="pointer-events-none absolute left-1/2 top-20 h-px w-[min(70vw,680px)] -translate-x-1/2 bg-linear-to-r from-transparent via-brand/25 to-transparent sm:top-28" />
       <div className="absolute left-1/2 top-16 h-36 w-56 -translate-x-1/2 rounded-full bg-white/6 blur-3xl sm:top-24 sm:h-48 sm:w-72" />
       <div className="absolute inset-x-0 bottom-0 z-10 h-24 bg-linear-to-b from-transparent to-background sm:h-40" />
-      <div
-        ref={globeWrapRef}
-        className="relative mx-auto flex h-full w-full items-center justify-center overflow-visible sm:w-screen"
-      >
+      <div className="relative mx-auto flex h-full w-full items-center justify-center overflow-visible sm:w-screen">
         <Globe
           ref={globeRef}
           width={globeWidth}

@@ -1,0 +1,25 @@
+[project]
+name = "crox-backend"
+version = "0.1.0"
+description = "FastAPI backend for Crox."
+requires-python = ">=3.12"
+dependencies = [
+  "alembic>=1.17.0",
+  "clerk-backend-api>=3.3.0",
+  "fastapi>=0.104.0",
+  "httpx>=0.28.0",
+  "pydantic>=2.0.0",
+  "psycopg[binary]>=3.2.0",
+  "sqlalchemy>=2.0.0",
+  "svix>=1.76.0",
+  "uvicorn[standard]>=0.30.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
