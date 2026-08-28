@@ -35,9 +35,12 @@ export type IssueRequestPage = {
 
 export type ReviewQueueParams = {
   duplicateCheckStatus?: DuplicateCheckStatus;
+  createdAfter?: string;
   limit?: number;
   offset?: number;
   search?: string;
+  scope?: string;
+  topic?: string;
 };
 
 export type IssueRequestCreatePayload = {
@@ -94,6 +97,18 @@ export async function listIssueRequestReviewQueue(
 
   if (params.search?.trim()) {
     searchParams.set("search", params.search.trim());
+  }
+
+  if (params.topic?.trim()) {
+    searchParams.set("topic", params.topic.trim().toLowerCase());
+  }
+
+  if (params.scope?.trim()) {
+    searchParams.set("scope", params.scope.trim());
+  }
+
+  if (params.createdAfter) {
+    searchParams.set("created_after", params.createdAfter);
   }
 
   if (params.duplicateCheckStatus) {

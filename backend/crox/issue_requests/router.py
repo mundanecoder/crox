@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
@@ -49,6 +51,9 @@ def list_issue_request_review_queue(
     ),
     db: Session = Depends(get_db),
     search: str | None = Query(default=None, max_length=100),
+    topic: str | None = Query(default=None, max_length=80),
+    scope: str | None = Query(default=None, max_length=40),
+    created_after: datetime | None = None,
     duplicate_check_status: DuplicateCheckStatus | None = None,
     limit: int = Query(default=25, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
@@ -57,6 +62,9 @@ def list_issue_request_review_queue(
         limit=limit,
         offset=offset,
         search=search,
+        topic=topic,
+        scope=scope,
+        created_after=created_after,
         duplicate_check_status=duplicate_check_status,
     )
     return IssueRequestPageResponse(

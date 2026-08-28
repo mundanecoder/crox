@@ -14,6 +14,27 @@ import {
 } from "@/lib/crox-issue-requests";
 import { can } from "@/lib/crox-permissions";
 
+const issueTopics = [
+  "Floods",
+  "Education",
+  "Health",
+  "Water",
+  "Exams",
+  "Governance",
+  "Roads",
+];
+
+const issueScopes = ["Locality", "District", "State", "India-wide"];
+
+const ageFilters = [
+  { value: "all", label: "All ages", days: null },
+  { value: "today", label: "Today", days: 1 },
+  { value: "7d", label: "Last 7 days", days: 7 },
+  { value: "30d", label: "Last 30 days", days: 30 },
+] as const;
+
+type AgeFilter = (typeof ageFilters)[number]["value"];
+
 export default function ModerationPage() {
   const { getToken } = useAuth();
   const { user, isLoading: isUserLoading } = useCurrentCroxUser();
@@ -28,6 +49,9 @@ export default function ModerationPage() {
   const [duplicateFilter, setDuplicateFilter] = useState<
     "all" | DuplicateCheckStatus
   >("all");
+  const [topicFilter, setTopicFilter] = useState("all");
+  const [scopeFilter, setScopeFilter] = useState("all");
+  const [ageFilter, setAgeFilter] = useState<AgeFilter>("all");
   const [reviewReasons, setReviewReasons] = useState<Record<string, string>>({});
   const [isLoadingQueue, setIsLoadingQueue] = useState(false);
   const [actionId, setActionId] = useState<string | null>(null);
@@ -57,9 +81,12 @@ export default function ModerationPage() {
       const nextPage = await listIssueRequestReviewQueue(getToken, {
         duplicateCheckStatus:
           duplicateFilter === "all" ? undefined : duplicateFilter,
+        createdAfter: createdAfterForAgeFilter(ageFilter),
         limit: requestPage.limit,
         offset: nextOffset,
         search: queueSearch,
+        scope: scopeFilter === "all" ? undefined : scopeFilter,
+        topic: topicFilter === "all" ? undefined : topicFilter,
       });
       setRequestPage(nextPage);
       setSelectedRequestId((current) => {
@@ -75,10 +102,13 @@ export default function ModerationPage() {
     }
   }, [
     canReview,
+    ageFilter,
     duplicateFilter,
     getToken,
     queueSearch,
     requestPage.limit,
+    scopeFilter,
+    topicFilter,
   ]);
 
   useEffect(() => {
@@ -168,7 +198,7 @@ export default function ModerationPage() {
                 ) : null}
               </div>
 
-              <div className="grid gap-3 border-b border-border/25 p-3 dark:border-white/8 lg:grid-cols-[minmax(16rem,1fr)_13rem_8rem]">
+              <div className="grid gap-3 border-b border-border/25 p-3 dark:border-white/8 md:grid-cols-2 xl:grid-cols-[minmax(18rem,1fr)_9rem_9rem_13rem_10rem_8rem]">
                 <label className="relative block">
                   <span className="sr-only">Search issue requests</span>
                   <Icon
@@ -188,6 +218,44 @@ export default function ModerationPage() {
                 </label>
 
                 <label>
+                  <span className="sr-only">Topic filter</span>
+                  <select
+                    value={topicFilter}
+                    onChange={(event) => {
+                      setRequestPage((current) => ({ ...current, offset: 0 }));
+                      setTopicFilter(event.target.value);
+                    }}
+                    className="h-10 w-full cursor-pointer rounded-lg bg-background px-3 text-xs font-bold outline-none ring-1 ring-border/30 transition focus:ring-brand"
+                  >
+                    <option value="all">All topics</option>
+                    {issueTopics.map((topic) => (
+                      <option key={topic} value={topic}>
+                        {topic}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label>
+                  <span className="sr-only">Scope filter</span>
+                  <select
+                    value={scopeFilter}
+                    onChange={(event) => {
+                      setRequestPage((current) => ({ ...current, offset: 0 }));
+                      setScopeFilter(event.target.value);
+                    }}
+                    className="h-10 w-full cursor-pointer rounded-lg bg-background px-3 text-xs font-bold outline-none ring-1 ring-border/30 transition focus:ring-brand"
+                  >
+                    <option value="all">All scopes</option>
+                    {issueScopes.map((scope) => (
+                      <option key={scope} value={scope}>
+                        {scope}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label>
                   <span className="sr-only">Duplicate filter</span>
                   <select
                     value={duplicateFilter}
@@ -203,6 +271,24 @@ export default function ModerationPage() {
                     <option value="clear">Clear</option>
                     <option value="possible_duplicate">Possible duplicate</option>
                     <option value="not_checked">Not checked</option>
+                  </select>
+                </label>
+
+                <label>
+                  <span className="sr-only">Age filter</span>
+                  <select
+                    value={ageFilter}
+                    onChange={(event) => {
+                      setRequestPage((current) => ({ ...current, offset: 0 }));
+                      setAgeFilter(event.target.value as AgeFilter);
+                    }}
+                    className="h-10 w-full cursor-pointer rounded-lg bg-background px-3 text-xs font-bold outline-none ring-1 ring-border/30 transition focus:ring-brand"
+                  >
+                    {ageFilters.map((filter) => (
+                      <option key={filter.value} value={filter.value}>
+                        {filter.label}
+                      </option>
+                    ))}
                   </select>
                 </label>
 
@@ -514,4 +600,15 @@ function formatDate(value: string) {
     month: "short",
     year: "numeric",
   }).format(new Date(value));
+}
+
+function createdAfterForAgeFilter(ageFilter: AgeFilter) {
+  const selectedAge = ageFilters.find((filter) => filter.value === ageFilter);
+  if (!selectedAge?.days) {
+    return undefined;
+  }
+
+  const createdAfter = new Date();
+  createdAfter.setDate(createdAfter.getDate() - selectedAge.days);
+  return createdAfter.toISOString();
 }
