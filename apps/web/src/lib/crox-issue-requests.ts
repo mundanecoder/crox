@@ -39,9 +39,12 @@ export type IssueRequestPage = {
 export type ReviewQueueParams = {
   assignedTo?: AssignedToFilter;
   duplicateCheckStatus?: DuplicateCheckStatus;
+  createdAfter?: string;
   limit?: number;
   offset?: number;
   search?: string;
+  scope?: string;
+  topic?: string;
 };
 
 export type IssueRequestReviewer = {

@@ -18,6 +18,27 @@ import {
 } from "@/lib/crox-issue-requests";
 import { can } from "@/lib/crox-permissions";
 
+const issueTopics = [
+  "Floods",
+  "Education",
+  "Health",
+  "Water",
+  "Exams",
+  "Governance",
+  "Roads",
+];
+
+const issueScopes = ["Locality", "District", "State", "India-wide"];
+
+const ageFilters = [
+  { value: "all", label: "All ages", days: null },
+  { value: "today", label: "Today", days: 1 },
+  { value: "7d", label: "Last 7 days", days: 7 },
+  { value: "30d", label: "Last 30 days", days: 30 },
+] as const;
+
+type AgeFilter = (typeof ageFilters)[number]["value"];
+
 export default function ModerationPage() {
   const { getToken } = useAuth();
   const { user, isLoading: isUserLoading } = useCurrentCroxUser();
@@ -71,9 +92,12 @@ export default function ModerationPage() {
         assignedTo: assignmentFilter,
         duplicateCheckStatus:
           duplicateFilter === "all" ? undefined : duplicateFilter,
+        createdAfter: createdAfterForAgeFilter(ageFilter),
         limit: requestPage.limit,
         offset: nextOffset,
         search: queueSearch,
+        scope: scopeFilter === "all" ? undefined : scopeFilter,
+        topic: topicFilter === "all" ? undefined : topicFilter,
       });
       setRequestPage(nextPage);
       setSelectedRequestId((current) => {
@@ -90,10 +114,13 @@ export default function ModerationPage() {
   }, [
     assignmentFilter,
     canReview,
+    ageFilter,
     duplicateFilter,
     getToken,
     queueSearch,
     requestPage.limit,
+    scopeFilter,
+    topicFilter,
   ]);
 
   useEffect(() => {
@@ -284,6 +311,24 @@ export default function ModerationPage() {
                     <option value="clear">Clear</option>
                     <option value="possible_duplicate">Possible duplicate</option>
                     <option value="not_checked">Not checked</option>
+                  </select>
+                </label>
+
+                <label>
+                  <span className="sr-only">Age filter</span>
+                  <select
+                    value={ageFilter}
+                    onChange={(event) => {
+                      setRequestPage((current) => ({ ...current, offset: 0 }));
+                      setAgeFilter(event.target.value as AgeFilter);
+                    }}
+                    className="h-10 w-full cursor-pointer rounded-lg bg-background px-3 text-xs font-bold outline-none ring-1 ring-border/30 transition focus:ring-brand"
+                  >
+                    {ageFilters.map((filter) => (
+                      <option key={filter.value} value={filter.value}>
+                        {filter.label}
+                      </option>
+                    ))}
                   </select>
                 </label>
 
