@@ -17,6 +17,7 @@ export type CroxUser = {
   clerk_user_id: string;
   email: string | null;
   display_name: string | null;
+  avatar_url: string | null;
   username: string | null;
   state: string | null;
   district: string | null;

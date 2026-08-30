@@ -10,6 +10,7 @@ from crox.authz import models as authz_models  # noqa: F401
 from crox.audit_logs import models as audit_log_models  # noqa: F401
 from crox.issue_requests import models as issue_request_models  # noqa: F401
 from crox.issues import models as issue_models  # noqa: F401
+from crox.news import models as news_models  # noqa: F401
 from crox.users import models as user_models  # noqa: F401
 
 config = context.config

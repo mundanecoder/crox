@@ -1,4 +1,13 @@
-import { croxApiErrorMessage, croxApiFetch } from "@/lib/crox-api";
+import {
+  croxApiErrorMessage,
+  croxApiFetch,
+  croxPublicApiFetch,
+} from "@/lib/crox-api";
+import type {
+  IssueComment as IssueRoomComment,
+  IssueRoom,
+  IssueStatus,
+} from "@/lib/crox-data";
 
 type GetToken = () => Promise<string | null>;
 
@@ -6,6 +15,10 @@ export type Issue = {
   id: string;
   source_issue_request_id: string | null;
   creator_user_id: string;
+  creator_display_name: string;
+  creator_handle: string;
+  creator_avatar_url: string | null;
+  creator_profile_is_public: boolean;
   approved_by_user_id: string | null;
   slug: string;
   title: string;
@@ -16,9 +29,147 @@ export type Issue = {
   latitude: number | null;
   longitude: number | null;
   evidence_note: string;
+  show_creator_name: boolean;
+  approved_help_types: string[];
+  help_assignments: IssueHelpAssignment[];
+  primary_image_file_name: string | null;
+  primary_image_content_type: string | null;
+  primary_image_url: string | null;
+  evidence_count: number;
+  evidence_files: Array<{
+    id: string;
+    attachment_type: "image" | "video" | "audio" | "document" | "other";
+    file_name: string;
+    content_type: string;
+    size_bytes: number;
+    support_count: number;
+    url: string | null;
+    created_at: string;
+  }>;
+  comment_count: number;
+  comments: PublicIssueComment[];
+  challenge_count: number;
+  challenges: PublicIssueChallenge[];
+  activity_items: PublicIssueActivity[];
+  watcher_count: number;
+  affected_count: number;
   status: "open" | "resolved" | "archived";
   created_at: string;
   updated_at: string;
+};
+
+export type PublicIssueActivity = {
+  event_type:
+    | "room_opened"
+    | "evidence_approved"
+    | "comment_approved"
+    | "challenge_accepted"
+    | "watch_added"
+    | "affected_marked";
+  label: string;
+  subject: string | null;
+  actor_display_name: string | null;
+  occurred_at: string;
+};
+
+export type IssueCommentStatus = "pending_review" | "visible" | "rejected" | "hidden";
+export type IssueChallengeStatus = "pending_review" | "accepted" | "rejected";
+export type IssueHelpApplicationStatus = "pending_review" | "approved" | "rejected";
+
+export type IssueHelpAssignment = {
+  help_type: string;
+  user_id: string;
+  display_name: string;
+  handle: string;
+  status: "active" | "removed";
+};
+
+export type IssueHelpApplication = {
+  id: string;
+  issue_id: string;
+  issue_slug: string;
+  issue_title: string;
+  applicant_user_id: string;
+  applicant_display_name: string;
+  applicant_handle: string;
+  help_type: string;
+  note: string;
+  credential_note: string;
+  status: IssueHelpApplicationStatus;
+  reviewed_by_user_id: string | null;
+  review_reason: string | null;
+  reviewed_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type PublicIssueChallenge = {
+  id: string;
+  issue_id: string;
+  issue_slug: string;
+  issue_title: string;
+  challenger_user_id: string;
+  challenger_display_name: string;
+  challenger_handle: string;
+  reason: string;
+  details: string;
+  evidence_note: string;
+  status: IssueChallengeStatus;
+  reviewed_by_user_id: string | null;
+  review_reason: string | null;
+  reviewed_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type PublicIssueComment = {
+  id: string;
+  issue_id: string;
+  issue_slug: string;
+  issue_title: string;
+  author_user_id: string;
+  author_display_name: string;
+  author_handle: string;
+  author_avatar_url: string | null;
+  author_role: string;
+  parent_comment_id: string | null;
+  body: string;
+  status: IssueCommentStatus;
+  support_count: number;
+  review_reason: string | null;
+  created_at: string;
+  updated_at: string;
+  replies: PublicIssueComment[];
+};
+
+export type IssueCommentPage = {
+  items: PublicIssueComment[];
+  total: number;
+  limit: number;
+  offset: number;
+};
+
+export type IssueChallengePage = {
+  items: PublicIssueChallenge[];
+  total: number;
+  limit: number;
+  offset: number;
+};
+
+export type IssueHelpApplicationPage = {
+  items: IssueHelpApplication[];
+  total: number;
+  limit: number;
+  offset: number;
+};
+
+export type PublicIssueEvidence = Issue["evidence_files"][number];
+
+export type IssueEngagement = {
+  watcher_count: number;
+  affected_count: number;
+  is_watching: boolean;
+  is_affected: boolean;
 };
 
 export async function listIssues(getToken: GetToken) {
@@ -31,4 +182,495 @@ export async function listIssues(getToken: GetToken) {
   }
 
   return (await response.json()) as Issue[];
+}
+
+export async function listPublicIssues() {
+  const response = await croxPublicApiFetch("/api/v1/issues", {
+    cache: "no-store",
+  });
+
+  if (!response.ok) {
+    throw new Error(await croxApiErrorMessage(response, "Issues could not be loaded."));
+  }
+
+  return (await response.json()) as Issue[];
+}
+
+export async function getIssueBySlug(slug: string) {
+  const response = await croxPublicApiFetch(`/api/v1/issues/${slug}`, {
+    cache: "no-store",
+  });
+
+  if (!response.ok) {
+    throw new Error(await croxApiErrorMessage(response, "Issue could not be loaded."));
+  }
+
+  return (await response.json()) as Issue;
+}
+
+export async function getIssueEngagement(slug: string, getToken: GetToken) {
+  const response = await croxApiFetch(`/api/v1/issues/${slug}/engagement`, {
+    getToken,
+  });
+
+  if (!response.ok) {
+    throw new Error(
+      await croxApiErrorMessage(response, "Room status could not be loaded."),
+    );
+  }
+
+  return (await response.json()) as IssueEngagement;
+}
+
+export async function createIssueComment(
+  slug: string,
+  payload: { body: string; parent_comment_id?: string | null },
+  getToken: GetToken,
+) {
+  const response = await croxApiFetch(`/api/v1/issues/${slug}/comments`, {
+    method: "POST",
+    getToken,
+    body: JSON.stringify(payload),
+  });
+
+  if (!response.ok) {
+    throw new Error(
+      await croxApiErrorMessage(response, "Comment could not be submitted."),
+    );
+  }
+
+  return (await response.json()) as PublicIssueComment;
+}
+
+export async function createIssueChallenge(
+  slug: string,
+  payload: { reason: string; details: string; evidence_note: string },
+  getToken: GetToken,
+) {
+  const response = await croxApiFetch(`/api/v1/issues/${slug}/challenges`, {
+    method: "POST",
+    getToken,
+    body: JSON.stringify(payload),
+  });
+
+  if (!response.ok) {
+    throw new Error(
+      await croxApiErrorMessage(response, "Challenge could not be submitted."),
+    );
+  }
+
+  return (await response.json()) as PublicIssueChallenge;
+}
+
+export async function createIssueHelpApplication(
+  slug: string,
+  payload: { help_type: string; note: string; credential_note: string },
+  getToken: GetToken,
+) {
+  const response = await croxApiFetch(`/api/v1/issues/${slug}/help-applications`, {
+    method: "POST",
+    getToken,
+    body: JSON.stringify(payload),
+  });
+
+  if (!response.ok) {
+    throw new Error(
+      await croxApiErrorMessage(response, "Help offer could not be submitted."),
+    );
+  }
+
+  return (await response.json()) as IssueHelpApplication;
+}
+
+export async function listIssueHelpApplicationReviewQueue(
+  getToken: GetToken,
+  params: { limit?: number; offset?: number } = {},
+) {
+  const searchParams = new URLSearchParams();
+  searchParams.set("limit", String(params.limit ?? 25));
+  searchParams.set("offset", String(params.offset ?? 0));
+
+  const response = await croxApiFetch(
+    `/api/v1/issues/help-applications/review-queue?${searchParams}`,
+    {
+      getToken,
+    },
+  );
+
+  if (!response.ok) {
+    throw new Error(
+      await croxApiErrorMessage(response, "Help offer queue could not be loaded."),
+    );
+  }
+
+  return (await response.json()) as IssueHelpApplicationPage;
+}
+
+export async function reviewIssueHelpApplication(
+  applicationId: string,
+  payload: {
+    status: Exclude<IssueHelpApplicationStatus, "pending_review">;
+    review_reason: string;
+  },
+  getToken: GetToken,
+) {
+  const response = await croxApiFetch(
+    `/api/v1/issues/help-applications/${applicationId}/review`,
+    {
+      method: "PATCH",
+      getToken,
+      body: JSON.stringify(payload),
+    },
+  );
+
+  if (!response.ok) {
+    throw new Error(
+      await croxApiErrorMessage(response, "Help offer review could not be saved."),
+    );
+  }
+
+  return (await response.json()) as IssueHelpApplication;
+}
+
+export async function listIssueChallengeReviewQueue(
+  getToken: GetToken,
+  params: { limit?: number; offset?: number } = {},
+) {
+  const searchParams = new URLSearchParams();
+  searchParams.set("limit", String(params.limit ?? 25));
+  searchParams.set("offset", String(params.offset ?? 0));
+
+  const response = await croxApiFetch(
+    `/api/v1/issues/challenges/review-queue?${searchParams}`,
+    {
+      getToken,
+    },
+  );
+
+  if (!response.ok) {
+    throw new Error(
+      await croxApiErrorMessage(response, "Challenge queue could not be loaded."),
+    );
+  }
+
+  return (await response.json()) as IssueChallengePage;
+}
+
+export async function reviewIssueChallenge(
+  challengeId: string,
+  payload: {
+    status: Exclude<IssueChallengeStatus, "pending_review">;
+    review_reason: string;
+  },
+  getToken: GetToken,
+) {
+  const response = await croxApiFetch(
+    `/api/v1/issues/challenges/${challengeId}/review`,
+    {
+      method: "PATCH",
+      getToken,
+      body: JSON.stringify(payload),
+    },
+  );
+
+  if (!response.ok) {
+    throw new Error(
+      await croxApiErrorMessage(response, "Challenge review could not be saved."),
+    );
+  }
+
+  return (await response.json()) as PublicIssueChallenge;
+}
+
+export async function listIssueCommentReviewQueue(
+  getToken: GetToken,
+  params: { limit?: number; offset?: number } = {},
+) {
+  const searchParams = new URLSearchParams();
+  searchParams.set("limit", String(params.limit ?? 25));
+  searchParams.set("offset", String(params.offset ?? 0));
+
+  const response = await croxApiFetch(
+    `/api/v1/issues/comments/review-queue?${searchParams}`,
+    {
+      getToken,
+    },
+  );
+
+  if (!response.ok) {
+    throw new Error(
+      await croxApiErrorMessage(response, "Comment queue could not be loaded."),
+    );
+  }
+
+  return (await response.json()) as IssueCommentPage;
+}
+
+export async function reviewIssueComment(
+  commentId: string,
+  payload: {
+    status: Exclude<IssueCommentStatus, "pending_review">;
+    review_reason: string;
+  },
+  getToken: GetToken,
+) {
+  const response = await croxApiFetch(
+    `/api/v1/issues/comments/${commentId}/review`,
+    {
+      method: "PATCH",
+      getToken,
+      body: JSON.stringify(payload),
+    },
+  );
+
+  if (!response.ok) {
+    throw new Error(
+      await croxApiErrorMessage(response, "Comment review could not be saved."),
+    );
+  }
+
+  return (await response.json()) as PublicIssueComment;
+}
+
+export async function setIssueCommentSupport(
+  commentId: string,
+  isSupporting: boolean,
+  getToken: GetToken,
+) {
+  const response = await croxApiFetch(`/api/v1/issues/comments/${commentId}/support`, {
+    method: isSupporting ? "POST" : "DELETE",
+    getToken,
+  });
+
+  if (!response.ok) {
+    throw new Error(
+      await croxApiErrorMessage(response, "Comment support could not be updated."),
+    );
+  }
+
+  return (await response.json()) as PublicIssueComment;
+}
+
+export async function setIssueEvidenceSupport(
+  attachmentId: string,
+  isSupporting: boolean,
+  getToken: GetToken,
+) {
+  const response = await croxApiFetch(`/api/v1/issues/evidence/${attachmentId}/support`, {
+    method: isSupporting ? "POST" : "DELETE",
+    getToken,
+  });
+
+  if (!response.ok) {
+    throw new Error(
+      await croxApiErrorMessage(response, "Evidence support could not be updated."),
+    );
+  }
+
+  return (await response.json()) as PublicIssueEvidence;
+}
+
+export async function setIssueWatching(
+  slug: string,
+  isWatching: boolean,
+  getToken: GetToken,
+) {
+  const response = await croxApiFetch(`/api/v1/issues/${slug}/watch`, {
+    method: isWatching ? "POST" : "DELETE",
+    getToken,
+  });
+
+  if (!response.ok) {
+    throw new Error(
+      await croxApiErrorMessage(response, "Room watch status could not be updated."),
+    );
+  }
+
+  return (await response.json()) as Issue;
+}
+
+export async function setIssueAffected(
+  slug: string,
+  isAffected: boolean,
+  getToken: GetToken,
+) {
+  const response = await croxApiFetch(`/api/v1/issues/${slug}/affected`, {
+    method: isAffected ? "POST" : "DELETE",
+    getToken,
+  });
+
+  if (!response.ok) {
+    throw new Error(
+      await croxApiErrorMessage(response, "Affected status could not be updated."),
+    );
+  }
+
+  return (await response.json()) as Issue;
+}
+
+export function issueToRoom(issue: Issue): IssueRoom {
+  return {
+    slug: issue.slug,
+    title: issue.title,
+    topic: toTitleCase(issue.topic),
+    status: mapIssueStatus(issue.status),
+    scope: issue.scope,
+    location: issue.location,
+    coordinates:
+      issue.latitude !== null && issue.longitude !== null
+        ? `${issue.latitude.toFixed(5)}, ${issue.longitude.toFixed(5)}`
+        : "Location pending",
+    lngLat: [issue.longitude ?? 82.8, issue.latitude ?? 22.8],
+    summary: issue.description,
+    image: issue.primary_image_url ?? undefined,
+    createdBy: issue.creator_display_name,
+    createdByHandle: issue.creator_handle,
+    createdByAvatarUrl: issue.creator_avatar_url ?? undefined,
+    creatorProfileIsPublic: issue.creator_profile_is_public,
+    creatorRole: "Issue requester",
+    createdAt: formatDate(issue.created_at),
+    evidence: issue.evidence_count,
+    discussion: issue.comment_count,
+    challenge: issue.challenge_count,
+    helpNeeded: issue.approved_help_types,
+    helpAssignments: (issue.help_assignments ?? []).map((assignment) => ({
+      helpType: assignment.help_type,
+      userId: assignment.user_id,
+      displayName: assignment.display_name,
+      handle: assignment.handle,
+      status: assignment.status,
+    })),
+    watcherCount: issue.watcher_count,
+    affectedCount: issue.affected_count,
+    affected: formatCount(issue.affected_count),
+    supporters: formatCount(issue.watcher_count),
+    needs: ["Evidence review", "Local verification", "Moderator updates"],
+    accountable: [],
+    progress: ["Issue approved", "Room opened", "Evidence review started"],
+    experts: [],
+    evidenceItems: issue.evidence_note
+      ? [
+          {
+            label: "Initial evidence note",
+            detail: issue.evidence_note,
+            status: issue.evidence_count > 0 ? "Verified" : "Needs source",
+          },
+        ]
+      : [],
+    evidenceFiles: issue.evidence_files.map((file) => ({
+      id: file.id,
+      type: file.attachment_type,
+      fileName: file.file_name,
+      contentType: file.content_type,
+      sizeBytes: file.size_bytes,
+      support: file.support_count,
+      url: file.url ?? undefined,
+      createdAt: formatDate(file.created_at),
+    })),
+    activity: issue.activity_items.map(activityToRoomActivity),
+    challenges: issue.challenges.map(challengeToRoomChallenge),
+    comments: issue.comments.map(commentToRoomComment),
+  };
+}
+
+function activityToRoomActivity(activity: PublicIssueActivity): NonNullable<IssueRoom["activity"]>[number] {
+  return {
+    label: activityLabel(activity),
+    time: formatDate(activity.occurred_at),
+    status: activityStatus(activity.event_type),
+  };
+}
+
+function activityLabel(activity: PublicIssueActivity) {
+  if (activity.event_type === "evidence_approved") {
+    return activity.subject
+      ? `Evidence verified: ${activity.subject}`
+      : "Evidence verified";
+  }
+  if (activity.event_type === "comment_approved") {
+    return activity.actor_display_name
+      ? `Comment approved from ${activity.actor_display_name}`
+      : "Comment approved";
+  }
+  if (activity.event_type === "challenge_accepted") {
+    return activity.subject
+      ? `Challenge verified: ${activity.subject}`
+      : "Challenge verified";
+  }
+  if (activity.event_type === "watch_added") {
+    return activity.actor_display_name
+      ? `${activity.actor_display_name} started watching`
+      : "Someone started watching";
+  }
+  if (activity.event_type === "affected_marked") {
+    return activity.actor_display_name
+      ? `${activity.actor_display_name} marked affected`
+      : "Affected person joined";
+  }
+  return activity.label;
+}
+
+function activityStatus(
+  eventType: PublicIssueActivity["event_type"],
+): NonNullable<IssueRoom["activity"]>[number]["status"] {
+  if (eventType === "room_opened") return "Action";
+  if (eventType === "watch_added" || eventType === "affected_marked") {
+    return "Action";
+  }
+  return "Verified";
+}
+
+function challengeToRoomChallenge(challenge: PublicIssueChallenge) {
+  return {
+    id: challenge.id,
+    challenger: challenge.challenger_display_name,
+    challengerHandle: challenge.challenger_handle,
+    reason: challenge.reason,
+    details: challenge.details,
+    evidenceNote: challenge.evidence_note,
+    time: formatDate(challenge.reviewed_at ?? challenge.created_at),
+  };
+}
+
+function commentToRoomComment(comment: PublicIssueComment): IssueRoomComment {
+  return {
+    id: comment.id,
+    author: comment.author_display_name,
+    authorHandle: comment.author_handle,
+    authorAvatarUrl: comment.author_avatar_url ?? undefined,
+    role: toTitleCase(comment.author_role),
+    time: formatDate(comment.created_at),
+    status: "Verified",
+    body: comment.body,
+    support: comment.support_count,
+    replies: comment.replies.map(commentToRoomComment),
+  };
+}
+
+function formatCount(value: number) {
+  if (value < 1000) return String(value);
+  if (value < 100000) return `${(value / 1000).toFixed(1)}K`;
+  return `${Math.round(value / 1000)}K`;
+}
+
+function mapIssueStatus(status: Issue["status"]): IssueStatus {
+  if (status === "resolved") return "Action planned";
+  if (status === "archived") return "Moderator review";
+  return "Evidence gathering";
+}
+
+function toTitleCase(value: string) {
+  return value
+    .split(/[\s_-]+/)
+    .filter(Boolean)
+    .map((part) => `${part.charAt(0).toUpperCase()}${part.slice(1)}`)
+    .join(" ");
+}
+
+function formatDate(value: string) {
+  return new Intl.DateTimeFormat("en-IN", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  }).format(new Date(value));
 }

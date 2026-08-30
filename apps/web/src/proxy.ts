@@ -4,19 +4,24 @@ import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
 // Real authorization must stay at backend/resource boundaries.
 const isProtectedRoute = createRouteMatcher([
   "/feed(.*)",
-  "/issues(.*)",
   "/map(.*)",
   "/moderation(.*)",
   "/admin(.*)",
   "/onboarding(.*)",
-  "/profile(.*)",
-  "/profiles(.*)",
+  "/profile",
   "/request-issue(.*)",
   "/requests(.*)",
+  "/rooms(.*)",
   "/settings(.*)",
 ]);
 
+const isPublicMapAssetRoute = createRouteMatcher(["/maps(.*)"]);
+
 export default clerkMiddleware(async (auth, request) => {
+  if (isPublicMapAssetRoute(request)) {
+    return;
+  }
+
   if (isProtectedRoute(request)) {
     await auth.protect();
   }

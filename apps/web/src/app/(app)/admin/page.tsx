@@ -4,6 +4,7 @@ import { useAuth } from "@clerk/nextjs";
 import { Icon } from "@iconify/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { TableBodySkeleton } from "@/components/app/loading-skeletons";
 import { Button } from "@/components/ui/button";
 import { useCurrentCroxUser } from "@/hooks/current-crox-user-provider";
 import {
@@ -428,6 +429,8 @@ export default function AdminPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/20 dark:divide-white/8">
+                    {isLoadingAdminData ? <TableBodySkeleton columns={6} rows={6} /> : null}
+
                     {!isLoadingAdminData && users.length === 0 ? (
                       <tr>
                         <td

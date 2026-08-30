@@ -1,29 +1,421 @@
 import re
+from datetime import UTC, datetime
 
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
 from crox.authz.context import ActorContext
+from crox.core.config import Settings
+from crox.core.rate_limit import NoopRateLimiter, RateLimiter
 from crox.issue_requests.models import IssueRequest
-from crox.issues.models import Issue
+from crox.issue_requests.models import IssueRequestAttachment
+from crox.issues.models import (
+    Issue,
+    IssueComment,
+    IssueCommentStatus,
+    IssueHelpApplicationStatus,
+)
 from crox.issues.repository import IssueRepository
+from crox.issues.schemas import (
+    IssueChallengeCreate,
+    IssueChallengeReview,
+    IssueCommentCreate,
+    IssueCommentReview,
+    IssueHelpApplicationCreate,
+    IssueHelpApplicationReview,
+    IssueHelpAssignmentCreate,
+)
 
 
 class IssueService:
-    def __init__(self, db: Session) -> None:
+    def __init__(
+        self,
+        db: Session,
+        *,
+        rate_limiter: RateLimiter | None = None,
+        settings: Settings | None = None,
+    ) -> None:
         self._repository = IssueRepository(db)
+        self._rate_limiter = rate_limiter or NoopRateLimiter()
+        self._settings = settings or Settings()
 
     def list_published(self) -> list[Issue]:
         return self._repository.list_published()
 
     def get_by_slug(self, slug: str) -> Issue:
-        issue = self._repository.get_by_slug(slug)
-        if issue is None:
+        return self._get_public_issue_by_slug(slug)
+
+    def get_creator(self, issue: Issue):
+        return self._repository.get_creator(issue)
+
+    def list_approved_evidence(self, issue: Issue) -> list[IssueRequestAttachment]:
+        return self._repository.list_approved_evidence(issue)
+
+    def count_visible_comments(self, issue: Issue) -> int:
+        return self._repository.count_visible_comments(issue)
+
+    def list_visible_comments(self, issue: Issue):
+        return self._repository.list_visible_comments(issue)
+
+    def count_accepted_challenges(self, issue: Issue) -> int:
+        return self._repository.count_accepted_challenges(issue)
+
+    def list_accepted_challenges(self, issue: Issue):
+        return self._repository.list_accepted_challenges(issue)
+
+    def list_public_activity(self, issue: Issue):
+        return self._repository.list_public_activity(issue=issue)
+
+    def list_active_help_assignments(self, issue: Issue):
+        return self._repository.list_active_help_assignments(issue)
+
+    def list_comment_review_queue(self, *, limit: int, offset: int):
+        return self._repository.list_comment_review_queue_page(
+            limit=limit,
+            offset=offset,
+        )
+
+    def list_challenge_review_queue(self, *, limit: int, offset: int):
+        return self._repository.list_challenge_review_queue_page(
+            limit=limit,
+            offset=offset,
+        )
+
+    def list_help_application_review_queue(self, *, limit: int, offset: int):
+        return self._repository.list_help_application_review_queue_page(
+            limit=limit,
+            offset=offset,
+        )
+
+    def create_help_application_for_actor(
+        self,
+        *,
+        slug: str,
+        actor: ActorContext,
+        payload: IssueHelpApplicationCreate,
+    ):
+        issue = self._get_public_issue_by_slug(slug)
+        self._require_approved_help_type(issue=issue, help_type=payload.help_type)
+        note = payload.note.strip()
+        credential_note = payload.credential_note.strip()
+        if not note:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Help offer note is required.",
+            )
+
+        existing = self._repository.get_existing_help_application(
+            issue=issue,
+            applicant_user_id=actor.user_id,
+            help_type=payload.help_type,
+        )
+        if existing is not None:
+            return existing, issue, self._require_user(actor.user_id)
+
+        application = self._repository.create_help_application(
+            issue=issue,
+            applicant_user_id=actor.user_id,
+            help_type=payload.help_type,
+            note=note,
+            credential_note=credential_note,
+        )
+        return application, issue, self._require_user(actor.user_id)
+
+    def review_help_application_for_actor(
+        self,
+        *,
+        application_id: str,
+        reviewer: ActorContext,
+        payload: IssueHelpApplicationReview,
+    ):
+        row = self._repository.get_help_application_with_issue(application_id)
+        if row is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail="Issue not found.",
+                detail="Help application not found.",
             )
-        return issue
+        application, issue, applicant = row
+        self._require_approved_help_type(issue=issue, help_type=application.help_type)
+        application.status = payload.status
+        application.review_reason = payload.review_reason.strip() or None
+        application.reviewed_by_user_id = reviewer.user_id
+        application.reviewed_at = datetime.now(UTC)
+        saved_application = self._repository.save_help_application(application)
+        if saved_application.status == IssueHelpApplicationStatus.APPROVED:
+            self._repository.create_or_restore_help_assignment(
+                issue=issue,
+                helper_user_id=applicant.id,
+                help_type=application.help_type,
+                assigned_by_user_id=reviewer.user_id,
+                source_application_id=application.id,
+            )
+        return saved_application, issue, applicant
+
+    def assign_help_for_actor(
+        self,
+        *,
+        slug: str,
+        actor: ActorContext,
+        payload: IssueHelpAssignmentCreate,
+    ):
+        issue = self._get_public_issue_by_slug(slug)
+        self._require_approved_help_type(issue=issue, help_type=payload.help_type)
+        helper = self._repository.get_user_by_id(payload.user_id)
+        if helper is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Helper user not found.",
+            )
+        assignment = self._repository.create_or_restore_help_assignment(
+            issue=issue,
+            helper_user_id=helper.id,
+            help_type=payload.help_type,
+            assigned_by_user_id=actor.user_id,
+        )
+        return assignment, helper
+
+    def create_challenge_for_actor(
+        self,
+        *,
+        slug: str,
+        actor: ActorContext,
+        payload: IssueChallengeCreate,
+    ):
+        issue = self._get_public_issue_by_slug(slug)
+        reason = payload.reason.strip()
+        details = payload.details.strip()
+        evidence_note = payload.evidence_note.strip()
+        if not reason:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Challenge reason is required.",
+            )
+        if not details:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Challenge details are required.",
+            )
+        return self._repository.create_challenge(
+            issue=issue,
+            challenger_user_id=actor.user_id,
+            reason=reason,
+            details=details,
+            evidence_note=evidence_note,
+        )
+
+    def review_challenge_for_actor(
+        self,
+        *,
+        challenge_id: str,
+        reviewer: ActorContext,
+        payload: IssueChallengeReview,
+    ):
+        row = self._repository.get_challenge_with_issue(challenge_id)
+        if row is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Challenge not found.",
+            )
+        challenge, issue, challenger = row
+        challenge.status = payload.status
+        challenge.review_reason = payload.review_reason.strip() or None
+        challenge.reviewed_by_user_id = reviewer.user_id
+        challenge.reviewed_at = datetime.now(UTC)
+        saved_challenge = self._repository.save_challenge(challenge)
+        return saved_challenge, issue, challenger
+
+    def create_comment_for_actor(
+        self,
+        *,
+        slug: str,
+        actor: ActorContext,
+        payload: IssueCommentCreate,
+    ) -> IssueComment:
+        issue = self._get_public_issue_by_slug(slug)
+        body = payload.body.strip()
+        if not body:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Comment cannot be empty.",
+            )
+        limit_result = self._rate_limiter.check(
+            key=f"discussion-comments:{actor.user_id}",
+            limit=self._settings.discussion_comment_limit,
+            window_seconds=self._settings.discussion_comment_window_seconds,
+        )
+        if not limit_result.allowed:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Comment credit limit reached. Try again later.",
+                headers=_retry_after_header(limit_result.retry_after_seconds),
+            )
+        parent_comment_id = payload.parent_comment_id
+        if parent_comment_id is not None:
+            parent = self._repository.get_comment_with_issue(parent_comment_id)
+            if parent is None or parent[1].id != issue.id:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Parent comment not found.",
+                )
+            if parent[0].status != IssueCommentStatus.VISIBLE:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Replies can only be added to visible comments.",
+                )
+            if self._comment_depth(parent[0]) >= 3:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Reply limit reached for this thread.",
+                )
+
+        return self._repository.create_comment(
+            issue=issue,
+            author_user_id=actor.user_id,
+            body=body,
+            parent_comment_id=parent_comment_id,
+        )
+
+    def review_comment_for_actor(
+        self,
+        *,
+        comment_id: str,
+        reviewer: ActorContext,
+        payload: IssueCommentReview,
+    ):
+        row = self._repository.get_comment_with_issue(comment_id)
+        if row is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Comment not found.",
+            )
+        comment, issue, author = row
+        comment.status = payload.status
+        comment.review_reason = payload.review_reason.strip() or None
+        comment.reviewed_by_user_id = reviewer.user_id
+        comment.reviewed_at = datetime.now(UTC)
+        saved_comment = self._repository.save_comment(comment)
+        return saved_comment, issue, author
+
+    def support_comment_for_actor(
+        self,
+        *,
+        comment_id: str,
+        actor: ActorContext,
+    ):
+        row = self._repository.get_visible_comment_with_issue(comment_id)
+        if row is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Comment not found.",
+            )
+        comment, issue, author = row
+        saved_comment = self._repository.add_comment_support(
+            comment=comment,
+            user_id=actor.user_id,
+        )
+        return saved_comment, issue, author
+
+    def unsupport_comment_for_actor(
+        self,
+        *,
+        comment_id: str,
+        actor: ActorContext,
+    ):
+        row = self._repository.get_visible_comment_with_issue(comment_id)
+        if row is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Comment not found.",
+            )
+        comment, issue, author = row
+        saved_comment = self._repository.remove_comment_support(
+            comment=comment,
+            user_id=actor.user_id,
+        )
+        return saved_comment, issue, author
+
+    def support_evidence_for_actor(
+        self,
+        *,
+        attachment_id: str,
+        actor: ActorContext,
+    ):
+        row = self._repository.get_public_evidence_with_issue(attachment_id)
+        if row is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Evidence file not found.",
+            )
+        attachment, _issue = row
+        return self._repository.add_evidence_support(
+            attachment=attachment,
+            user_id=actor.user_id,
+        )
+
+    def unsupport_evidence_for_actor(
+        self,
+        *,
+        attachment_id: str,
+        actor: ActorContext,
+    ):
+        row = self._repository.get_public_evidence_with_issue(attachment_id)
+        if row is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Evidence file not found.",
+            )
+        attachment, _issue = row
+        return self._repository.remove_evidence_support(
+            attachment=attachment,
+            user_id=actor.user_id,
+        )
+
+    def get_engagement_for_actor(self, *, slug: str, actor: ActorContext) -> dict[str, object]:
+        issue = self._get_public_issue_by_slug(slug)
+        return {
+            "watcher_count": issue.watcher_count,
+            "affected_count": issue.affected_count,
+            "is_watching": self._repository.has_watch(
+                issue_id=issue.id,
+                user_id=actor.user_id,
+            ),
+            "is_affected": self._repository.has_affected_marker(
+                issue_id=issue.id,
+                user_id=actor.user_id,
+            ),
+        }
+
+    def watch_issue_for_actor(self, *, slug: str, actor: ActorContext) -> Issue:
+        issue = self._get_public_issue_by_slug(slug)
+        return self._repository.add_watch(issue=issue, user_id=actor.user_id)
+
+    def unwatch_issue_for_actor(self, *, slug: str, actor: ActorContext) -> Issue:
+        issue = self._get_public_issue_by_slug(slug)
+        return self._repository.remove_watch(issue=issue, user_id=actor.user_id)
+
+    def mark_affected_for_actor(self, *, slug: str, actor: ActorContext) -> Issue:
+        issue = self._get_public_issue_by_slug(slug)
+        return self._repository.add_affected_marker(issue=issue, user_id=actor.user_id)
+
+    def unmark_affected_for_actor(self, *, slug: str, actor: ActorContext) -> Issue:
+        issue = self._get_public_issue_by_slug(slug)
+        return self._repository.remove_affected_marker(
+            issue=issue,
+            user_id=actor.user_id,
+        )
+
+    def _comment_depth(self, comment: IssueComment) -> int:
+        depth = 1
+        current = comment
+        seen = {comment.id}
+        while current.parent_comment_id is not None:
+            parent = self._repository.get_comment_with_issue(current.parent_comment_id)
+            if parent is None or parent[0].id in seen:
+                break
+            current = parent[0]
+            seen.add(current.id)
+            depth += 1
+        return depth
 
     def publish_from_issue_request(
         self,
@@ -43,6 +435,9 @@ class IssueService:
             slug=self._unique_slug(issue_request.title),
         )
 
+    def sync_from_issue_request(self, *, issue_request: IssueRequest) -> Issue | None:
+        return self._repository.update_from_issue_request(issue_request=issue_request)
+
     def _unique_slug(self, title: str) -> str:
         base_slug = slugify(title)
         candidate = base_slug
@@ -54,7 +449,38 @@ class IssueService:
 
         return candidate
 
+    def _get_public_issue_by_slug(self, slug: str) -> Issue:
+        issue = self._repository.get_by_slug(slug)
+        if issue is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Issue not found.",
+            )
+        return issue
+
+    def _require_approved_help_type(self, *, issue: Issue, help_type: str) -> None:
+        if help_type not in (issue.approved_help_types or []):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="This help type is not approved for the issue.",
+            )
+
+    def _require_user(self, user_id: str):
+        user = self._repository.get_user_by_id(user_id)
+        if user is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="User not found.",
+            )
+        return user
+
 
 def slugify(value: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
     return slug or "issue"
+
+
+def _retry_after_header(retry_after_seconds: int | None) -> dict[str, str] | None:
+    if retry_after_seconds is None:
+        return None
+    return {"Retry-After": str(retry_after_seconds)}

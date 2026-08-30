@@ -50,3 +50,8 @@ def clerk_user_display_name(data: dict[str, Any]) -> str | None:
         part for part in [first_name, last_name] if isinstance(part, str) and part
     )
     return full_name or None
+
+
+def clerk_user_avatar_url(data: dict[str, Any]) -> str | None:
+    image_url = data.get("image_url") or data.get("profile_image_url")
+    return image_url if isinstance(image_url, str) and image_url.strip() else None

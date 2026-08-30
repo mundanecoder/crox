@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 
 import { IssuePinMap } from "@/components/app/issue-pin-map";
+import { RoomCardSkeleton } from "@/components/app/loading-skeletons";
 import { Button } from "@/components/ui/button";
 import {
   listMyIssueRequests,
@@ -86,12 +87,12 @@ export default function RequestsPage() {
   const counts = useMemo(() => {
     return requests.reduce(
       (current, request) => {
-        current[request.status] += 1;
+        current[getRequestTrackerStatus(request, issueByRequestId.get(request.id))] += 1;
         return current;
       },
       { submitted: 0, approved: 0, rejected: 0 } satisfies Record<IssueRequestStatus, number>,
     );
-  }, [requests]);
+  }, [issueByRequestId, requests]);
 
   return (
     <>
@@ -133,12 +134,9 @@ export default function RequestsPage() {
         ) : null}
 
         {isLoading ? (
-          <div className="space-y-2">
+          <div className="space-y-1 overflow-hidden rounded-xl bg-background ring-1 ring-border/20 dark:ring-white/8">
             {Array.from({ length: 3 }).map((_, index) => (
-              <div
-                key={index}
-                className="h-36 animate-pulse rounded-xl bg-muted/24 ring-1 ring-border/20 dark:ring-white/8"
-              />
+              <RoomCardSkeleton key={index} />
             ))}
           </div>
         ) : null}
@@ -194,7 +192,8 @@ function RequestCard({
   request: IssueRequest;
   publishedIssue?: Issue;
 }) {
-  const meta = statusMeta[request.status];
+  const trackerStatus = getRequestTrackerStatus(request, publishedIssue);
+  const meta = statusMeta[trackerStatus];
   const submittedAt = formatDate(request.created_at);
   const reviewedAt = request.reviewed_at ? formatDate(request.reviewed_at) : null;
   const latitude = request.latitude;
@@ -218,6 +217,11 @@ function RequestCard({
             <span className="text-xs font-semibold text-muted-foreground">
               {request.topic} · {request.scope}
             </span>
+            {request.pending_update_created_at ? (
+              <span className="rounded-full bg-amber-500/10 px-2.5 py-1 text-[11px] font-black text-amber-700 ring-1 ring-amber-500/20 dark:text-amber-300">
+                Pending edit
+              </span>
+            ) : null}
           </div>
           <h2 className="mt-3 text-base font-black leading-5">{request.title}</h2>
           <p className="mt-2 line-clamp-2 text-sm leading-6 text-muted-foreground">
@@ -225,14 +229,27 @@ function RequestCard({
           </p>
         </div>
 
-        {publishedIssue ? (
+        <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" variant="secondary" asChild>
-            <Link href={`/issues/${publishedIssue.slug}`}>
-              Open room
+            <Link href={`/requests/${request.id}`}>
+              View details
               <Icon icon="material-symbols:arrow-forward-rounded" className="size-4" aria-hidden="true" />
             </Link>
           </Button>
-        ) : null}
+          {publishedIssue ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              className="h-8 rounded-full border-brand/20 bg-brand/8 px-2.5 text-[11px] font-black text-brand hover:bg-brand hover:text-primary-foreground"
+              asChild
+            >
+              <Link href={`/issues/${publishedIssue.slug}`}>
+                Open room
+                <Icon icon="material-symbols:arrow-forward-rounded" className="size-3" aria-hidden="true" />
+              </Link>
+            </Button>
+          ) : null}
+        </div>
       </div>
 
       <div className="mt-4 grid gap-2 text-xs font-semibold text-muted-foreground sm:grid-cols-2">
@@ -287,6 +304,15 @@ function RequestCard({
       </div>
     </article>
   );
+}
+
+function getRequestTrackerStatus(
+  request: IssueRequest,
+  publishedIssue?: Issue,
+): IssueRequestStatus {
+  if (request.status === "rejected") return "rejected";
+  if (request.status === "approved" || publishedIssue) return "approved";
+  return "submitted";
 }
 
 function formatDate(value: string) {

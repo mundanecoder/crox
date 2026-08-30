@@ -30,7 +30,7 @@ const settingsSections = [
   {
     title: "Trust and roles",
     icon: "material-symbols:verified-user-rounded",
-    rows: ["Apply as lawyer", "Apply as expert", "Raise role complaint"],
+    rows: ["Lawyer", "Journalist", "Subject expert", "NGO / volunteer", "Local verifier"],
   },
   {
     title: "Privacy",
@@ -39,8 +39,17 @@ const settingsSections = [
   },
 ];
 
+const specialRoleDescriptions: Record<string, string> = {
+  Lawyer: "Legal support for notices, RTI, public complaints and rights guidance.",
+  Journalist: "Media support for verified public-interest coverage.",
+  "Subject expert": "Technical or domain review for evidence and public claims.",
+  "NGO / volunteer": "Ground support, coordination and affected-person outreach.",
+  "Local verifier": "Local checks, fresh evidence and place-level confirmation.",
+};
+
 export default function SettingsPage() {
   const [isThemeOpen, setIsThemeOpen] = useState(false);
+  const [roleInterest, setRoleInterest] = useState<string | null>(null);
 
   return (
     <>
@@ -77,6 +86,8 @@ export default function SettingsPage() {
         </section>
 
         {settingsSections.map((section) => {
+          const isTrustSection = section.title === "Trust and roles";
+
           return (
             <section
               key={section.title}
@@ -86,18 +97,51 @@ export default function SettingsPage() {
                 <Icon icon={section.icon} className="size-4 shrink-0 text-brand" aria-hidden="true" />
                 <h2 className="text-sm font-semibold">{section.title}</h2>
               </div>
+              {isTrustSection ? (
+                <p className="mb-3 text-[13px] leading-5 text-muted-foreground">
+                  Special role verification is coming later. You can raise your hand
+                  now; no application is submitted yet.
+                </p>
+              ) : null}
               <div className="divide-y divide-border/20 overflow-hidden rounded-lg bg-background/58 ring-1 ring-border/20 dark:divide-white/8 dark:ring-white/8">
                 {section.rows.map((row) => (
                   <button
                     key={row}
                     type="button"
+                    onClick={() => {
+                      if (isTrustSection) {
+                        setRoleInterest(row);
+                      }
+                    }}
                     className="flex min-h-10 w-full items-center justify-between gap-4 px-3 py-2.5 text-left text-[13px] transition hover:bg-muted/35"
                   >
-                    <span className="font-medium">{row}</span>
-                    <span className="text-xs text-muted-foreground">Configure</span>
+                    <span className="min-w-0">
+                      <span className="block font-medium">{row}</span>
+                      {isTrustSection ? (
+                        <span className="mt-0.5 block text-xs leading-5 text-muted-foreground">
+                          {specialRoleDescriptions[row] ?? "Verified civic support role."}
+                        </span>
+                      ) : null}
+                    </span>
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-muted-foreground ring-1 ring-border/20">
+                      {isTrustSection ? "Raise hand" : "Configure"}
+                      {isTrustSection ? (
+                        <Icon
+                          icon="material-symbols:waving-hand-outline-rounded"
+                          className="size-3.5"
+                          aria-hidden="true"
+                        />
+                      ) : null}
+                    </span>
                   </button>
                 ))}
               </div>
+              {isTrustSection && roleInterest ? (
+                <p className="mt-3 rounded-lg bg-brand/10 px-3 py-2 text-xs font-semibold text-brand ring-1 ring-brand/20">
+                  Interest noted for {roleInterest}. Full verification questions and
+                  proof upload will be added later.
+                </p>
+              ) : null}
             </section>
           );
         })}

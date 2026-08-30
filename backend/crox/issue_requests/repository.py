@@ -1,10 +1,13 @@
 from datetime import datetime
 
-from sqlalchemy import desc, func, or_, select
+from sqlalchemy import delete, desc, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from crox.issue_requests.models import (
     DuplicateCheckStatus,
+    IssueRequestAttachment,
+    IssueRequestAttachmentStatus,
+    IssueRequestAttachmentType,
     IssueRequest,
     IssueRequestStatus,
 )
@@ -30,6 +33,8 @@ class IssueRequestRepository:
         latitude: float,
         longitude: float,
         evidence_note: str,
+        show_creator_name: bool,
+        requested_help_types: list[str],
         duplicate_check_status: DuplicateCheckStatus,
         duplicate_filter_bits: str,
         possible_duplicate_issue_request_id: str | None,
@@ -44,6 +49,9 @@ class IssueRequestRepository:
             latitude=latitude,
             longitude=longitude,
             evidence_note=evidence_note,
+            show_creator_name=show_creator_name,
+            requested_help_types=requested_help_types,
+            approved_help_types=[],
             duplicate_check_status=duplicate_check_status,
             duplicate_filter_bits=duplicate_filter_bits,
             possible_duplicate_issue_request_id=possible_duplicate_issue_request_id,
@@ -80,15 +88,26 @@ class IssueRequestRepository:
         search: str | None = None,
         assigned_to_user_id: str | None = None,
         only_unassigned: bool = False,
+        topic: str | None = None,
+        scope: str | None = None,
+        created_after: datetime | None = None,
         duplicate_check_status: DuplicateCheckStatus | None = None,
     ) -> tuple[list[IssueRequest], int]:
         query = select(IssueRequest).where(
-            IssueRequest.status == IssueRequestStatus.SUBMITTED
+            or_(
+                IssueRequest.status == IssueRequestStatus.SUBMITTED,
+                IssueRequest.pending_update_created_at.is_not(None),
+            )
         )
         count_query = (
             select(func.count())
             .select_from(IssueRequest)
-            .where(IssueRequest.status == IssueRequestStatus.SUBMITTED)
+            .where(
+                or_(
+                    IssueRequest.status == IssueRequestStatus.SUBMITTED,
+                    IssueRequest.pending_update_created_at.is_not(None),
+                )
+            )
         )
         filters = []
 
@@ -117,6 +136,17 @@ class IssueRequestRepository:
         if only_unassigned:
             filters.append(IssueRequest.assigned_reviewer_user_id.is_(None))
 
+        normalized_topic = topic.strip().lower() if topic else ""
+        if normalized_topic:
+            filters.append(func.lower(IssueRequest.topic) == normalized_topic)
+
+        normalized_scope = scope.strip().lower() if scope else ""
+        if normalized_scope:
+            filters.append(func.lower(IssueRequest.scope) == normalized_scope)
+
+        if created_after is not None:
+            filters.append(IssueRequest.created_at >= created_after)
+
         if filters:
             query = query.where(*filters)
             count_query = count_query.where(*filters)
@@ -136,27 +166,174 @@ class IssueRequestRepository:
         *,
         topic: str,
         scope: str,
+        exclude_issue_request_id: str | None = None,
     ) -> list[IssueRequest]:
-        return list(
-            self._db.scalars(
-                select(IssueRequest)
-                .where(IssueRequest.topic == topic)
-                .where(IssueRequest.scope == scope)
-                .where(IssueRequest.duplicate_filter_bits.is_not(None))
-                .where(
-                    IssueRequest.status.in_(
-                        [IssueRequestStatus.SUBMITTED, IssueRequestStatus.APPROVED]
-                    )
+        query = (
+            select(IssueRequest)
+            .where(IssueRequest.topic == topic)
+            .where(IssueRequest.scope == scope)
+            .where(IssueRequest.duplicate_filter_bits.is_not(None))
+            .where(
+                IssueRequest.status.in_(
+                    [IssueRequestStatus.SUBMITTED, IssueRequestStatus.APPROVED]
                 )
-                .order_by(desc(IssueRequest.created_at))
             )
+            .order_by(desc(IssueRequest.created_at))
         )
+        if exclude_issue_request_id is not None:
+            query = query.where(IssueRequest.id != exclude_issue_request_id)
+        return list(self._db.scalars(query))
 
     def get_by_id(self, issue_request_id: str) -> IssueRequest | None:
         return self._db.get(IssueRequest, issue_request_id)
+
+    def has_linked_public_issue(self, issue_request_id: str) -> bool:
+        from crox.issues.models import Issue
+
+        return (
+            self._db.scalar(
+                select(Issue.id).where(Issue.source_issue_request_id == issue_request_id)
+            )
+            is not None
+        )
+
+    def create_attachment(
+        self,
+        *,
+        issue_request_id: str,
+        uploader_user_id: str,
+        attachment_type: IssueRequestAttachmentType,
+        file_name: str,
+        content_type: str,
+        size_bytes: int,
+        storage_key: str,
+    ) -> IssueRequestAttachment:
+        attachment = IssueRequestAttachment(
+            issue_request_id=issue_request_id,
+            uploader_user_id=uploader_user_id,
+            attachment_type=attachment_type,
+            file_name=file_name,
+            content_type=content_type,
+            size_bytes=size_bytes,
+            storage_key=storage_key,
+        )
+        self._db.add(attachment)
+        self._db.flush()
+        self._db.refresh(attachment)
+        return attachment
+
+    def list_attachments(self, issue_request_id: str) -> list[IssueRequestAttachment]:
+        return list(
+            self._db.scalars(
+                select(IssueRequestAttachment)
+                .where(IssueRequestAttachment.issue_request_id == issue_request_id)
+                .order_by(desc(IssueRequestAttachment.created_at))
+            )
+        )
+
+    def review_submitted_attachments(
+        self,
+        *,
+        issue_request_id: str,
+        status: IssueRequestAttachmentStatus,
+        reviewer_user_id: str,
+        reviewed_at: datetime,
+        review_reason: str | None = None,
+    ) -> list[IssueRequestAttachment]:
+        attachments = list(
+            self._db.scalars(
+                select(IssueRequestAttachment).where(
+                    IssueRequestAttachment.issue_request_id == issue_request_id,
+                    IssueRequestAttachment.status
+                    == IssueRequestAttachmentStatus.SUBMITTED,
+                )
+            )
+        )
+        for attachment in attachments:
+            attachment.status = status
+            attachment.reviewed_by_user_id = reviewer_user_id
+            attachment.review_reason = review_reason
+            attachment.reviewed_at = reviewed_at
+            self._db.add(attachment)
+        self._db.flush()
+        return attachments
+
+    def get_attachment_by_id(
+        self, attachment_id: str
+    ) -> IssueRequestAttachment | None:
+        return self._db.get(IssueRequestAttachment, attachment_id)
+
+    def has_submitted_attachments(self, issue_request_id: str) -> bool:
+        return (
+            self._db.scalar(
+                select(IssueRequestAttachment.id).where(
+                    IssueRequestAttachment.issue_request_id == issue_request_id,
+                    IssueRequestAttachment.status
+                    == IssueRequestAttachmentStatus.SUBMITTED,
+                )
+            )
+            is not None
+        )
+
+    def count_reviewable_image_attachments(self, issue_request_id: str) -> int:
+        return (
+            self._db.scalar(
+                select(func.count())
+                .select_from(IssueRequestAttachment)
+                .where(
+                    IssueRequestAttachment.issue_request_id == issue_request_id,
+                    IssueRequestAttachment.attachment_type
+                    == IssueRequestAttachmentType.IMAGE,
+                    IssueRequestAttachment.status.in_(
+                        [
+                            IssueRequestAttachmentStatus.SUBMITTED,
+                            IssueRequestAttachmentStatus.APPROVED,
+                        ]
+                    ),
+                )
+            )
+            or 0
+        )
+
+    def save_attachment(
+        self,
+        attachment: IssueRequestAttachment,
+    ) -> IssueRequestAttachment:
+        self._db.add(attachment)
+        self._db.flush()
+        self._db.refresh(attachment)
+        return attachment
 
     def save(self, issue_request: IssueRequest) -> IssueRequest:
         self._db.add(issue_request)
         self._db.flush()
         self._db.refresh(issue_request)
         return issue_request
+
+    def delete_request(self, issue_request: IssueRequest) -> None:
+        self._db.execute(
+            update(IssueRequest)
+            .where(IssueRequest.possible_duplicate_issue_request_id == issue_request.id)
+            .values(
+                possible_duplicate_issue_request_id=None,
+                duplicate_check_status=DuplicateCheckStatus.NOT_CHECKED.value,
+            )
+        )
+        self._db.execute(
+            update(IssueRequest)
+            .where(
+                IssueRequest.pending_possible_duplicate_issue_request_id
+                == issue_request.id
+            )
+            .values(
+                pending_possible_duplicate_issue_request_id=None,
+                pending_duplicate_check_status=DuplicateCheckStatus.NOT_CHECKED.value,
+            )
+        )
+        self._db.execute(
+            delete(IssueRequestAttachment).where(
+                IssueRequestAttachment.issue_request_id == issue_request.id
+            )
+        )
+        self._db.delete(issue_request)
+        self._db.flush()

@@ -13,9 +13,24 @@ from crox.audit_logs.models import AuditLog
 from crox.auth.clerk import ClerkIdentity, ClerkTokenVerifier
 from crox.core.config import Settings
 from crox.core.database import create_all_for_tests
-from crox.issue_requests.models import IssueRequest
-from crox.issues.models import Issue
+from crox.core.rate_limit import RateLimitResult
+from crox.issue_requests.models import (
+    IssueRequest,
+    IssueRequestAttachment,
+    IssueRequestAttachmentStatus,
+    IssueRequestAttachmentType,
+    IssueRequestStatus,
+)
+from crox.issues.models import (
+    Issue,
+    IssueComment,
+    IssueCommentStatus,
+    IssueHelpApplicationStatus,
+    IssueRoomAffectedMarker,
+    IssueRoomWatch,
+)
 from crox.main import create_app
+from crox.storage import PresignedUpload
 from crox.users.models import PlatformRole
 from crox.users.repository import UserRepository
 
@@ -31,6 +46,13 @@ class FakeClerkVerifier(ClerkTokenVerifier):
                 clerk_user_id="user_123",
                 email="citizen@example.com",
                 display_name="Crox Citizen",
+                avatar_url="https://img.clerk.test/citizen.png",
+            )
+        if token == "other-user":
+            return ClerkIdentity(
+                clerk_user_id="user_other",
+                email="other@example.com",
+                display_name="Other Citizen",
             )
         if token == "moderator":
             return ClerkIdentity(
@@ -53,6 +75,70 @@ class FakeClerkVerifier(ClerkTokenVerifier):
         raise ValueError("invalid token")
 
 
+class FakeStorageSigner:
+    def __init__(self) -> None:
+        self.uploaded_objects: dict[str, bytes] = {}
+
+    def create_upload_url(
+        self,
+        *,
+        storage_key: str,
+        content_type: str,
+        expires_in_seconds: int,
+    ) -> PresignedUpload:
+        return PresignedUpload(
+            upload_url=f"https://storage.test/{storage_key}",
+            method="PUT",
+            headers={"Content-Type": content_type},
+            expires_in_seconds=expires_in_seconds,
+        )
+
+    def create_download_url(
+        self,
+        *,
+        storage_key: str,
+        expires_in_seconds: int,
+    ) -> str:
+        return f"https://download.test/{storage_key}?expires={expires_in_seconds}"
+
+    def upload_object(
+        self,
+        *,
+        storage_key: str,
+        content_type: str,
+        body: bytes,
+    ) -> None:
+        self.uploaded_objects[storage_key] = body
+
+
+class FakeRateLimiter:
+    def __init__(self) -> None:
+        self.allowed = True
+        self.retry_after_seconds: int | None = None
+        self.calls: list[dict[str, object]] = []
+
+    def check(
+        self,
+        *,
+        key: str,
+        limit: int,
+        window_seconds: int,
+    ) -> RateLimitResult:
+        self.calls.append(
+            {
+                "key": key,
+                "limit": limit,
+                "window_seconds": window_seconds,
+            }
+        )
+        return RateLimitResult(
+            allowed=self.allowed,
+            count=limit + 1 if not self.allowed else 1,
+            limit=limit,
+            retry_after_seconds=self.retry_after_seconds,
+        )
+
+
 class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self._tmpdir = tempfile.TemporaryDirectory()
@@ -66,7 +152,13 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
             cors_origins=["http://localhost:3000"],
         )
         self.verifier = FakeClerkVerifier()
-        self.app = create_app(settings=settings, clerk_verifier=self.verifier)
+        self.rate_limiter = FakeRateLimiter()
+        self.app = create_app(
+            settings=settings,
+            clerk_verifier=self.verifier,
+            storage_signer=FakeStorageSigner(),
+            rate_limiter=self.rate_limiter,
+        )
         create_all_for_tests(self.app.state.db_engine)
         self.client = AsyncClient(
             transport=ASGITransport(app=self.app), base_url="http://testserver"
@@ -75,6 +167,51 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self) -> None:
         await self.client.aclose()
         self._tmpdir.cleanup()
+
+    def _add_image_evidence(
+        self,
+        issue_request_id: str,
+        *,
+        uploader_user_id: str,
+        count: int = 2,
+    ) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            for index in range(count):
+                db.add(
+                    IssueRequestAttachment(
+                        issue_request_id=issue_request_id,
+                        uploader_user_id=uploader_user_id,
+                        attachment_type=IssueRequestAttachmentType.IMAGE,
+                        file_name=f"evidence-{index + 1}.jpg",
+                        content_type="image/jpeg",
+                        size_bytes=1024 + index,
+                        storage_key=(
+                            f"issue-requests/{issue_request_id}/"
+                            f"evidence-{index + 1}.jpg"
+                        ),
+                    )
+                )
+            db.commit()
+
+    async def _upload_image_evidence(
+        self,
+        issue_request_id: str,
+        *,
+        token: str = "valid-user",
+        count: int = 2,
+    ) -> None:
+        for index in range(count):
+            response = await self.client.post(
+                f"/api/v1/issue-requests/{issue_request_id}/attachments/upload",
+                params={"file_name": f"evidence-{index + 1}.jpg"},
+                content=f"image-{index + 1}".encode(),
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Content-Type": "image/jpeg",
+                },
+            )
+            self.assertEqual(response.status_code, 201)
 
     async def test_health_is_public(self) -> None:
         response = await self.client.get("/health")
@@ -220,7 +357,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
             "preferred_languages": ["English"],
             "interest_topics": ["education"],
             "participation_intent": "affected",
-            "help_note": "",
+            "help_note": "I can report local updates.",
         }
         first_response = await self.client.put(
             "/api/v1/users/me/onboarding",
@@ -248,13 +385,67 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 "preferred_languages": ["English"],
                 "interest_topics": ["education"],
                 "participation_intent": "affected",
-                "help_note": "",
+                "help_note": "I can report local updates.",
             },
             headers={"Authorization": "Bearer valid-user"},
         )
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["username"], "citizen-two")
+
+    async def test_public_profile_can_be_loaded_by_username_without_auth(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_public_profile",
+                email="dipankar@example.com",
+                display_name="Dipankar Laskar",
+            )
+            user.username = "dipankar"
+            user.state = "Assam"
+            user.district = "Kamrup Metropolitan"
+            user.preferred_languages = ["English", "Assamese"]
+            user.interest_topics = ["roads", "water"]
+            user.participation_intent = "issue_requester"
+            user.help_note = "I track public issues around Guwahati."
+            db.add(user)
+            db.flush()
+            issue = Issue(
+                creator_user_id=user.id,
+                slug="profile-public-issue",
+                title="Profile public issue",
+                description="Public profile should show safe contribution counts.",
+                topic="roads",
+                scope="District",
+                location="Hatigaon",
+                evidence_note="",
+            )
+            db.add(issue)
+            db.flush()
+            db.add(
+                IssueComment(
+                    issue_id=issue.id,
+                    author_user_id=user.id,
+                    body="This public comment should count on the profile.",
+                    status=IssueCommentStatus.VISIBLE,
+                )
+            )
+            db.commit()
+
+        response = await self.client.get("/api/v1/users/profiles/dipankar")
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["handle"], "dipankar")
+        self.assertEqual(body["display_name"], "Dipankar Laskar")
+        self.assertEqual(body["state"], "Assam")
+        self.assertEqual(body["district"], "Kamrup Metropolitan")
+        self.assertEqual(body["preferred_languages"], ["English", "Assamese"])
+        self.assertEqual(body["interest_topics"], ["roads", "water"])
+        self.assertEqual(body["issue_count"], 1)
+        self.assertEqual(body["comment_count"], 1)
+        self.assertNotIn("email", body)
+        self.assertEqual(self.verifier.calls, 0)
 
     async def test_onboarding_requires_at_least_one_topic(self) -> None:
         response = await self.client.put(
@@ -267,14 +458,298 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 "preferred_languages": ["English"],
                 "interest_topics": [],
                 "participation_intent": "affected",
-                "help_note": "",
+                "help_note": "I can report local updates.",
             },
             headers={"Authorization": "Bearer valid-user"},
         )
 
         self.assertEqual(response.status_code, 422)
 
+    async def test_onboarding_rejects_blank_required_fields(self) -> None:
+        response = await self.client.put(
+            "/api/v1/users/me/onboarding",
+            json={
+                "username": "     ",
+                "state": "Assam",
+                "district": "     ",
+                "age_group": "25-34",
+                "preferred_languages": ["English", "   "],
+                "interest_topics": ["   "],
+                "participation_intent": "   ",
+                "help_note": "          ",
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(response.status_code, 422)
+
+    async def test_issue_request_records_requested_help_types(self) -> None:
+        response = await self.client.post(
+            "/api/v1/issue-requests",
+            json={
+                "title": "Waterlogging near Hatigaon market",
+                "description": "Residents need review because the road floods after rain.",
+                "topic": "water",
+                "scope": "District",
+                "location": "Hatigaon, Assam",
+                "latitude": 26.1319,
+                "longitude": 91.7862,
+                "evidence_note": "Photos from the market road.",
+                "show_creator_name": False,
+                "requested_help_types": [
+                    "legal_help",
+                    "media_coverage",
+                    "subject_expert",
+                ],
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(response.status_code, 201)
+        body = response.json()
+        self.assertEqual(
+            body["requested_help_types"],
+            ["legal_help", "media_coverage", "subject_expert"],
+        )
+        self.assertEqual(body["approved_help_types"], [])
+
+    async def test_issue_request_approval_requires_two_image_evidence_files(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+                avatar_url="https://img.clerk.test/citizen.png",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Evidence required issue",
+                description="This request needs image proof before public approval.",
+                topic="water",
+                scope="District",
+                location="Hatigaon, Assam",
+                evidence_note="Only text evidence is not enough.",
+            )
+            db.add(issue_request)
+            db.commit()
+            request_id = issue_request.id
+
+        response = await self.client.patch(
+            f"/api/v1/issue-requests/{request_id}/review",
+            json={"status": "approved", "review_reason": "Trying approval."},
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            response.json()["detail"],
+            "At least two evidence images are required before approval. "
+            "This request has 0 reviewable image files.",
+        )
+
+    async def test_non_image_evidence_does_not_satisfy_issue_approval_requirement(
+        self,
+    ) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Mixed evidence issue",
+                description="This request has several files but not enough image proof.",
+                topic="water",
+                scope="District",
+                location="Hatigaon, Assam",
+                evidence_note="One image, one video and one PDF were attached.",
+            )
+            db.add(issue_request)
+            db.flush()
+            attachments = [
+                IssueRequestAttachment(
+                    issue_request_id=issue_request.id,
+                    uploader_user_id=normal_user.id,
+                    attachment_type=IssueRequestAttachmentType.IMAGE,
+                    file_name="waterlogging.jpg",
+                    content_type="image/jpeg",
+                    size_bytes=1024,
+                    storage_key=f"issue-requests/{issue_request.id}/waterlogging.jpg",
+                ),
+                IssueRequestAttachment(
+                    issue_request_id=issue_request.id,
+                    uploader_user_id=normal_user.id,
+                    attachment_type=IssueRequestAttachmentType.VIDEO,
+                    file_name="waterlogging-video.mp4",
+                    content_type="video/mp4",
+                    size_bytes=2048,
+                    storage_key=(
+                        f"issue-requests/{issue_request.id}/waterlogging-video.mp4"
+                    ),
+                ),
+                IssueRequestAttachment(
+                    issue_request_id=issue_request.id,
+                    uploader_user_id=normal_user.id,
+                    attachment_type=IssueRequestAttachmentType.DOCUMENT,
+                    file_name="complaint.pdf",
+                    content_type="application/pdf",
+                    size_bytes=4096,
+                    storage_key=f"issue-requests/{issue_request.id}/complaint.pdf",
+                ),
+            ]
+            db.add_all(attachments)
+            db.commit()
+            request_id = issue_request.id
+
+        response = await self.client.patch(
+            f"/api/v1/issue-requests/{request_id}/review",
+            json={"status": "approved", "review_reason": "Trying approval."},
+            headers={"Authorization": "Bearer moderator"},
+        )
+        feed_response = await self.client.get("/api/v1/issues")
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            response.json()["detail"],
+            "At least two evidence images are required before approval. "
+            "This request has 1 reviewable image files.",
+        )
+        self.assertEqual(feed_response.status_code, 200)
+        self.assertEqual(feed_response.json(), [])
+
+    async def test_attachment_approval_does_not_publish_pending_issue_request(
+        self,
+    ) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Attachment-only approval issue",
+                description="Attachment approval must not publish this issue by itself.",
+                topic="roads",
+                scope="District",
+                location="Guwahati, Assam",
+                evidence_note="Two photos are attached for independent review.",
+            )
+            db.add(issue_request)
+            db.flush()
+            first_attachment = IssueRequestAttachment(
+                issue_request_id=issue_request.id,
+                uploader_user_id=normal_user.id,
+                attachment_type=IssueRequestAttachmentType.IMAGE,
+                file_name="road-1.jpg",
+                content_type="image/jpeg",
+                size_bytes=1024,
+                storage_key=f"issue-requests/{issue_request.id}/road-1.jpg",
+            )
+            second_attachment = IssueRequestAttachment(
+                issue_request_id=issue_request.id,
+                uploader_user_id=normal_user.id,
+                attachment_type=IssueRequestAttachmentType.IMAGE,
+                file_name="road-2.jpg",
+                content_type="image/jpeg",
+                size_bytes=1025,
+                storage_key=f"issue-requests/{issue_request.id}/road-2.jpg",
+            )
+            db.add_all([first_attachment, second_attachment])
+            db.commit()
+            request_id = issue_request.id
+            attachment_ids = [first_attachment.id, second_attachment.id]
+
+        for attachment_id in attachment_ids:
+            review_response = await self.client.patch(
+                f"/api/v1/issue-requests/{request_id}/attachments/{attachment_id}/review",
+                json={"status": "approved", "review_reason": "Evidence verified."},
+                headers={"Authorization": "Bearer moderator"},
+            )
+            self.assertEqual(review_response.status_code, 200)
+            self.assertEqual(review_response.json()["status"], "approved")
+
+        feed_response = await self.client.get("/api/v1/issues")
+        detail_response = await self.client.get(
+            "/api/v1/issues/attachment-only-approval-issue"
+        )
+        request_response = await self.client.get(
+            f"/api/v1/issue-requests/{request_id}",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(feed_response.status_code, 200)
+        self.assertEqual(feed_response.json(), [])
+        self.assertEqual(detail_response.status_code, 404)
+        self.assertEqual(request_response.status_code, 200)
+        self.assertEqual(request_response.json()["status"], "submitted")
+
     async def test_clerk_user_created_webhook_creates_internal_user(self) -> None:
+        body, headers = self._signed_clerk_payload(
+            {
+                "type": "user.created",
+                "data": {
+                    "id": "user_from_webhook",
+                    "first_name": "Webhook",
+                    "last_name": "User",
+                    "image_url": "https://img.clerk.test/webhook.png",
+                    "primary_email_address_id": "email_1",
+                    "email_addresses": [
+                        {
+                            "id": "email_1",
+                            "email_address": "from-webhook@example.com",
+                        }
+                    ],
+                },
+            }
+        )
+
+        response = await self.client.post(
+            "/api/v1/webhooks/clerk", content=body, headers=headers
+        )
+
+        self.assertEqual(response.status_code, 202)
+        with self.app.state.db_session_factory() as db:
+            user = UserRepository(db).get_by_clerk_user_id("user_from_webhook")
+            self.assertIsNotNone(user)
+            assert user is not None
+            self.assertEqual(user.email, "from-webhook@example.com")
+            self.assertEqual(user.display_name, "Webhook User")
+            self.assertEqual(user.avatar_url, "https://img.clerk.test/webhook.png")
+
+    async def test_clerk_user_created_webhook_links_existing_email_user(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            existing_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_old_clerk_id",
+                email="from-webhook@example.com",
+                display_name="Old Name",
+            )
+            existing_user_id = existing_user.id
+            db.commit()
+
         body, headers = self._signed_clerk_payload(
             {
                 "type": "user.created",
@@ -298,12 +773,58 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(response.status_code, 202)
-        with self.app.state.db_session_factory() as db:
+        with session_factory() as db:
             user = UserRepository(db).get_by_clerk_user_id("user_from_webhook")
             self.assertIsNotNone(user)
             assert user is not None
+            self.assertEqual(user.id, existing_user_id)
             self.assertEqual(user.email, "from-webhook@example.com")
             self.assertEqual(user.display_name, "Webhook User")
+
+    async def test_current_user_links_existing_email_user_to_clerk_identity(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            existing_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_old_clerk_id",
+                email="citizen@example.com",
+                display_name="Old Name",
+            )
+            existing_user_id = existing_user.id
+            db.commit()
+
+        response = await self.client.get(
+            "/api/v1/users/me",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["id"], existing_user_id)
+        self.assertEqual(response.json()["clerk_user_id"], "user_123")
+        self.assertEqual(response.json()["email"], "citizen@example.com")
+        self.assertEqual(response.json()["display_name"], "Crox Citizen")
+        self.assertEqual(response.json()["avatar_url"], "https://img.clerk.test/citizen.png")
+
+    async def test_current_user_links_existing_email_user_after_normalization(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            existing_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_old_clerk_id",
+                email="  CITIZEN@example.com  ",
+                display_name="Old Name",
+            )
+            existing_user_id = existing_user.id
+            db.commit()
+
+        response = await self.client.get(
+            "/api/v1/users/me",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["id"], existing_user_id)
+        self.assertEqual(response.json()["clerk_user_id"], "user_123")
+        self.assertEqual(response.json()["email"], "citizen@example.com")
+        self.assertEqual(response.json()["display_name"], "Crox Citizen")
 
     async def test_clerk_user_updated_webhook_updates_internal_user(self) -> None:
         session_factory = self.app.state.db_session_factory
@@ -344,15 +865,28 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(user.email, "after@example.com")
             self.assertEqual(user.display_name, "After Name")
 
-    async def test_clerk_user_deleted_webhook_deletes_internal_user(self) -> None:
+    async def test_clerk_user_deleted_webhook_anonymizes_internal_user(self) -> None:
         session_factory = self.app.state.db_session_factory
         with session_factory() as db:
-            UserRepository(db).create_clerk_user(
+            user = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_delete_webhook",
                 email="delete@example.com",
                 display_name="Delete Me",
             )
+            user.username = "deleted-user"
+            db.add(
+                IssueRequest(
+                    creator_user_id=user.id,
+                    title="Referenced user issue",
+                    description="This issue keeps a foreign key to the deleted Clerk user.",
+                    topic="water",
+                    scope="District",
+                    location="Hatigaon",
+                    evidence_note="",
+                )
+            )
             db.commit()
+            user_id = user.id
 
         body, headers = self._signed_clerk_payload(
             {"type": "user.deleted", "data": {"id": "user_delete_webhook"}}
@@ -365,7 +899,13 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 202)
         with session_factory() as db:
             user = UserRepository(db).get_by_clerk_user_id("user_delete_webhook")
-            self.assertIsNone(user)
+            self.assertIsNotNone(user)
+            assert user is not None
+            self.assertEqual(user.id, user_id)
+            self.assertIsNone(user.email)
+            self.assertIsNone(user.username)
+            self.assertIsNone(user.avatar_url)
+            self.assertEqual(user.display_name, "Deleted Crox user")
 
     async def test_clerk_webhook_rejects_invalid_signature(self) -> None:
         response = await self.client.post(
@@ -908,6 +1448,449 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(response.status_code, 403)
 
+    async def test_creator_can_fetch_own_issue_request_detail(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Owner visible request",
+                description="The creator should be able to inspect all submitted facts.",
+                topic="water",
+                scope="Locality",
+                location="Bengaluru, Karnataka",
+                latitude=12.9716,
+                longitude=77.5946,
+                evidence_note="Residents shared field notes.",
+            )
+            db.add(issue_request)
+            db.commit()
+            request_id = issue_request.id
+
+        response = await self.client.get(
+            f"/api/v1/issue-requests/{request_id}",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["id"], request_id)
+        self.assertEqual(body["title"], "Owner visible request")
+        self.assertEqual(body["evidence_note"], "Residents shared field notes.")
+
+    async def test_creator_can_update_submitted_issue_request(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Original issue request",
+                description="The creator should be able to improve submitted facts.",
+                topic="water",
+                scope="Locality",
+                location="Bengaluru, Karnataka",
+                latitude=12.9716,
+                longitude=77.5946,
+                evidence_note="Original field note.",
+            )
+            db.add(issue_request)
+            db.commit()
+            request_id = issue_request.id
+
+        response = await self.client.patch(
+            f"/api/v1/issue-requests/{request_id}",
+            json={
+                "title": "Updated issue request",
+                "description": "The creator added better location, evidence, and impact details.",
+                "topic": "sanitation",
+                "scope": "District",
+                "location": "Guwahati, Assam",
+                "latitude": 26.1445,
+                "longitude": 91.7362,
+                "evidence_note": "Updated photos and ward complaint link.",
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["title"], "Updated issue request")
+        self.assertEqual(body["topic"], "sanitation")
+        self.assertEqual(body["status"], "submitted")
+        self.assertIsNone(body["pending_update_created_at"])
+
+    async def test_other_user_cannot_update_issue_request(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_other",
+                email="other@example.com",
+                display_name="Other Citizen",
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Owner only request",
+                description="Other users must not be allowed to rewrite this request.",
+                topic="water",
+                scope="Locality",
+                location="Bengaluru, Karnataka",
+                evidence_note="",
+            )
+            db.add(issue_request)
+            db.commit()
+            request_id = issue_request.id
+
+        response = await self.client.patch(
+            f"/api/v1/issue-requests/{request_id}",
+            json={
+                "title": "Malicious update",
+                "description": "This edit should not be accepted from a different user.",
+                "topic": "governance",
+                "scope": "State",
+                "location": "Assam",
+                "latitude": 26.2,
+                "longitude": 91.7,
+                "evidence_note": "No permission.",
+            },
+            headers={"Authorization": "Bearer other-user"},
+        )
+
+        self.assertEqual(response.status_code, 403)
+
+    async def test_moderator_can_fetch_issue_request_detail(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Moderator visible request",
+                description="Moderators should inspect submitted queue details.",
+                topic="health",
+                scope="District",
+                location="Barpeta, Assam",
+                latitude=26.3219,
+                longitude=91.0052,
+                evidence_note="Hospital staff reported missing night coverage.",
+            )
+            db.add(issue_request)
+            db.commit()
+            request_id = issue_request.id
+
+        response = await self.client.get(
+            f"/api/v1/issue-requests/{request_id}",
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["id"], request_id)
+        self.assertEqual(body["title"], "Moderator visible request")
+
+    async def test_creator_can_upload_and_list_issue_request_attachment(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Attachment request",
+                description="The creator should be able to attach evidence files.",
+                topic="water",
+                scope="Locality",
+                location="Bengaluru, Karnataka",
+                evidence_note="",
+            )
+            db.add(issue_request)
+            db.commit()
+            request_id = issue_request.id
+
+        upload_response = await self.client.post(
+            f"/api/v1/issue-requests/{request_id}/attachments/upload-url",
+            json={
+                "file_name": "water-report.pdf",
+                "content_type": "application/pdf",
+                "size_bytes": 2048,
+                "attachment_type": "document",
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(upload_response.status_code, 200)
+        upload_body = upload_response.json()
+        self.assertEqual(upload_body["method"], "PUT")
+        self.assertEqual(upload_body["headers"]["Content-Type"], "application/pdf")
+        self.assertIn(f"issue-requests/{request_id}/", upload_body["storage_key"])
+
+        create_response = await self.client.post(
+            f"/api/v1/issue-requests/{request_id}/attachments",
+            json={
+                "attachment_type": "other",
+                "file_name": "water-report.pdf",
+                "content_type": "application/pdf",
+                "size_bytes": 2048,
+                "storage_key": upload_body["storage_key"],
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        list_response = await self.client.get(
+            f"/api/v1/issue-requests/{request_id}/attachments",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(create_response.status_code, 201)
+        self.assertEqual(list_response.status_code, 200)
+        attachments = list_response.json()
+        self.assertEqual(len(attachments), 1)
+        self.assertEqual(attachments[0]["file_name"], "water-report.pdf")
+        self.assertEqual(attachments[0]["attachment_type"], "document")
+
+    async def test_direct_video_upload_metadata_is_classified_from_content_type(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Video attachment request",
+                description="The creator should be able to attach video evidence.",
+                topic="roads",
+                scope="District",
+                location="Guwahati, Assam",
+                evidence_note="",
+            )
+            db.add(issue_request)
+            db.commit()
+            request_id = issue_request.id
+
+        upload_response = await self.client.post(
+            f"/api/v1/issue-requests/{request_id}/attachments/upload-url",
+            json={
+                "file_name": "waterlogging.mp4",
+                "content_type": "video/mp4",
+                "size_bytes": 4096,
+                "attachment_type": "other",
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(upload_response.status_code, 200)
+        self.assertEqual(upload_response.json()["headers"]["Content-Type"], "video/mp4")
+
+        create_response = await self.client.post(
+            f"/api/v1/issue-requests/{request_id}/attachments",
+            json={
+                "attachment_type": "other",
+                "file_name": "waterlogging.mp4",
+                "content_type": "video/mp4",
+                "size_bytes": 4096,
+                "storage_key": upload_response.json()["storage_key"],
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(create_response.status_code, 201)
+        self.assertEqual(create_response.json()["attachment_type"], "video")
+
+    async def test_creator_can_upload_attachment_file_through_api(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="File upload request",
+                description="The API should upload file bytes to object storage.",
+                topic="water",
+                scope="Locality",
+                location="Bengaluru, Karnataka",
+                evidence_note="",
+            )
+            db.add(issue_request)
+            db.commit()
+            request_id = issue_request.id
+
+        response = await self.client.post(
+            f"/api/v1/issue-requests/{request_id}/attachments/upload",
+            params={"file_name": "field-photo.jpg"},
+            content=b"fake-image-bytes",
+            headers={
+                "Authorization": "Bearer valid-user",
+                "Content-Type": "image/jpeg",
+            },
+        )
+
+        self.assertEqual(response.status_code, 201)
+        body = response.json()
+        self.assertEqual(body["file_name"], "field-photo.jpg")
+        self.assertEqual(body["attachment_type"], "image")
+        self.assertEqual(body["size_bytes"], len(b"fake-image-bytes"))
+        self.assertEqual(
+            self.app.state.storage_signer.uploaded_objects[body["storage_key"]],
+            b"fake-image-bytes",
+        )
+
+    async def test_other_normal_user_cannot_attach_to_issue_request(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_other",
+                email="other@example.com",
+                display_name="Other Citizen",
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Private attachment request",
+                description="Other normal users should not add files.",
+                topic="education",
+                scope="District",
+                location="Bengaluru, Karnataka",
+                evidence_note="",
+            )
+            db.add(issue_request)
+            db.commit()
+            request_id = issue_request.id
+
+        response = await self.client.post(
+            f"/api/v1/issue-requests/{request_id}/attachments/upload-url",
+            json={
+                "file_name": "other.pdf",
+                "content_type": "application/pdf",
+                "size_bytes": 100,
+                "attachment_type": "document",
+            },
+            headers={"Authorization": "Bearer other-user"},
+        )
+
+        self.assertEqual(response.status_code, 403)
+
+    async def test_moderator_can_get_attachment_download_url(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Moderator attachment request",
+                description="Moderators should inspect evidence attachments.",
+                topic="health",
+                scope="District",
+                location="Bengaluru, Karnataka",
+                evidence_note="",
+            )
+            db.add(issue_request)
+            db.commit()
+            request_id = issue_request.id
+
+        upload_response = await self.client.post(
+            f"/api/v1/issue-requests/{request_id}/attachments/upload-url",
+            json={
+                "file_name": "clinic-photo.jpg",
+                "content_type": "image/jpeg",
+                "size_bytes": 4096,
+                "attachment_type": "image",
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        create_response = await self.client.post(
+            f"/api/v1/issue-requests/{request_id}/attachments",
+            json={
+                "attachment_type": "image",
+                "file_name": "clinic-photo.jpg",
+                "content_type": "image/jpeg",
+                "size_bytes": 4096,
+                "storage_key": upload_response.json()["storage_key"],
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        attachment_id = create_response.json()["id"]
+
+        download_response = await self.client.post(
+            f"/api/v1/issue-requests/{request_id}/attachments/{attachment_id}/download-url",
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(download_response.status_code, 200)
+        self.assertTrue(download_response.json()["download_url"].startswith("https://download.test/"))
+
+    async def test_other_normal_user_cannot_fetch_issue_request_detail(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_other",
+                email="other@example.com",
+                display_name="Other Citizen",
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Private request detail",
+                description="Other normal users should not inspect this request.",
+                topic="education",
+                scope="District",
+                location="Barpeta, Assam",
+                evidence_note="",
+            )
+            db.add(issue_request)
+            db.commit()
+            request_id = issue_request.id
+
+        response = await self.client.get(
+            f"/api/v1/issue-requests/{request_id}",
+            headers={"Authorization": "Bearer other-user"},
+        )
+
+        self.assertEqual(response.status_code, 403)
+
     async def test_moderator_can_access_issue_request_review_queue(self) -> None:
         session_factory = self.app.state.db_session_factory
         with session_factory() as db:
@@ -1246,6 +2229,172 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body["review_reason"], "Duplicate of an existing issue room.")
         self.assertIsNotNone(body["reviewed_at"])
 
+    async def test_owner_can_delete_unapproved_issue_request(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Delete my submitted issue",
+                description="The requester should be able to remove this before approval.",
+                topic="water",
+                scope="Locality",
+                location="Hatigaon, Assam",
+                evidence_note="",
+            )
+            db.add(issue_request)
+            db.flush()
+            db.add(
+                IssueRequestAttachment(
+                    issue_request_id=issue_request.id,
+                    uploader_user_id=normal_user.id,
+                    attachment_type=IssueRequestAttachmentType.IMAGE,
+                    file_name="delete-me.jpg",
+                    content_type="image/jpeg",
+                    size_bytes=2048,
+                    storage_key=f"issue-requests/{issue_request.id}/delete-me.jpg",
+                )
+            )
+            db.commit()
+            request_id = issue_request.id
+
+        delete_response = await self.client.delete(
+            f"/api/v1/issue-requests/{request_id}",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        get_response = await self.client.get(
+            f"/api/v1/issue-requests/{request_id}",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(delete_response.status_code, 204)
+        self.assertEqual(get_response.status_code, 404)
+        with session_factory() as db:
+            attachments = list(
+                db.scalars(
+                    select(IssueRequestAttachment).where(
+                        IssueRequestAttachment.issue_request_id == request_id
+                    )
+                )
+            )
+            self.assertEqual(attachments, [])
+
+    async def test_other_user_cannot_delete_issue_request(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Protected submitted issue",
+                description="Another user cannot delete this request.",
+                topic="water",
+                scope="Locality",
+                location="Hatigaon, Assam",
+                evidence_note="",
+            )
+            db.add(issue_request)
+            db.commit()
+            request_id = issue_request.id
+
+        response = await self.client.delete(
+            f"/api/v1/issue-requests/{request_id}",
+            headers={"Authorization": "Bearer other-user"},
+        )
+
+        self.assertEqual(response.status_code, 403)
+
+    async def test_admin_can_delete_another_users_unapproved_issue_request(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Admin deleted submitted issue",
+                description="Admins can remove non-public submitted requests.",
+                topic="roads",
+                scope="District",
+                location="Jorabat, Assam",
+                evidence_note="",
+            )
+            db.add(issue_request)
+            db.commit()
+            request_id = issue_request.id
+
+        response = await self.client.delete(
+            f"/api/v1/issue-requests/{request_id}",
+            headers={"Authorization": "Bearer admin"},
+        )
+
+        self.assertEqual(response.status_code, 204)
+        with session_factory() as db:
+            self.assertIsNone(db.get(IssueRequest, request_id))
+
+    async def test_approved_public_issue_request_cannot_be_deleted_from_request_flow(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Public issue cannot disappear from request delete",
+                description="Public rooms need a separate archive workflow.",
+                topic="roads",
+                scope="District",
+                location="Jorabat, Assam",
+                evidence_note="",
+                status=IssueRequestStatus.APPROVED,
+            )
+            db.add(issue_request)
+            db.flush()
+            issue = Issue(
+                source_issue_request_id=issue_request.id,
+                creator_user_id=normal_user.id,
+                slug="public-issue-cannot-disappear-from-request-delete",
+                title=issue_request.title,
+                description=issue_request.description,
+                topic=issue_request.topic,
+                scope=issue_request.scope,
+                location=issue_request.location,
+                evidence_note="",
+            )
+            db.add(issue)
+            db.commit()
+            request_id = issue_request.id
+
+        response = await self.client.delete(
+            f"/api/v1/issue-requests/{request_id}",
+            headers={"Authorization": "Bearer admin"},
+        )
+
+        self.assertEqual(response.status_code, 409)
+
     async def test_moderator_approval_publishes_issue_room(self) -> None:
         session_factory = self.app.state.db_session_factory
         with session_factory() as db:
@@ -1274,7 +2423,9 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
             db.add(issue_request)
             db.commit()
             request_id = issue_request.id
+            creator_id = normal_user.id
 
+        self._add_image_evidence(request_id, uploader_user_id=creator_id)
         review_response = await self.client.patch(
             f"/api/v1/issue-requests/{request_id}/review",
             json={
@@ -1297,6 +2448,478 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(issues[0]["source_issue_request_id"], request_id)
         self.assertEqual(issues[0]["latitude"], 26.322)
         self.assertEqual(issues[0]["longitude"], 91.0063)
+
+    async def test_moderator_approval_publishes_only_approved_help_types(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Help requested road issue",
+                description="Residents want support from legal, media, and local experts.",
+                topic="roads",
+                scope="District",
+                location="Hatigaon, Assam",
+                evidence_note="Two road photos and complaint details.",
+                requested_help_types=[
+                    "legal_help",
+                    "media_coverage",
+                    "subject_expert",
+                ],
+            )
+            db.add(issue_request)
+            db.commit()
+            request_id = issue_request.id
+            creator_id = normal_user.id
+
+        self._add_image_evidence(request_id, uploader_user_id=creator_id)
+        review_response = await self.client.patch(
+            f"/api/v1/issue-requests/{request_id}/review",
+            json={
+                "status": "approved",
+                "review_reason": "Legal and expert review are useful first.",
+                "approved_help_types": ["legal_help", "subject_expert"],
+            },
+            headers={"Authorization": "Bearer moderator"},
+        )
+        public_response = await self.client.get("/api/v1/issues/help-requested-road-issue")
+
+        self.assertEqual(review_response.status_code, 200)
+        self.assertEqual(
+            review_response.json()["requested_help_types"],
+            ["legal_help", "media_coverage", "subject_expert"],
+        )
+        self.assertEqual(
+            review_response.json()["approved_help_types"],
+            ["legal_help", "subject_expert"],
+        )
+        self.assertEqual(public_response.status_code, 200)
+        self.assertEqual(
+            public_response.json()["approved_help_types"],
+            ["legal_help", "subject_expert"],
+        )
+
+    async def test_user_help_offer_becomes_visible_assignment_after_review(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_other",
+                email="other@example.com",
+                display_name="Other Citizen",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Help slot road issue",
+                description="Residents need a lawyer and a reporter to move this forward.",
+                topic="roads",
+                scope="District",
+                location="Hatigaon, Assam",
+                evidence_note="Two photos and a resident statement.",
+                requested_help_types=["legal_help", "media_coverage"],
+            )
+            db.add(issue_request)
+            db.commit()
+            request_id = issue_request.id
+            creator_id = normal_user.id
+
+        self._add_image_evidence(request_id, uploader_user_id=creator_id)
+        review_response = await self.client.patch(
+            f"/api/v1/issue-requests/{request_id}/review",
+            json={
+                "status": "approved",
+                "review_reason": "Needs verified help.",
+                "approved_help_types": ["legal_help"],
+            },
+            headers={"Authorization": "Bearer moderator"},
+        )
+        self.assertEqual(review_response.status_code, 200)
+
+        unsupported_response = await self.client.post(
+            "/api/v1/issues/help-slot-road-issue/help-applications",
+            json={
+                "help_type": "media_coverage",
+                "note": "I can write about this.",
+                "credential_note": "Reporter.",
+            },
+            headers={"Authorization": "Bearer other-user"},
+        )
+        self.assertEqual(unsupported_response.status_code, 400)
+
+        application_response = await self.client.post(
+            "/api/v1/issues/help-slot-road-issue/help-applications",
+            json={
+                "help_type": "legal_help",
+                "note": "I can review notices and suggest lawful next steps.",
+                "credential_note": "Advocate with civic issue experience.",
+            },
+            headers={"Authorization": "Bearer other-user"},
+        )
+        self.assertEqual(application_response.status_code, 201)
+        application = application_response.json()
+        self.assertEqual(application["status"], IssueHelpApplicationStatus.PENDING_REVIEW)
+
+        public_before_review = await self.client.get("/api/v1/issues/help-slot-road-issue")
+        self.assertEqual(public_before_review.status_code, 200)
+        self.assertEqual(public_before_review.json()["help_assignments"], [])
+
+        queue_response = await self.client.get(
+            "/api/v1/issues/help-applications/review-queue",
+            headers={"Authorization": "Bearer moderator"},
+        )
+        self.assertEqual(queue_response.status_code, 200)
+        self.assertEqual(queue_response.json()["total"], 1)
+        self.assertEqual(queue_response.json()["items"][0]["help_type"], "legal_help")
+
+        approval_response = await self.client.patch(
+            f"/api/v1/issues/help-applications/{application['id']}/review",
+            json={"status": "approved", "review_reason": "Credential checked."},
+            headers={"Authorization": "Bearer moderator"},
+        )
+        self.assertEqual(approval_response.status_code, 200)
+        self.assertEqual(approval_response.json()["status"], "approved")
+
+        public_after_review = await self.client.get("/api/v1/issues/help-slot-road-issue")
+        self.assertEqual(public_after_review.status_code, 200)
+        self.assertEqual(
+            public_after_review.json()["help_assignments"],
+            [
+                {
+                    "help_type": "legal_help",
+                    "user_id": application["applicant_user_id"],
+                    "display_name": "Other Citizen",
+                    "handle": f"user-{application['applicant_user_id'][:8]}",
+                    "status": "active",
+                }
+            ],
+        )
+
+    async def test_approved_issue_request_edit_is_hidden_until_approved(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Original public road issue",
+                description="This approved issue is already visible in the public feed.",
+                topic="roads",
+                scope="Locality",
+                location="Hatigaon, Assam",
+                latitude=26.1445,
+                longitude=91.7362,
+                evidence_note="Original road photos.",
+            )
+            db.add(issue_request)
+            db.commit()
+            request_id = issue_request.id
+            creator_id = normal_user.id
+
+        self._add_image_evidence(request_id, uploader_user_id=creator_id)
+        approve_response = await self.client.patch(
+            f"/api/v1/issue-requests/{request_id}/review",
+            json={
+                "status": "approved",
+                "review_reason": "Enough evidence to publish.",
+            },
+            headers={"Authorization": "Bearer moderator"},
+        )
+        slug = "original-public-road-issue"
+        public_before_edit = await self.client.get(f"/api/v1/issues/{slug}")
+        edit_response = await self.client.patch(
+            f"/api/v1/issue-requests/{request_id}",
+            json={
+                "title": "Updated public road issue",
+                "description": "The requester added a more precise public impact description.",
+                "topic": "roads",
+                "scope": "District",
+                "location": "Guwahati, Assam",
+                "latitude": 26.1158,
+                "longitude": 91.7086,
+                "evidence_note": "New dated road photos and complaint number.",
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        public_while_pending = await self.client.get(f"/api/v1/issues/{slug}")
+        queue_response = await self.client.get(
+            "/api/v1/issue-requests/review-queue",
+            headers={"Authorization": "Bearer moderator"},
+        )
+        revision_approval_response = await self.client.patch(
+            f"/api/v1/issue-requests/{request_id}/review",
+            json={
+                "status": "approved",
+                "review_reason": "Updated evidence approved.",
+            },
+            headers={"Authorization": "Bearer moderator"},
+        )
+        public_after_approval = await self.client.get(f"/api/v1/issues/{slug}")
+
+        self.assertEqual(approve_response.status_code, 200)
+        self.assertEqual(public_before_edit.status_code, 200)
+        self.assertEqual(public_before_edit.json()["title"], "Original public road issue")
+        self.assertEqual(edit_response.status_code, 200)
+        edited = edit_response.json()
+        self.assertEqual(edited["title"], "Original public road issue")
+        self.assertEqual(edited["pending_title"], "Updated public road issue")
+        self.assertIsNotNone(edited["pending_update_created_at"])
+        self.assertEqual(public_while_pending.status_code, 200)
+        self.assertEqual(
+            public_while_pending.json()["title"],
+            "Original public road issue",
+        )
+        self.assertEqual(queue_response.status_code, 200)
+        self.assertEqual(queue_response.json()["items"][0]["id"], request_id)
+        self.assertEqual(revision_approval_response.status_code, 200)
+        self.assertIsNone(revision_approval_response.json()["pending_update_created_at"])
+        self.assertEqual(public_after_approval.status_code, 200)
+        self.assertEqual(public_after_approval.json()["title"], "Updated public road issue")
+        self.assertEqual(public_after_approval.json()["scope"], "District")
+
+    async def test_attachment_image_publishes_to_feed_after_initial_approval(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="School roof damage",
+                description="The classroom roof is damaged after rain and needs repairs.",
+                topic="education",
+                scope="District",
+                location="Barpeta, Assam",
+                evidence_note="Photo from the affected classroom.",
+            )
+            db.add(issue_request)
+            db.commit()
+            request_id = issue_request.id
+            creator_id = normal_user.id
+
+        self._add_image_evidence(request_id, uploader_user_id=creator_id)
+        upload_response = await self.client.post(
+            f"/api/v1/issue-requests/{request_id}/attachments/upload",
+            params={"file_name": "roof.jpg"},
+            content=b"roof-image",
+            headers={
+                "Authorization": "Bearer valid-user",
+                "Content-Type": "image/jpeg",
+            },
+        )
+        approval_response = await self.client.patch(
+            f"/api/v1/issue-requests/{request_id}/review",
+            json={"status": "approved", "review_reason": "Image evidence is valid."},
+            headers={"Authorization": "Bearer moderator"},
+        )
+        feed_response = await self.client.get("/api/v1/issues")
+
+        self.assertEqual(upload_response.status_code, 201)
+        self.assertEqual(upload_response.json()["status"], "submitted")
+        self.assertEqual(approval_response.status_code, 200)
+        self.assertEqual(feed_response.status_code, 200)
+        issue = feed_response.json()[0]
+        self.assertEqual(issue["title"], "School roof damage")
+        self.assertEqual(issue["primary_image_file_name"], "roof.jpg")
+        self.assertEqual(issue["primary_image_content_type"], "image/jpeg")
+        self.assertTrue(issue["primary_image_url"].startswith("https://download.test/"))
+        self.assertEqual(issue["evidence_count"], 3)
+        self.assertEqual(issue["evidence_files"][0]["file_name"], "roof.jpg")
+        self.assertEqual(issue["evidence_files"][0]["attachment_type"], "image")
+        self.assertTrue(issue["evidence_files"][0]["url"].startswith("https://download.test/"))
+
+    async def test_approved_issue_attachment_edit_is_hidden_until_approved(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Approved water issue",
+                description="This issue is already public without a photo.",
+                topic="water",
+                scope="Locality",
+                location="Hatigaon, Assam",
+                evidence_note="Initial report without an image.",
+            )
+            db.add(issue_request)
+            db.commit()
+            request_id = issue_request.id
+            creator_id = normal_user.id
+
+        self._add_image_evidence(request_id, uploader_user_id=creator_id)
+        approve_response = await self.client.patch(
+            f"/api/v1/issue-requests/{request_id}/review",
+            json={"status": "approved", "review_reason": "Initial approval."},
+            headers={"Authorization": "Bearer moderator"},
+        )
+        slug = "approved-water-issue"
+        public_before_upload = await self.client.get(f"/api/v1/issues/{slug}")
+        upload_response = await self.client.post(
+            f"/api/v1/issue-requests/{request_id}/attachments/upload",
+            params={"file_name": "waterlogged-road.jpg"},
+            content=b"water-image",
+            headers={
+                "Authorization": "Bearer valid-user",
+                "Content-Type": "image/jpeg",
+            },
+        )
+        public_while_pending = await self.client.get(f"/api/v1/issues/{slug}")
+        queue_response = await self.client.get(
+            "/api/v1/issue-requests/review-queue",
+            headers={"Authorization": "Bearer moderator"},
+        )
+        image_approval_response = await self.client.patch(
+            f"/api/v1/issue-requests/{request_id}/review",
+            json={"status": "approved", "review_reason": "Photo approved."},
+            headers={"Authorization": "Bearer moderator"},
+        )
+        public_after_approval = await self.client.get(f"/api/v1/issues/{slug}")
+
+        self.assertEqual(approve_response.status_code, 200)
+        self.assertEqual(public_before_upload.status_code, 200)
+        self.assertTrue(
+            public_before_upload.json()["primary_image_url"].startswith(
+                "https://download.test/"
+            )
+        )
+        self.assertEqual(public_before_upload.json()["evidence_count"], 2)
+        self.assertEqual(upload_response.status_code, 201)
+        self.assertEqual(upload_response.json()["status"], "submitted")
+        self.assertEqual(public_while_pending.status_code, 200)
+        self.assertEqual(
+            public_while_pending.json()["primary_image_url"],
+            public_before_upload.json()["primary_image_url"],
+        )
+        self.assertEqual(public_while_pending.json()["evidence_count"], 2)
+        self.assertEqual(queue_response.status_code, 200)
+        self.assertEqual(queue_response.json()["items"][0]["id"], request_id)
+        self.assertEqual(image_approval_response.status_code, 200)
+        self.assertIsNone(image_approval_response.json()["pending_update_created_at"])
+        self.assertEqual(public_after_approval.status_code, 200)
+        published_issue = public_after_approval.json()
+        self.assertEqual(published_issue["primary_image_file_name"], "waterlogged-road.jpg")
+        self.assertTrue(
+            published_issue["primary_image_url"].startswith("https://download.test/")
+        )
+        self.assertEqual(published_issue["evidence_count"], 3)
+        self.assertEqual(
+            published_issue["evidence_files"][0]["file_name"],
+            "waterlogged-road.jpg",
+        )
+
+    async def test_moderator_can_approve_single_attachment_for_public_issue(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Public drainage issue",
+                description="This approved issue needs a later image reviewed.",
+                topic="sanitation",
+                scope="Locality",
+                location="Hatigaon, Assam",
+                evidence_note="Initial text report.",
+            )
+            db.add(issue_request)
+            db.commit()
+            request_id = issue_request.id
+            creator_id = normal_user.id
+
+        self._add_image_evidence(request_id, uploader_user_id=creator_id)
+        await self.client.patch(
+            f"/api/v1/issue-requests/{request_id}/review",
+            json={"status": "approved", "review_reason": "Initial approval."},
+            headers={"Authorization": "Bearer moderator"},
+        )
+        upload_response = await self.client.post(
+            f"/api/v1/issue-requests/{request_id}/attachments/upload",
+            params={"file_name": "drain.jpg"},
+            content=b"drain-image",
+            headers={
+                "Authorization": "Bearer valid-user",
+                "Content-Type": "image/jpeg",
+            },
+        )
+        attachment_id = upload_response.json()["id"]
+        normal_user_review_response = await self.client.patch(
+            f"/api/v1/issue-requests/{request_id}/attachments/{attachment_id}/review",
+            json={"status": "approved", "review_reason": "Verified image."},
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        moderator_review_response = await self.client.patch(
+            f"/api/v1/issue-requests/{request_id}/attachments/{attachment_id}/review",
+            json={"status": "approved", "review_reason": "Verified image."},
+            headers={"Authorization": "Bearer moderator"},
+        )
+        public_response = await self.client.get("/api/v1/issues/public-drainage-issue")
+        request_response = await self.client.get(
+            f"/api/v1/issue-requests/{request_id}",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(normal_user_review_response.status_code, 403)
+        self.assertEqual(moderator_review_response.status_code, 200)
+        self.assertEqual(moderator_review_response.json()["status"], "approved")
+        self.assertEqual(public_response.status_code, 200)
+        self.assertEqual(public_response.json()["primary_image_file_name"], "drain.jpg")
+        self.assertEqual(public_response.json()["evidence_count"], 3)
+        self.assertIsNone(request_response.json()["pending_update_created_at"])
 
     async def test_approving_issue_request_is_idempotent_for_published_issue(self) -> None:
         session_factory = self.app.state.db_session_factory
@@ -1324,7 +2947,9 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
             db.add(issue_request)
             db.commit()
             request_id = issue_request.id
+            creator_id = normal_user.id
 
+        self._add_image_evidence(request_id, uploader_user_id=creator_id)
         payload = {
             "status": "approved",
             "review_reason": "Approved for public review.",
@@ -1376,10 +3001,962 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), [])
 
-    async def test_issue_list_requires_authentication(self) -> None:
+    async def test_approved_attachment_is_hidden_until_issue_request_is_approved(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Pending request with approved attachment",
+                description="Evidence can be approved independently but must not publish first.",
+                topic="roads",
+                scope="District",
+                location="Guwahati, Assam",
+                evidence_note="Photo evidence was reviewed before the main issue.",
+            )
+            db.add(issue_request)
+            db.flush()
+            issue = Issue(
+                source_issue_request_id=issue_request.id,
+                creator_user_id=normal_user.id,
+                slug="pending-request-with-approved-attachment",
+                title="Pending request with approved attachment",
+                description="This open row must stay hidden until the source request is approved.",
+                topic="roads",
+                scope="District",
+                location="Guwahati, Assam",
+                evidence_note="Photo evidence was reviewed before the main issue.",
+            )
+            db.add(issue)
+            attachment = IssueRequestAttachment(
+                issue_request_id=issue_request.id,
+                uploader_user_id=normal_user.id,
+                attachment_type=IssueRequestAttachmentType.IMAGE,
+                file_name="reviewed-before-main-approval.jpg",
+                content_type="image/jpeg",
+                size_bytes=2048,
+                storage_key=(
+                    f"issue-requests/{issue_request.id}/"
+                    "reviewed-before-main-approval.jpg"
+                ),
+                status=IssueRequestAttachmentStatus.APPROVED,
+            )
+            db.add(attachment)
+            db.commit()
+            attachment_id = attachment.id
+
+        list_response = await self.client.get("/api/v1/issues")
+        detail_response = await self.client.get(
+            "/api/v1/issues/pending-request-with-approved-attachment"
+        )
+        evidence_support_response = await self.client.post(
+            f"/api/v1/issues/evidence/{attachment_id}/support",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(list_response.status_code, 200)
+        self.assertEqual(list_response.json(), [])
+        self.assertEqual(detail_response.status_code, 404)
+        self.assertEqual(evidence_support_response.status_code, 404)
+
+    async def test_approved_issue_list_is_public(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            db.add(
+                Issue(
+                    creator_user_id=normal_user.id,
+                    slug="public-water-issue",
+                    title="Public water issue",
+                    description="Approved issues should be readable without sign-in.",
+                    topic="water",
+                    scope="Locality",
+                    location="Hatigaon, Assam",
+                    evidence_note="Waterlogged public road.",
+                )
+            )
+            db.commit()
+
         response = await self.client.get("/api/v1/issues")
 
-        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()[0]["slug"], "public-water-issue")
+
+    async def test_approved_issue_detail_is_public_by_slug(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            db.add(
+                Issue(
+                    creator_user_id=normal_user.id,
+                    slug="hatigaon-waterloggin",
+                    title="Hatigaon Waterloggin",
+                    description="Waterlogging should open as a public issue page.",
+                    topic="water",
+                    scope="Locality",
+                    location="Hatigaon, Assam",
+                    evidence_note="Residents submitted field evidence.",
+                )
+            )
+            db.commit()
+
+        response = await self.client.get("/api/v1/issues/hatigaon-waterloggin")
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["slug"], "hatigaon-waterloggin")
+        self.assertEqual(body["title"], "Hatigaon Waterloggin")
+        self.assertEqual(body["watcher_count"], 0)
+        self.assertEqual(body["affected_count"], 0)
+        self.assertEqual(body["creator_display_name"], "Crox user")
+        self.assertFalse(body["creator_profile_is_public"])
+
+    async def test_issue_request_creator_can_choose_public_byline(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            user.username = "crox-citizen"
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            db.commit()
+
+        create_response = await self.client.post(
+            "/api/v1/issue-requests",
+            json={
+                "title": "Public byline issue",
+                "description": "The requester wants their profile shown publicly.",
+                "topic": "water",
+                "scope": "Locality",
+                "location": "Hatigaon, Assam",
+                "latitude": 26.1319,
+                "longitude": 91.7862,
+                "evidence_note": "",
+                "show_creator_name": True,
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        request_id = create_response.json()["id"]
+        await self._upload_image_evidence(request_id)
+        approve_response = await self.client.patch(
+            f"/api/v1/issue-requests/{request_id}/review",
+            json={"status": "approved", "review_reason": "Enough detail."},
+            headers={"Authorization": "Bearer moderator"},
+        )
+        public_response = await self.client.get("/api/v1/issues/public-byline-issue")
+
+        self.assertEqual(create_response.status_code, 201)
+        self.assertTrue(create_response.json()["show_creator_name"])
+        self.assertEqual(approve_response.status_code, 200)
+        self.assertEqual(public_response.status_code, 200)
+        self.assertEqual(public_response.json()["creator_display_name"], "Crox Citizen")
+        self.assertEqual(public_response.json()["creator_handle"], "crox-citizen")
+        self.assertTrue(public_response.json()["creator_profile_is_public"])
+
+    async def test_approved_issue_byline_edit_is_hidden_until_approved(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            user.username = "crox-citizen"
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            db.commit()
+
+        create_response = await self.client.post(
+            "/api/v1/issue-requests",
+            json={
+                "title": "Private byline issue",
+                "description": "The requester starts anonymous and changes later.",
+                "topic": "education",
+                "scope": "District",
+                "location": "Barpeta, Assam",
+                "latitude": 26.322,
+                "longitude": 91.0063,
+                "evidence_note": "",
+                "show_creator_name": False,
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        request_id = create_response.json()["id"]
+        await self._upload_image_evidence(request_id)
+        await self.client.patch(
+            f"/api/v1/issue-requests/{request_id}/review",
+            json={"status": "approved", "review_reason": "Enough detail."},
+            headers={"Authorization": "Bearer moderator"},
+        )
+        public_before_edit = await self.client.get("/api/v1/issues/private-byline-issue")
+        edit_response = await self.client.patch(
+            f"/api/v1/issue-requests/{request_id}",
+            json={
+                "title": "Private byline issue",
+                "description": "The requester starts anonymous and changes later.",
+                "topic": "education",
+                "scope": "District",
+                "location": "Barpeta, Assam",
+                "latitude": 26.322,
+                "longitude": 91.0063,
+                "evidence_note": "",
+                "show_creator_name": True,
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        public_while_pending = await self.client.get("/api/v1/issues/private-byline-issue")
+        approve_edit_response = await self.client.patch(
+            f"/api/v1/issue-requests/{request_id}/review",
+            json={"status": "approved", "review_reason": "Requester identity approved."},
+            headers={"Authorization": "Bearer moderator"},
+        )
+        public_after_approval = await self.client.get("/api/v1/issues/private-byline-issue")
+
+        self.assertEqual(public_before_edit.status_code, 200)
+        self.assertEqual(public_before_edit.json()["creator_display_name"], "Crox user")
+        self.assertEqual(edit_response.status_code, 200)
+        self.assertEqual(edit_response.json()["pending_show_creator_name"], True)
+        self.assertEqual(public_while_pending.status_code, 200)
+        self.assertEqual(public_while_pending.json()["creator_display_name"], "Crox user")
+        self.assertEqual(approve_edit_response.status_code, 200)
+        self.assertEqual(public_after_approval.status_code, 200)
+        self.assertEqual(
+            public_after_approval.json()["creator_display_name"],
+            "Crox Citizen",
+        )
+        self.assertTrue(public_after_approval.json()["creator_profile_is_public"])
+
+    async def test_issue_comments_are_public_immediately_after_submission(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            db.add(
+                Issue(
+                    creator_user_id=normal_user.id,
+                    slug="public-comment-issue",
+                    title="Public comment issue",
+                    description="Approved issues should accept public comments.",
+                    topic="water",
+                    scope="Locality",
+                    location="Hatigaon, Assam",
+                    evidence_note="",
+                )
+            )
+            db.commit()
+
+        create_response = await self.client.post(
+            "/api/v1/issues/public-comment-issue/comments",
+            json={"body": "The same issue is affecting my lane too."},
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        public_after_submission = await self.client.get(
+            "/api/v1/issues/public-comment-issue"
+        )
+        public_list_after_submission = await self.client.get("/api/v1/issues")
+        normal_queue_response = await self.client.get(
+            "/api/v1/issues/comments/review-queue",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        moderator_queue_response = await self.client.get(
+            "/api/v1/issues/comments/review-queue",
+            headers={"Authorization": "Bearer moderator"},
+        )
+        comments_response = await self.client.get(
+            "/api/v1/issues/public-comment-issue/comments"
+        )
+
+        self.assertEqual(create_response.status_code, 201)
+        self.assertEqual(create_response.json()["status"], "visible")
+        self.assertEqual(public_after_submission.status_code, 200)
+        self.assertEqual(public_after_submission.json()["comment_count"], 1)
+        self.assertEqual(
+            public_after_submission.json()["comments"][0]["body"],
+            "The same issue is affecting my lane too.",
+        )
+        self.assertEqual(
+            public_after_submission.json()["comments"][0]["author_avatar_url"],
+            "https://img.clerk.test/citizen.png",
+        )
+        listed_issue = next(
+            issue
+            for issue in public_list_after_submission.json()
+            if issue["slug"] == "public-comment-issue"
+        )
+        self.assertEqual(listed_issue["comment_count"], 1)
+        self.assertEqual(
+            listed_issue["comments"][0]["body"],
+            "The same issue is affecting my lane too.",
+        )
+        self.assertEqual(
+            listed_issue["comments"][0]["author_avatar_url"],
+            "https://img.clerk.test/citizen.png",
+        )
+        self.assertEqual(normal_queue_response.status_code, 403)
+        self.assertEqual(moderator_queue_response.status_code, 200)
+        self.assertEqual(moderator_queue_response.json()["total"], 0)
+        self.assertEqual(comments_response.status_code, 200)
+        self.assertEqual(len(comments_response.json()), 1)
+
+    async def test_issue_comment_credit_limit_blocks_discussion_comment(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            db.add(
+                Issue(
+                    creator_user_id=normal_user.id,
+                    slug="comment-credit-issue",
+                    title="Comment credit issue",
+                    description="Discussion comments should respect account credit limits.",
+                    topic="water",
+                    scope="Locality",
+                    location="Hatigaon, Assam",
+                    evidence_note="",
+                )
+            )
+            db.commit()
+
+        self.rate_limiter.allowed = False
+        self.rate_limiter.retry_after_seconds = 120
+
+        blocked_response = await self.client.post(
+            "/api/v1/issues/comment-credit-issue/comments",
+            json={"body": "This should hit the comment credit limit."},
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        public_response = await self.client.get("/api/v1/issues/comment-credit-issue")
+
+        self.assertEqual(blocked_response.status_code, 429)
+        self.assertEqual(
+            blocked_response.json()["detail"],
+            "Comment credit limit reached. Try again later.",
+        )
+        self.assertEqual(blocked_response.headers["retry-after"], "120")
+        self.assertEqual(len(self.rate_limiter.calls), 1)
+        self.assertTrue(
+            str(self.rate_limiter.calls[0]["key"]).startswith(
+                "discussion-comments:"
+            )
+        )
+        self.assertEqual(self.rate_limiter.calls[0]["limit"], 30)
+        self.assertEqual(self.rate_limiter.calls[0]["window_seconds"], 86400)
+        self.assertEqual(public_response.status_code, 200)
+        self.assertEqual(public_response.json()["comment_count"], 0)
+        self.assertEqual(public_response.json()["comments"], [])
+
+    async def test_issue_comment_replies_are_limited_to_three_levels(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_other",
+                email="other@example.com",
+                display_name="Other Citizen",
+            )
+            db.add(
+                Issue(
+                    creator_user_id=normal_user.id,
+                    slug="reply-depth-issue",
+                    title="Reply depth issue",
+                    description="Discussion should allow replies but avoid infinite nesting.",
+                    topic="water",
+                    scope="Locality",
+                    location="Hatigaon, Assam",
+                    evidence_note="",
+                )
+            )
+            db.commit()
+
+        root_response = await self.client.post(
+            "/api/v1/issues/reply-depth-issue/comments",
+            json={"body": "Root comment"},
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        reply_response = await self.client.post(
+            "/api/v1/issues/reply-depth-issue/comments",
+            json={
+                "body": "First reply",
+                "parent_comment_id": root_response.json()["id"],
+            },
+            headers={"Authorization": "Bearer other-user"},
+        )
+        reply_to_reply_response = await self.client.post(
+            "/api/v1/issues/reply-depth-issue/comments",
+            json={
+                "body": "Second level reply",
+                "parent_comment_id": reply_response.json()["id"],
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        blocked_response = await self.client.post(
+            "/api/v1/issues/reply-depth-issue/comments",
+            json={
+                "body": "Too deep",
+                "parent_comment_id": reply_to_reply_response.json()["id"],
+            },
+            headers={"Authorization": "Bearer other-user"},
+        )
+        public_response = await self.client.get("/api/v1/issues/reply-depth-issue")
+
+        self.assertEqual(root_response.status_code, 201)
+        self.assertEqual(reply_response.status_code, 201)
+        self.assertEqual(reply_to_reply_response.status_code, 201)
+        self.assertEqual(blocked_response.status_code, 400)
+        self.assertEqual(
+            blocked_response.json()["detail"],
+            "Reply limit reached for this thread.",
+        )
+        self.assertEqual(public_response.status_code, 200)
+        root_comment = public_response.json()["comments"][0]
+        self.assertEqual(root_comment["body"], "Root comment")
+        self.assertEqual(root_comment["replies"][0]["body"], "First reply")
+        self.assertEqual(
+            root_comment["replies"][0]["replies"][0]["body"],
+            "Second level reply",
+        )
+        self.assertEqual(root_comment["replies"][0]["replies"][0]["replies"], [])
+
+    async def test_issue_detail_includes_public_activity_timeline(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            creator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            other_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_other",
+                email="other@example.com",
+                display_name="Other Citizen",
+            )
+            reviewer = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            created_at = datetime(2026, 8, 30, 8, 0, tzinfo=UTC)
+            issue_request = IssueRequest(
+                creator_user_id=creator.id,
+                title="Public activity issue",
+                description="Public activity should show verified room events only.",
+                topic="water",
+                scope="Locality",
+                location="Hatigaon, Assam",
+                evidence_note="",
+                status=IssueRequestStatus.APPROVED,
+                created_at=created_at,
+            )
+            db.add(issue_request)
+            db.flush()
+            issue = Issue(
+                source_issue_request_id=issue_request.id,
+                creator_user_id=creator.id,
+                approved_by_user_id=reviewer.id,
+                slug="public-activity-issue",
+                title="Public activity issue",
+                description="Public activity should show verified room events only.",
+                topic="water",
+                scope="Locality",
+                location="Hatigaon, Assam",
+                evidence_note="",
+                watcher_count=1,
+                affected_count=1,
+                created_at=created_at,
+            )
+            db.add(issue)
+            db.flush()
+            db.add_all(
+                [
+                    IssueRequestAttachment(
+                        issue_request_id=issue_request.id,
+                        uploader_user_id=creator.id,
+                        attachment_type=IssueRequestAttachmentType.IMAGE,
+                        file_name="verified-photo.jpg",
+                        content_type="image/jpeg",
+                        size_bytes=2048,
+                        storage_key="issue-requests/verified-photo.jpg",
+                        status=IssueRequestAttachmentStatus.APPROVED,
+                        reviewed_by_user_id=reviewer.id,
+                        reviewed_at=created_at + timedelta(minutes=10),
+                        created_at=created_at + timedelta(minutes=5),
+                    ),
+                    IssueRequestAttachment(
+                        issue_request_id=issue_request.id,
+                        uploader_user_id=creator.id,
+                        attachment_type=IssueRequestAttachmentType.IMAGE,
+                        file_name="pending-photo.jpg",
+                        content_type="image/jpeg",
+                        size_bytes=2048,
+                        storage_key="issue-requests/pending-photo.jpg",
+                        status=IssueRequestAttachmentStatus.SUBMITTED,
+                        created_at=created_at + timedelta(minutes=20),
+                    ),
+                    IssueComment(
+                        issue_id=issue.id,
+                        author_user_id=other_user.id,
+                        body="This comment has been reviewed.",
+                        status=IssueCommentStatus.VISIBLE,
+                        reviewed_by_user_id=reviewer.id,
+                        reviewed_at=created_at + timedelta(minutes=30),
+                        created_at=created_at + timedelta(minutes=25),
+                    ),
+                    IssueComment(
+                        issue_id=issue.id,
+                        author_user_id=creator.id,
+                        body="This pending comment should not be public.",
+                        status=IssueCommentStatus.PENDING_REVIEW,
+                        created_at=created_at + timedelta(minutes=40),
+                    ),
+                    IssueRoomWatch(
+                        issue_id=issue.id,
+                        user_id=other_user.id,
+                        created_at=created_at + timedelta(minutes=45),
+                    ),
+                    IssueRoomAffectedMarker(
+                        issue_id=issue.id,
+                        user_id=other_user.id,
+                        created_at=created_at + timedelta(minutes=50),
+                    ),
+                ]
+            )
+            db.commit()
+
+        response = await self.client.get("/api/v1/issues/public-activity-issue")
+
+        self.assertEqual(response.status_code, 200)
+        activity_items = response.json()["activity_items"]
+        self.assertEqual(
+            [item["event_type"] for item in activity_items],
+            [
+                "affected_marked",
+                "watch_added",
+                "comment_approved",
+                "evidence_approved",
+                "room_opened",
+            ],
+        )
+        self.assertEqual(activity_items[2]["actor_display_name"], "Other Citizen")
+        self.assertEqual(activity_items[3]["subject"], "verified-photo.jpg")
+        self.assertNotIn("pending-photo.jpg", json.dumps(activity_items))
+        self.assertNotIn("pending comment", json.dumps(activity_items))
+
+    async def test_issue_challenges_are_hidden_until_moderator_acceptance(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            creator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            db.add(
+                Issue(
+                    creator_user_id=creator.id,
+                    slug="challengeable-issue",
+                    title="Challengeable issue",
+                    description="Approved issues can be challenged with reviewed evidence.",
+                    topic="water",
+                    scope="Locality",
+                    location="Hatigaon, Assam",
+                    evidence_note="",
+                )
+            )
+            db.commit()
+
+        create_response = await self.client.post(
+            "/api/v1/issues/challengeable-issue/challenges",
+            json={
+                "reason": "possible duplicate",
+                "details": "This looks like the same lane reported in another public room.",
+                "evidence_note": "Existing room link and ward number match.",
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        public_while_pending = await self.client.get(
+            "/api/v1/issues/challengeable-issue"
+        )
+        public_challenges_while_pending = await self.client.get(
+            "/api/v1/issues/challengeable-issue/challenges"
+        )
+        normal_queue_response = await self.client.get(
+            "/api/v1/issues/challenges/review-queue",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        moderator_queue_response = await self.client.get(
+            "/api/v1/issues/challenges/review-queue",
+            headers={"Authorization": "Bearer moderator"},
+        )
+        challenge_id = create_response.json()["id"]
+        accept_response = await self.client.patch(
+            f"/api/v1/issues/challenges/{challenge_id}/review",
+            json={
+                "status": "accepted",
+                "review_reason": "Useful duplicate check for moderators.",
+            },
+            headers={"Authorization": "Bearer moderator"},
+        )
+        public_after_acceptance = await self.client.get(
+            "/api/v1/issues/challengeable-issue"
+        )
+        public_challenges_after_acceptance = await self.client.get(
+            "/api/v1/issues/challengeable-issue/challenges"
+        )
+
+        self.assertEqual(create_response.status_code, 201)
+        self.assertEqual(create_response.json()["status"], "pending_review")
+        self.assertEqual(public_while_pending.status_code, 200)
+        self.assertEqual(public_while_pending.json()["challenge_count"], 0)
+        self.assertEqual(public_while_pending.json()["challenges"], [])
+        self.assertEqual(public_challenges_while_pending.status_code, 200)
+        self.assertEqual(public_challenges_while_pending.json(), [])
+        self.assertEqual(normal_queue_response.status_code, 403)
+        self.assertEqual(moderator_queue_response.status_code, 200)
+        self.assertEqual(moderator_queue_response.json()["total"], 1)
+        self.assertEqual(accept_response.status_code, 200)
+        self.assertEqual(accept_response.json()["status"], "accepted")
+        self.assertEqual(public_after_acceptance.status_code, 200)
+        self.assertEqual(public_after_acceptance.json()["challenge_count"], 1)
+        self.assertEqual(
+            public_after_acceptance.json()["challenges"][0]["reason"],
+            "possible duplicate",
+        )
+        self.assertEqual(public_challenges_after_acceptance.status_code, 200)
+        self.assertEqual(len(public_challenges_after_acceptance.json()), 1)
+        self.assertIn(
+            "challenge_accepted",
+            [
+                item["event_type"]
+                for item in public_after_acceptance.json()["activity_items"]
+            ],
+        )
+
+    async def test_user_can_support_visible_comment_once(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            creator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            other_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_other",
+                email="other@example.com",
+                display_name="Other Citizen",
+            )
+            issue = Issue(
+                creator_user_id=creator.id,
+                slug="comment-support-issue",
+                title="Comment support issue",
+                description="Visible comments can be supported by signed-in users.",
+                topic="water",
+                scope="Locality",
+                location="Hatigaon, Assam",
+                evidence_note="",
+            )
+            db.add(issue)
+            db.flush()
+            visible_comment = IssueComment(
+                issue_id=issue.id,
+                author_user_id=other_user.id,
+                body="This reviewed comment adds local context.",
+                status=IssueCommentStatus.VISIBLE,
+            )
+            pending_comment = IssueComment(
+                issue_id=issue.id,
+                author_user_id=other_user.id,
+                body="This pending comment is not public yet.",
+                status=IssueCommentStatus.PENDING_REVIEW,
+            )
+            db.add_all([visible_comment, pending_comment])
+            db.commit()
+            visible_comment_id = visible_comment.id
+            pending_comment_id = pending_comment.id
+
+        support_response = await self.client.post(
+            f"/api/v1/issues/comments/{visible_comment_id}/support",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        repeat_support_response = await self.client.post(
+            f"/api/v1/issues/comments/{visible_comment_id}/support",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        pending_support_response = await self.client.post(
+            f"/api/v1/issues/comments/{pending_comment_id}/support",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        public_response = await self.client.get("/api/v1/issues/comment-support-issue")
+        unsupport_response = await self.client.delete(
+            f"/api/v1/issues/comments/{visible_comment_id}/support",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(support_response.status_code, 200)
+        self.assertEqual(support_response.json()["support_count"], 1)
+        self.assertEqual(repeat_support_response.status_code, 200)
+        self.assertEqual(repeat_support_response.json()["support_count"], 1)
+        self.assertEqual(pending_support_response.status_code, 404)
+        self.assertEqual(public_response.status_code, 200)
+        self.assertEqual(public_response.json()["comments"][0]["support_count"], 1)
+        self.assertEqual(unsupport_response.status_code, 200)
+        self.assertEqual(unsupport_response.json()["support_count"], 0)
+
+    async def test_user_can_support_approved_evidence_once(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            creator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            issue_request = IssueRequest(
+                creator_user_id=creator.id,
+                title="Evidence support issue",
+                description="Approved evidence can be supported by signed-in users.",
+                topic="roads",
+                scope="Locality",
+                location="Hatigaon, Assam",
+                evidence_note="",
+                status=IssueRequestStatus.APPROVED,
+            )
+            db.add(issue_request)
+            db.flush()
+            issue = Issue(
+                source_issue_request_id=issue_request.id,
+                creator_user_id=creator.id,
+                slug="evidence-support-issue",
+                title="Evidence support issue",
+                description="Approved evidence can be supported by signed-in users.",
+                topic="roads",
+                scope="Locality",
+                location="Hatigaon, Assam",
+                evidence_note="",
+            )
+            approved_attachment = IssueRequestAttachment(
+                issue_request_id=issue_request.id,
+                uploader_user_id=creator.id,
+                attachment_type=IssueRequestAttachmentType.IMAGE,
+                file_name="approved-road.jpg",
+                content_type="image/jpeg",
+                size_bytes=2048,
+                storage_key="issue-requests/approved-road.jpg",
+                status=IssueRequestAttachmentStatus.APPROVED,
+            )
+            pending_attachment = IssueRequestAttachment(
+                issue_request_id=issue_request.id,
+                uploader_user_id=creator.id,
+                attachment_type=IssueRequestAttachmentType.IMAGE,
+                file_name="pending-road.jpg",
+                content_type="image/jpeg",
+                size_bytes=2048,
+                storage_key="issue-requests/pending-road.jpg",
+                status=IssueRequestAttachmentStatus.SUBMITTED,
+            )
+            db.add_all([issue, approved_attachment, pending_attachment])
+            db.commit()
+            approved_attachment_id = approved_attachment.id
+            pending_attachment_id = pending_attachment.id
+
+        support_response = await self.client.post(
+            f"/api/v1/issues/evidence/{approved_attachment_id}/support",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        repeat_support_response = await self.client.post(
+            f"/api/v1/issues/evidence/{approved_attachment_id}/support",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        pending_support_response = await self.client.post(
+            f"/api/v1/issues/evidence/{pending_attachment_id}/support",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        public_response = await self.client.get("/api/v1/issues/evidence-support-issue")
+        unsupport_response = await self.client.delete(
+            f"/api/v1/issues/evidence/{approved_attachment_id}/support",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(support_response.status_code, 200)
+        self.assertEqual(support_response.json()["support_count"], 1)
+        self.assertEqual(repeat_support_response.status_code, 200)
+        self.assertEqual(repeat_support_response.json()["support_count"], 1)
+        self.assertEqual(pending_support_response.status_code, 404)
+        self.assertEqual(public_response.status_code, 200)
+        self.assertEqual(public_response.json()["evidence_files"][0]["support_count"], 1)
+        self.assertEqual(unsupport_response.status_code, 200)
+        self.assertEqual(unsupport_response.json()["support_count"], 0)
+
+    async def test_issue_room_interactions_require_authentication(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            db.add(
+                Issue(
+                    creator_user_id=normal_user.id,
+                    slug="public-room",
+                    title="Public room",
+                    description="Public issue room.",
+                    topic="water",
+                    scope="Locality",
+                    location="Hatigaon, Assam",
+                    evidence_note="",
+                )
+            )
+            db.commit()
+
+        for method, path in [
+            ("GET", "/api/v1/issues/public-room/engagement"),
+            ("POST", "/api/v1/issues/public-room/watch"),
+            ("DELETE", "/api/v1/issues/public-room/watch"),
+            ("POST", "/api/v1/issues/public-room/affected"),
+            ("DELETE", "/api/v1/issues/public-room/affected"),
+        ]:
+            response = await self.client.request(method, path)
+            self.assertEqual(response.status_code, 401)
+
+    async def test_user_can_watch_and_unwatch_issue_room(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            db.add(
+                Issue(
+                    creator_user_id=normal_user.id,
+                    slug="watchable-room",
+                    title="Watchable room",
+                    description="Users can subscribe to updates.",
+                    topic="water",
+                    scope="Locality",
+                    location="Hatigaon, Assam",
+                    evidence_note="",
+                )
+            )
+            db.commit()
+
+        watch_response = await self.client.post(
+            "/api/v1/issues/watchable-room/watch",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        repeat_response = await self.client.post(
+            "/api/v1/issues/watchable-room/watch",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        engagement_response = await self.client.get(
+            "/api/v1/issues/watchable-room/engagement",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        unwatch_response = await self.client.delete(
+            "/api/v1/issues/watchable-room/watch",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(watch_response.status_code, 200)
+        self.assertEqual(watch_response.json()["watcher_count"], 1)
+        self.assertEqual(repeat_response.status_code, 200)
+        self.assertEqual(repeat_response.json()["watcher_count"], 1)
+        self.assertEqual(engagement_response.status_code, 200)
+        self.assertTrue(engagement_response.json()["is_watching"])
+        self.assertEqual(unwatch_response.status_code, 200)
+        self.assertEqual(unwatch_response.json()["watcher_count"], 0)
+
+    async def test_user_can_mark_and_unmark_affected_issue_room(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            db.add(
+                Issue(
+                    creator_user_id=normal_user.id,
+                    slug="affected-room",
+                    title="Affected room",
+                    description="Users can mark themselves affected.",
+                    topic="roads",
+                    scope="Locality",
+                    location="Hatigaon, Assam",
+                    evidence_note="",
+                )
+            )
+            db.commit()
+
+        mark_response = await self.client.post(
+            "/api/v1/issues/affected-room/affected",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        repeat_response = await self.client.post(
+            "/api/v1/issues/affected-room/affected",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        engagement_response = await self.client.get(
+            "/api/v1/issues/affected-room/engagement",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        unmark_response = await self.client.delete(
+            "/api/v1/issues/affected-room/affected",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(mark_response.status_code, 200)
+        self.assertEqual(mark_response.json()["affected_count"], 1)
+        self.assertEqual(repeat_response.status_code, 200)
+        self.assertEqual(repeat_response.json()["affected_count"], 1)
+        self.assertEqual(engagement_response.status_code, 200)
+        self.assertTrue(engagement_response.json()["is_affected"])
+        self.assertEqual(unmark_response.status_code, 200)
+        self.assertEqual(unmark_response.json()["affected_count"], 0)
 
     async def test_rejecting_issue_request_requires_reason(self) -> None:
         session_factory = self.app.state.db_session_factory

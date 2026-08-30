@@ -1,7 +1,6 @@
 import { Icon } from "@iconify/react";
 import Link from "next/link";
 
-import { Button } from "@/components/ui/button";
 import { issueRooms } from "@/lib/crox-data";
 
 export function RightRail() {
@@ -13,6 +12,12 @@ export function RightRail() {
           <Icon icon="material-symbols:verified-user-rounded" className="size-4 shrink-0 text-brand" aria-hidden="true" />
         </div>
         <div className="space-y-2">
+          {issueRooms.length === 0 ? (
+            <div className="rounded-lg bg-background/64 p-2.5 text-[13px] leading-5 text-muted-foreground ring-1 ring-border/20 dark:ring-white/8">
+              No public rooms are waiting in this view.
+            </div>
+          ) : null}
+
           {issueRooms.slice(0, 3).map((issue) => (
             <Link
               key={issue.slug}
@@ -32,12 +37,9 @@ export function RightRail() {
           <Icon icon="material-symbols:local-fire-department-rounded" className="size-4 shrink-0 text-brand" aria-hidden="true" />
         </div>
         <div className="space-y-2.5 text-[13px]">
-          {["NEET leak", "Assam floods", "Water contamination", "PHC night staff"].map((item, index) => (
-            <div key={item} className="flex items-center justify-between gap-3">
-              <span className="font-medium">{item}</span>
-              <span className="text-xs text-muted-foreground">{index + 2}.{index}k</span>
-            </div>
-          ))}
+          <div className="rounded-lg bg-background/64 p-2.5 leading-5 text-muted-foreground ring-1 ring-border/20 dark:ring-white/8">
+            Trending issues will appear after real room activity is available.
+          </div>
         </div>
       </section>
 
@@ -46,16 +48,10 @@ export function RightRail() {
           <Icon icon="material-symbols:schedule-rounded" className="size-3.5 shrink-0" aria-hidden="true" />
           Live now
         </div>
-        <h2 className="mt-2.5 text-sm font-semibold">Flood response discussion</h2>
+        <h2 className="mt-2.5 text-sm font-semibold">No live discussions</h2>
         <p className="mt-1.5 text-[13px] leading-5 text-muted-foreground">
-          Volunteers and affected families are joining a short moderated discussion.
+          Live discussions will show here when an approved issue room starts one.
         </p>
-        <Button size="sm" className="mt-3 w-full rounded-lg bg-brand text-primary-foreground hover:bg-brand/90" asChild>
-          <Link href="/issues/assam-flood-response">
-            Join discussion
-            <Icon icon="material-symbols:arrow-forward-rounded" className="size-4 shrink-0" aria-hidden="true" />
-          </Link>
-        </Button>
       </section>
     </div>
   );

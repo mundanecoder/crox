@@ -6,10 +6,22 @@ from crox.authz.repository import RolePermissionRepository
 from crox.authz.policy import serialize_permissions
 from crox.core.database import get_db
 from crox.users.models import PlatformRole, User
-from crox.users.schemas import CurrentUserResponse, OnboardingUpdateRequest
+from crox.users.schemas import (
+    CurrentUserResponse,
+    OnboardingUpdateRequest,
+    PublicUserProfileResponse,
+)
 from crox.users.service import UserService
 
 router = APIRouter(prefix="/users", tags=["users"])
+
+
+@router.get("/profiles/{handle}", response_model=PublicUserProfileResponse)
+def get_public_profile(
+    handle: str,
+    db: Session = Depends(get_db),
+) -> PublicUserProfileResponse:
+    return UserService(db).get_public_profile(handle)
 
 
 @router.get("/me", response_model=CurrentUserResponse)

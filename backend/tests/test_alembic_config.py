@@ -15,7 +15,7 @@ class AlembicConfigTest(unittest.TestCase):
         config = Config("alembic.ini")
         script = ScriptDirectory.from_config(config)
 
-        self.assertEqual(script.get_heads(), ["20260827_0008"])
+        self.assertEqual(script.get_heads(), ["20260830_0022"])
 
     def test_initial_migration_creates_auth_foundation_tables(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -37,11 +37,13 @@ class AlembicConfigTest(unittest.TestCase):
             self.assertIn("issue_requests", tables)
             self.assertIn("issues", tables)
             self.assertIn("role_permissions", tables)
+            self.assertIn("issue_request_attachments", tables)
             self.assertIn("alembic_version", tables)
 
             columns = {column["name"] for column in inspect(engine).get_columns("users")}
             self.assertIn("onboarding_completed_at", columns)
             self.assertIn("interest_topics", columns)
+            self.assertIn("avatar_url", columns)
 
             issue_request_columns = {
                 column["name"] for column in inspect(engine).get_columns("issue_requests")
@@ -54,6 +56,12 @@ class AlembicConfigTest(unittest.TestCase):
             self.assertIn("duplicate_filter_bits", issue_request_columns)
             self.assertIn("possible_duplicate_issue_request_id", issue_request_columns)
             self.assertIn("assigned_reviewer_user_id", issue_request_columns)
+            self.assertIn("pending_title", issue_request_columns)
+            self.assertIn("pending_description", issue_request_columns)
+            self.assertIn("pending_topic", issue_request_columns)
+            self.assertIn("pending_update_created_at", issue_request_columns)
+            self.assertIn("show_creator_name", issue_request_columns)
+            self.assertIn("pending_show_creator_name", issue_request_columns)
 
             issue_columns = {column["name"] for column in inspect(engine).get_columns("issues")}
             self.assertIn("source_issue_request_id", issue_columns)
@@ -61,6 +69,85 @@ class AlembicConfigTest(unittest.TestCase):
             self.assertIn("approved_by_user_id", issue_columns)
             self.assertIn("latitude", issue_columns)
             self.assertIn("longitude", issue_columns)
+            self.assertIn("watcher_count", issue_columns)
+            self.assertIn("affected_count", issue_columns)
+            self.assertIn("primary_image_storage_key", issue_columns)
+            self.assertIn("primary_image_file_name", issue_columns)
+            self.assertIn("primary_image_content_type", issue_columns)
+            self.assertIn("show_creator_name", issue_columns)
+
+            self.assertIn("issue_room_watches", tables)
+            self.assertIn("issue_room_affected_markers", tables)
+            self.assertIn("issue_comments", tables)
+            self.assertIn("news_articles", tables)
+
+            news_columns = {
+                column["name"] for column in inspect(engine).get_columns("news_articles")
+            }
+            self.assertIn("image_url", news_columns)
+            self.assertIn("detailed_summary", news_columns)
+            self.assertIn("issue_comment_supports", tables)
+            self.assertIn("issue_evidence_supports", tables)
+            self.assertIn("issue_challenges", tables)
+            self.assertIn("issue_help_applications", tables)
+            self.assertIn("issue_help_assignments", tables)
+
+            attachment_columns = {
+                column["name"]
+                for column in inspect(engine).get_columns("issue_request_attachments")
+            }
+            self.assertIn("issue_request_id", attachment_columns)
+            self.assertIn("uploader_user_id", attachment_columns)
+            self.assertIn("attachment_type", attachment_columns)
+            self.assertIn("storage_key", attachment_columns)
+            self.assertIn("status", attachment_columns)
+            self.assertIn("support_count", attachment_columns)
+            self.assertIn("reviewed_by_user_id", attachment_columns)
+            self.assertIn("reviewed_at", attachment_columns)
+
+            comment_columns = {
+                column["name"]
+                for column in inspect(engine).get_columns("issue_comments")
+            }
+            self.assertIn("issue_id", comment_columns)
+            self.assertIn("author_user_id", comment_columns)
+            self.assertIn("parent_comment_id", comment_columns)
+            self.assertIn("body", comment_columns)
+            self.assertIn("status", comment_columns)
+            self.assertIn("support_count", comment_columns)
+            self.assertIn("reviewed_by_user_id", comment_columns)
+
+            challenge_columns = {
+                column["name"]
+                for column in inspect(engine).get_columns("issue_challenges")
+            }
+            self.assertIn("issue_id", challenge_columns)
+            self.assertIn("challenger_user_id", challenge_columns)
+            self.assertIn("reason", challenge_columns)
+            self.assertIn("details", challenge_columns)
+            self.assertIn("evidence_note", challenge_columns)
+            self.assertIn("status", challenge_columns)
+            self.assertIn("reviewed_by_user_id", challenge_columns)
+
+            help_application_columns = {
+                column["name"]
+                for column in inspect(engine).get_columns("issue_help_applications")
+            }
+            self.assertIn("issue_id", help_application_columns)
+            self.assertIn("applicant_user_id", help_application_columns)
+            self.assertIn("help_type", help_application_columns)
+            self.assertIn("credential_note", help_application_columns)
+            self.assertIn("status", help_application_columns)
+
+            help_assignment_columns = {
+                column["name"]
+                for column in inspect(engine).get_columns("issue_help_assignments")
+            }
+            self.assertIn("issue_id", help_assignment_columns)
+            self.assertIn("helper_user_id", help_assignment_columns)
+            self.assertIn("help_type", help_assignment_columns)
+            self.assertIn("source_application_id", help_assignment_columns)
+            self.assertIn("status", help_assignment_columns)
 
 
 if __name__ == "__main__":

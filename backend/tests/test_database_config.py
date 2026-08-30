@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from crox.core.config import load_local_env
+from crox.core.config import Settings, load_local_env
 from crox.core.database import normalize_database_url
 
 
@@ -60,6 +60,27 @@ class DatabaseConfigTest(unittest.TestCase):
                     self.assertEqual(
                         os.environ["CROX_CORS_ORIGINS"], "http://localhost:3000"
                     )
+
+    def test_settings_reads_crox_upstash_redis_env_names(self) -> None:
+        with patch.dict(
+            "os.environ",
+            {
+                "CROX_UPSTASH_REDIS_REST_URL": "https://cheerful-primate.upstash.io",
+                "CROX_UPSTASH_REDIS_REST_TOKEN": "secret-token",
+                "CROX_DISCUSSION_COMMENT_LIMIT": "12",
+                "CROX_DISCUSSION_COMMENT_WINDOW_SECONDS": "3600",
+            },
+            clear=True,
+        ):
+            settings = Settings()
+
+        self.assertEqual(
+            settings.upstash_redis_rest_url,
+            "https://cheerful-primate.upstash.io",
+        )
+        self.assertEqual(settings.upstash_redis_rest_token, "secret-token")
+        self.assertEqual(settings.discussion_comment_limit, 12)
+        self.assertEqual(settings.discussion_comment_window_seconds, 3600)
 
 
 if __name__ == "__main__":

@@ -8,9 +8,12 @@ from crox.admin.router import router as admin_router
 from crox.auth.clerk import ClerkAuthMiddleware, ClerkTokenVerifier, SDKClerkTokenVerifier
 from crox.core.config import Settings, get_settings
 from crox.core.database import create_engine_and_sessionmaker
+from crox.core.rate_limit import RateLimiter, create_rate_limiter
 from crox.issue_requests.router import router as issue_requests_router
 from crox.issues.router import router as issues_router
 from crox.moderation.router import router as moderation_router
+from crox.news.router import router as news_router
+from crox.storage import StorageSigner, create_storage_signer
 from crox.users.router import router as users_router
 from crox.webhooks.router import router as webhooks_router
 
@@ -19,6 +22,8 @@ def create_app(
     *,
     settings: Settings | None = None,
     clerk_verifier: ClerkTokenVerifier | None = None,
+    storage_signer: StorageSigner | None = None,
+    rate_limiter: RateLimiter | None = None,
 ) -> FastAPI:
     app_settings = settings or get_settings()
     engine, session_factory = create_engine_and_sessionmaker(app_settings.database_url)
@@ -31,6 +36,8 @@ def create_app(
     app.state.settings = app_settings
     app.state.db_engine = engine
     app.state.db_session_factory = session_factory
+    app.state.storage_signer = storage_signer or create_storage_signer(app_settings)
+    app.state.rate_limiter = rate_limiter or create_rate_limiter(app_settings)
 
     if app_settings.cors_origins:
         app.add_middleware(
@@ -55,6 +62,7 @@ def create_app(
     app.include_router(issues_router, prefix="/api/v1")
     app.include_router(issue_requests_router, prefix="/api/v1")
     app.include_router(moderation_router, prefix="/api/v1")
+    app.include_router(news_router, prefix="/api/v1")
     app.include_router(admin_router, prefix="/api/v1")
     app.include_router(webhooks_router, prefix="/api/v1")
 

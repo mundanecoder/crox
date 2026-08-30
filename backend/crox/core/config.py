@@ -29,6 +29,23 @@ def _split_csv(value: str | None) -> list[str]:
     return [item.strip() for item in value.split(",") if item.strip()]
 
 
+def _get_int_env(name: str, default: int) -> int:
+    value = os.getenv(name)
+    if value is None:
+        return default
+    try:
+        return int(value)
+    except ValueError:
+        return default
+
+
+def _get_str_env(name: str, default: str) -> str:
+    value = os.getenv(name)
+    if value is None or not value.strip():
+        return default
+    return value
+
+
 @dataclass(frozen=True)
 class Settings:
     database_url: str = field(
@@ -54,6 +71,49 @@ class Settings:
     cors_origins: list[str] = field(
         default_factory=lambda: _split_csv(
             os.getenv("CROX_CORS_ORIGINS", "http://localhost:3000")
+        )
+    )
+    storage_provider: str = field(
+        default_factory=lambda: os.getenv("CROX_STORAGE_PROVIDER", "local")
+    )
+    b2_bucket_name: str | None = field(
+        default_factory=lambda: os.getenv("CROX_B2_BUCKET_NAME")
+    )
+    b2_endpoint_url: str | None = field(
+        default_factory=lambda: os.getenv("CROX_B2_ENDPOINT_URL")
+    )
+    b2_key_id: str | None = field(default_factory=lambda: os.getenv("CROX_B2_KEY_ID"))
+    b2_application_key: str | None = field(
+        default_factory=lambda: os.getenv("CROX_B2_APPLICATION_KEY")
+    )
+    upstash_redis_rest_url: str | None = field(
+        default_factory=lambda: os.getenv("CROX_UPSTASH_REDIS_REST_URL")
+    )
+    upstash_redis_rest_token: str | None = field(
+        default_factory=lambda: os.getenv("CROX_UPSTASH_REDIS_REST_TOKEN")
+    )
+    discussion_comment_limit: int = field(
+        default_factory=lambda: _get_int_env("CROX_DISCUSSION_COMMENT_LIMIT", 30)
+    )
+    discussion_comment_window_seconds: int = field(
+        default_factory=lambda: _get_int_env(
+            "CROX_DISCUSSION_COMMENT_WINDOW_SECONDS",
+            86400,
+        )
+    )
+    azure_openai_endpoint: str | None = field(
+        default_factory=lambda: os.getenv("CROX_AZURE_OPENAI_ENDPOINT")
+    )
+    azure_openai_api_key: str | None = field(
+        default_factory=lambda: os.getenv("CROX_AZURE_OPENAI_API_KEY")
+    )
+    azure_openai_deployment: str | None = field(
+        default_factory=lambda: os.getenv("CROX_AZURE_OPENAI_DEPLOYMENT")
+    )
+    azure_openai_api_version: str = field(
+        default_factory=lambda: _get_str_env(
+            "CROX_AZURE_OPENAI_API_VERSION",
+            "2024-12-01-preview",
         )
     )
 

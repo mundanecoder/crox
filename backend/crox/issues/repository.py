@@ -1,8 +1,32 @@
-from sqlalchemy import desc, select
+from sqlalchemy import and_, delete, desc, func, or_, select
 from sqlalchemy.orm import Session
 
 from crox.issue_requests.models import IssueRequest
-from crox.issues.models import Issue, IssueStatus
+from crox.issue_requests.models import (
+    IssueRequestAttachment,
+    IssueRequestAttachmentStatus,
+    IssueRequestAttachmentType,
+    IssueRequestStatus,
+)
+from crox.issues.models import (
+    Issue,
+    IssueChallenge,
+    IssueChallengeStatus,
+    IssueComment,
+    IssueCommentSupport,
+    IssueCommentStatus,
+    IssueEvidenceSupport,
+    IssueHelpApplication,
+    IssueHelpApplicationStatus,
+    IssueHelpAssignment,
+    IssueHelpAssignmentStatus,
+    IssueRoomAffectedMarker,
+    IssueRoomWatch,
+    IssueStatus,
+)
+from crox.users.models import User
+
+IssueActivityItem = dict[str, object]
 
 
 class IssueRepository:
@@ -13,15 +37,633 @@ class IssueRepository:
         return list(
             self._db.scalars(
                 select(Issue)
-                .where(Issue.status == IssueStatus.OPEN)
+                .where(self._public_issue_filter())
                 .order_by(desc(Issue.created_at))
             )
         )
 
     def get_by_slug(self, slug: str) -> Issue | None:
         return self._db.scalar(
-            select(Issue).where(Issue.slug == slug, Issue.status == IssueStatus.OPEN)
+            select(Issue).where(Issue.slug == slug, self._public_issue_filter())
         )
+
+    def get_creator(self, issue: Issue) -> User | None:
+        return self._db.get(User, issue.creator_user_id)
+
+    def list_approved_evidence(self, issue: Issue) -> list[IssueRequestAttachment]:
+        if issue.source_issue_request_id is None:
+            return []
+
+        return list(
+            self._db.scalars(
+                select(IssueRequestAttachment)
+                .where(
+                    IssueRequestAttachment.issue_request_id
+                    == issue.source_issue_request_id,
+                    IssueRequestAttachment.status
+                    == IssueRequestAttachmentStatus.APPROVED,
+                )
+                .order_by(desc(IssueRequestAttachment.created_at))
+            )
+        )
+
+    def count_visible_comments(self, issue: Issue) -> int:
+        return (
+            self._db.scalar(
+                select(func.count())
+                .select_from(IssueComment)
+                .where(
+                    IssueComment.issue_id == issue.id,
+                    IssueComment.status == IssueCommentStatus.VISIBLE,
+                )
+            )
+            or 0
+        )
+
+    def list_visible_comments(self, issue: Issue) -> list[tuple[IssueComment, User]]:
+        return list(
+            self._db.execute(
+                select(IssueComment, User)
+                .join(User, User.id == IssueComment.author_user_id)
+                .where(
+                    IssueComment.issue_id == issue.id,
+                    IssueComment.status == IssueCommentStatus.VISIBLE,
+                )
+                .order_by(IssueComment.created_at)
+            ).all()
+        )
+
+    def list_public_activity(
+        self,
+        *,
+        issue: Issue,
+        limit: int = 20,
+    ) -> list[IssueActivityItem]:
+        items: list[IssueActivityItem] = [
+            {
+                "event_type": "room_opened",
+                "label": "Room opened",
+                "subject": issue.title,
+                "actor_display_name": None,
+                "occurred_at": issue.created_at,
+            }
+        ]
+
+        if issue.source_issue_request_id is not None:
+            for attachment, uploader in self._db.execute(
+                select(IssueRequestAttachment, User)
+                .join(User, User.id == IssueRequestAttachment.uploader_user_id)
+                .where(
+                    IssueRequestAttachment.issue_request_id
+                    == issue.source_issue_request_id,
+                    IssueRequestAttachment.status
+                    == IssueRequestAttachmentStatus.APPROVED,
+                )
+            ).all():
+                items.append(
+                    {
+                        "event_type": "evidence_approved",
+                        "label": "Evidence verified",
+                        "subject": attachment.file_name,
+                        "actor_display_name": uploader.display_name or uploader.email,
+                        "occurred_at": attachment.reviewed_at or attachment.created_at,
+                    }
+                )
+
+        for comment, author in self.list_visible_comments(issue):
+            items.append(
+                {
+                    "event_type": "comment_approved",
+                    "label": "Comment approved",
+                    "subject": comment.body[:120],
+                    "actor_display_name": author.display_name or author.email,
+                    "occurred_at": comment.reviewed_at or comment.created_at,
+                }
+            )
+
+        for challenge, challenger in self.list_accepted_challenges(issue):
+            items.append(
+                {
+                    "event_type": "challenge_accepted",
+                    "label": "Challenge verified",
+                    "subject": challenge.reason,
+                    "actor_display_name": challenger.display_name or challenger.email,
+                    "occurred_at": challenge.reviewed_at or challenge.created_at,
+                }
+            )
+
+        for watch, user in self._db.execute(
+            select(IssueRoomWatch, User)
+            .join(User, User.id == IssueRoomWatch.user_id)
+            .where(IssueRoomWatch.issue_id == issue.id)
+        ).all():
+            items.append(
+                {
+                    "event_type": "watch_added",
+                    "label": "Room watched",
+                    "subject": None,
+                    "actor_display_name": user.display_name or user.email,
+                    "occurred_at": watch.created_at,
+                }
+            )
+
+        for marker, user in self._db.execute(
+            select(IssueRoomAffectedMarker, User)
+            .join(User, User.id == IssueRoomAffectedMarker.user_id)
+            .where(IssueRoomAffectedMarker.issue_id == issue.id)
+        ).all():
+            items.append(
+                {
+                    "event_type": "affected_marked",
+                    "label": "Affected person joined",
+                    "subject": None,
+                    "actor_display_name": user.display_name or user.email,
+                    "occurred_at": marker.created_at,
+                }
+            )
+
+        return sorted(
+            items,
+            key=lambda item: item["occurred_at"],
+            reverse=True,
+        )[:limit]
+
+    def count_accepted_challenges(self, issue: Issue) -> int:
+        return (
+            self._db.scalar(
+                select(func.count())
+                .select_from(IssueChallenge)
+                .where(
+                    IssueChallenge.issue_id == issue.id,
+                    IssueChallenge.status == IssueChallengeStatus.ACCEPTED,
+                )
+            )
+            or 0
+        )
+
+    def list_active_help_assignments(self, issue: Issue) -> list[tuple[IssueHelpAssignment, User]]:
+        return list(
+            self._db.execute(
+                select(IssueHelpAssignment, User)
+                .join(User, User.id == IssueHelpAssignment.helper_user_id)
+                .where(
+                    IssueHelpAssignment.issue_id == issue.id,
+                    IssueHelpAssignment.status == IssueHelpAssignmentStatus.ACTIVE,
+                )
+                .order_by(IssueHelpAssignment.help_type, IssueHelpAssignment.created_at)
+            ).all()
+        )
+
+    def list_help_application_review_queue_page(
+        self,
+        *,
+        limit: int,
+        offset: int,
+    ) -> tuple[list[tuple[IssueHelpApplication, Issue, User]], int]:
+        base_filter = IssueHelpApplication.status == IssueHelpApplicationStatus.PENDING_REVIEW
+        total = (
+            self._db.scalar(
+                select(func.count()).select_from(IssueHelpApplication).where(base_filter)
+            )
+            or 0
+        )
+        rows = list(
+            self._db.execute(
+                select(IssueHelpApplication, Issue, User)
+                .join(Issue, Issue.id == IssueHelpApplication.issue_id)
+                .join(User, User.id == IssueHelpApplication.applicant_user_id)
+                .where(base_filter)
+                .order_by(desc(IssueHelpApplication.created_at))
+                .limit(limit)
+                .offset(offset)
+            ).all()
+        )
+        return rows, total
+
+    def get_help_application_with_issue(
+        self,
+        application_id: str,
+    ) -> tuple[IssueHelpApplication, Issue, User] | None:
+        return self._db.execute(
+            select(IssueHelpApplication, Issue, User)
+            .join(Issue, Issue.id == IssueHelpApplication.issue_id)
+            .join(User, User.id == IssueHelpApplication.applicant_user_id)
+            .where(IssueHelpApplication.id == application_id)
+        ).first()
+
+    def get_existing_help_application(
+        self,
+        *,
+        issue: Issue,
+        applicant_user_id: str,
+        help_type: str,
+    ) -> IssueHelpApplication | None:
+        return self._db.scalar(
+            select(IssueHelpApplication).where(
+                IssueHelpApplication.issue_id == issue.id,
+                IssueHelpApplication.applicant_user_id == applicant_user_id,
+                IssueHelpApplication.help_type == help_type,
+                IssueHelpApplication.status.in_(
+                    [
+                        IssueHelpApplicationStatus.PENDING_REVIEW,
+                        IssueHelpApplicationStatus.APPROVED,
+                    ]
+                ),
+            )
+        )
+
+    def create_help_application(
+        self,
+        *,
+        issue: Issue,
+        applicant_user_id: str,
+        help_type: str,
+        note: str,
+        credential_note: str,
+    ) -> IssueHelpApplication:
+        application = IssueHelpApplication(
+            issue_id=issue.id,
+            applicant_user_id=applicant_user_id,
+            help_type=help_type,
+            note=note,
+            credential_note=credential_note,
+            status=IssueHelpApplicationStatus.PENDING_REVIEW,
+        )
+        self._db.add(application)
+        self._db.flush()
+        self._db.refresh(application)
+        return application
+
+    def save_help_application(
+        self,
+        application: IssueHelpApplication,
+    ) -> IssueHelpApplication:
+        self._db.add(application)
+        self._db.flush()
+        self._db.refresh(application)
+        return application
+
+    def create_or_restore_help_assignment(
+        self,
+        *,
+        issue: Issue,
+        helper_user_id: str,
+        help_type: str,
+        assigned_by_user_id: str | None,
+        source_application_id: str | None = None,
+    ) -> IssueHelpAssignment:
+        assignment = self._db.scalar(
+            select(IssueHelpAssignment).where(
+                IssueHelpAssignment.issue_id == issue.id,
+                IssueHelpAssignment.helper_user_id == helper_user_id,
+                IssueHelpAssignment.help_type == help_type,
+            )
+        )
+        if assignment is None:
+            assignment = IssueHelpAssignment(
+                issue_id=issue.id,
+                helper_user_id=helper_user_id,
+                help_type=help_type,
+                assigned_by_user_id=assigned_by_user_id,
+                source_application_id=source_application_id,
+                status=IssueHelpAssignmentStatus.ACTIVE,
+            )
+            self._db.add(assignment)
+        else:
+            assignment.status = IssueHelpAssignmentStatus.ACTIVE
+            assignment.assigned_by_user_id = assigned_by_user_id
+            assignment.source_application_id = source_application_id or assignment.source_application_id
+        self._db.flush()
+        self._db.refresh(assignment)
+        return assignment
+
+    def get_user_by_id(self, user_id: str) -> User | None:
+        return self._db.get(User, user_id)
+
+    def list_accepted_challenges(self, issue: Issue) -> list[tuple[IssueChallenge, User]]:
+        return list(
+            self._db.execute(
+                select(IssueChallenge, User)
+                .join(User, User.id == IssueChallenge.challenger_user_id)
+                .where(
+                    IssueChallenge.issue_id == issue.id,
+                    IssueChallenge.status == IssueChallengeStatus.ACCEPTED,
+                )
+                .order_by(desc(IssueChallenge.reviewed_at), desc(IssueChallenge.created_at))
+            ).all()
+        )
+
+    def list_challenge_review_queue_page(
+        self,
+        *,
+        limit: int,
+        offset: int,
+    ) -> tuple[list[tuple[IssueChallenge, Issue, User]], int]:
+        base_filter = IssueChallenge.status == IssueChallengeStatus.PENDING_REVIEW
+        total = (
+            self._db.scalar(
+                select(func.count()).select_from(IssueChallenge).where(base_filter)
+            )
+            or 0
+        )
+        rows = list(
+            self._db.execute(
+                select(IssueChallenge, Issue, User)
+                .join(Issue, Issue.id == IssueChallenge.issue_id)
+                .join(User, User.id == IssueChallenge.challenger_user_id)
+                .where(base_filter)
+                .order_by(desc(IssueChallenge.created_at))
+                .limit(limit)
+                .offset(offset)
+            ).all()
+        )
+        return rows, total
+
+    def get_challenge_with_issue(
+        self,
+        challenge_id: str,
+    ) -> tuple[IssueChallenge, Issue, User] | None:
+        return self._db.execute(
+            select(IssueChallenge, Issue, User)
+            .join(Issue, Issue.id == IssueChallenge.issue_id)
+            .join(User, User.id == IssueChallenge.challenger_user_id)
+            .where(IssueChallenge.id == challenge_id)
+        ).first()
+
+    def create_challenge(
+        self,
+        *,
+        issue: Issue,
+        challenger_user_id: str,
+        reason: str,
+        details: str,
+        evidence_note: str,
+    ) -> IssueChallenge:
+        challenge = IssueChallenge(
+            issue_id=issue.id,
+            challenger_user_id=challenger_user_id,
+            reason=reason,
+            details=details,
+            evidence_note=evidence_note,
+            status=IssueChallengeStatus.PENDING_REVIEW,
+        )
+        self._db.add(challenge)
+        self._db.flush()
+        self._db.refresh(challenge)
+        return challenge
+
+    def save_challenge(self, challenge: IssueChallenge) -> IssueChallenge:
+        self._db.add(challenge)
+        self._db.flush()
+        self._db.refresh(challenge)
+        return challenge
+
+    def get_visible_comment_with_issue(
+        self,
+        comment_id: str,
+    ) -> tuple[IssueComment, Issue, User] | None:
+        return self._db.execute(
+            select(IssueComment, Issue, User)
+            .join(Issue, Issue.id == IssueComment.issue_id)
+            .join(User, User.id == IssueComment.author_user_id)
+            .where(
+                IssueComment.id == comment_id,
+                IssueComment.status == IssueCommentStatus.VISIBLE,
+                Issue.status == IssueStatus.OPEN,
+            )
+        ).first()
+
+    def add_comment_support(self, *, comment: IssueComment, user_id: str) -> IssueComment:
+        support_exists = (
+            self._db.scalar(
+                select(IssueCommentSupport.id).where(
+                    IssueCommentSupport.comment_id == comment.id,
+                    IssueCommentSupport.user_id == user_id,
+                )
+            )
+            is not None
+        )
+        if support_exists:
+            return comment
+
+        self._db.add(IssueCommentSupport(comment_id=comment.id, user_id=user_id))
+        comment.support_count += 1
+        self._db.flush()
+        self._db.refresh(comment)
+        return comment
+
+    def remove_comment_support(self, *, comment: IssueComment, user_id: str) -> IssueComment:
+        deleted = self._db.execute(
+            delete(IssueCommentSupport).where(
+                IssueCommentSupport.comment_id == comment.id,
+                IssueCommentSupport.user_id == user_id,
+            )
+        ).rowcount
+        if deleted:
+            comment.support_count = max(comment.support_count - deleted, 0)
+            self._db.flush()
+            self._db.refresh(comment)
+        return comment
+
+    def get_public_evidence_with_issue(
+        self,
+        attachment_id: str,
+    ) -> tuple[IssueRequestAttachment, Issue] | None:
+        return self._db.execute(
+            select(IssueRequestAttachment, Issue)
+            .join(Issue, Issue.source_issue_request_id == IssueRequestAttachment.issue_request_id)
+            .join(IssueRequest, IssueRequest.id == Issue.source_issue_request_id)
+            .where(
+                IssueRequestAttachment.id == attachment_id,
+                IssueRequestAttachment.status == IssueRequestAttachmentStatus.APPROVED,
+                Issue.status == IssueStatus.OPEN,
+                IssueRequest.status == IssueRequestStatus.APPROVED,
+            )
+        ).first()
+
+    def _public_issue_filter(self):
+        approved_source_exists = (
+            select(IssueRequest.id)
+            .where(
+                IssueRequest.id == Issue.source_issue_request_id,
+                IssueRequest.status == IssueRequestStatus.APPROVED,
+            )
+            .exists()
+        )
+        return and_(
+            Issue.status == IssueStatus.OPEN,
+            or_(Issue.source_issue_request_id.is_(None), approved_source_exists),
+        )
+
+    def add_evidence_support(
+        self,
+        *,
+        attachment: IssueRequestAttachment,
+        user_id: str,
+    ) -> IssueRequestAttachment:
+        support_exists = (
+            self._db.scalar(
+                select(IssueEvidenceSupport.id).where(
+                    IssueEvidenceSupport.attachment_id == attachment.id,
+                    IssueEvidenceSupport.user_id == user_id,
+                )
+            )
+            is not None
+        )
+        if support_exists:
+            return attachment
+
+        self._db.add(IssueEvidenceSupport(attachment_id=attachment.id, user_id=user_id))
+        attachment.support_count += 1
+        self._db.flush()
+        self._db.refresh(attachment)
+        return attachment
+
+    def remove_evidence_support(
+        self,
+        *,
+        attachment: IssueRequestAttachment,
+        user_id: str,
+    ) -> IssueRequestAttachment:
+        deleted = self._db.execute(
+            delete(IssueEvidenceSupport).where(
+                IssueEvidenceSupport.attachment_id == attachment.id,
+                IssueEvidenceSupport.user_id == user_id,
+            )
+        ).rowcount
+        if deleted:
+            attachment.support_count = max(attachment.support_count - deleted, 0)
+            self._db.flush()
+            self._db.refresh(attachment)
+        return attachment
+
+    def list_comment_review_queue_page(
+        self,
+        *,
+        limit: int,
+        offset: int,
+    ) -> tuple[list[tuple[IssueComment, Issue, User]], int]:
+        base_filter = IssueComment.status == IssueCommentStatus.PENDING_REVIEW
+        total = (
+            self._db.scalar(
+                select(func.count()).select_from(IssueComment).where(base_filter)
+            )
+            or 0
+        )
+        rows = list(
+            self._db.execute(
+                select(IssueComment, Issue, User)
+                .join(Issue, Issue.id == IssueComment.issue_id)
+                .join(User, User.id == IssueComment.author_user_id)
+                .where(base_filter)
+                .order_by(desc(IssueComment.created_at))
+                .limit(limit)
+                .offset(offset)
+            ).all()
+        )
+        return rows, total
+
+    def get_comment_with_issue(self, comment_id: str) -> tuple[IssueComment, Issue, User] | None:
+        return self._db.execute(
+            select(IssueComment, Issue, User)
+            .join(Issue, Issue.id == IssueComment.issue_id)
+            .join(User, User.id == IssueComment.author_user_id)
+            .where(IssueComment.id == comment_id)
+        ).first()
+
+    def create_comment(
+        self,
+        *,
+        issue: Issue,
+        author_user_id: str,
+        body: str,
+        parent_comment_id: str | None,
+    ) -> IssueComment:
+        comment = IssueComment(
+            issue_id=issue.id,
+            author_user_id=author_user_id,
+            parent_comment_id=parent_comment_id,
+            body=body,
+            status=IssueCommentStatus.VISIBLE,
+        )
+        self._db.add(comment)
+        self._db.flush()
+        self._db.refresh(comment)
+        return comment
+
+    def save_comment(self, comment: IssueComment) -> IssueComment:
+        self._db.add(comment)
+        self._db.flush()
+        self._db.refresh(comment)
+        return comment
+
+    def has_watch(self, *, issue_id: str, user_id: str) -> bool:
+        return (
+            self._db.scalar(
+                select(IssueRoomWatch.id).where(
+                    IssueRoomWatch.issue_id == issue_id,
+                    IssueRoomWatch.user_id == user_id,
+                )
+            )
+            is not None
+        )
+
+    def has_affected_marker(self, *, issue_id: str, user_id: str) -> bool:
+        return (
+            self._db.scalar(
+                select(IssueRoomAffectedMarker.id).where(
+                    IssueRoomAffectedMarker.issue_id == issue_id,
+                    IssueRoomAffectedMarker.user_id == user_id,
+                )
+            )
+            is not None
+        )
+
+    def add_watch(self, *, issue: Issue, user_id: str) -> Issue:
+        if self.has_watch(issue_id=issue.id, user_id=user_id):
+            return issue
+
+        self._db.add(IssueRoomWatch(issue_id=issue.id, user_id=user_id))
+        issue.watcher_count += 1
+        self._db.flush()
+        self._db.refresh(issue)
+        return issue
+
+    def remove_watch(self, *, issue: Issue, user_id: str) -> Issue:
+        deleted = self._db.execute(
+            delete(IssueRoomWatch).where(
+                IssueRoomWatch.issue_id == issue.id,
+                IssueRoomWatch.user_id == user_id,
+            )
+        ).rowcount
+        if deleted:
+            issue.watcher_count = max(issue.watcher_count - deleted, 0)
+            self._db.flush()
+            self._db.refresh(issue)
+        return issue
+
+    def add_affected_marker(self, *, issue: Issue, user_id: str) -> Issue:
+        if self.has_affected_marker(issue_id=issue.id, user_id=user_id):
+            return issue
+
+        self._db.add(IssueRoomAffectedMarker(issue_id=issue.id, user_id=user_id))
+        issue.affected_count += 1
+        self._db.flush()
+        self._db.refresh(issue)
+        return issue
+
+    def remove_affected_marker(self, *, issue: Issue, user_id: str) -> Issue:
+        deleted = self._db.execute(
+            delete(IssueRoomAffectedMarker).where(
+                IssueRoomAffectedMarker.issue_id == issue.id,
+                IssueRoomAffectedMarker.user_id == user_id,
+            )
+        ).rowcount
+        if deleted:
+            issue.affected_count = max(issue.affected_count - deleted, 0)
+            self._db.flush()
+            self._db.refresh(issue)
+        return issue
 
     def get_by_source_issue_request_id(self, issue_request_id: str) -> Issue | None:
         return self._db.scalar(
@@ -51,9 +693,57 @@ class IssueRepository:
             latitude=issue_request.latitude,
             longitude=issue_request.longitude,
             evidence_note=issue_request.evidence_note,
+            show_creator_name=issue_request.show_creator_name,
+            approved_help_types=issue_request.approved_help_types,
             status=IssueStatus.OPEN,
         )
+        self._sync_primary_image(issue=issue, issue_request=issue_request)
         self._db.add(issue)
         self._db.flush()
         self._db.refresh(issue)
         return issue
+
+    def update_from_issue_request(self, *, issue_request: IssueRequest) -> Issue | None:
+        issue = self.get_by_source_issue_request_id(issue_request.id)
+        if issue is None:
+            return None
+
+        issue.title = issue_request.title
+        issue.description = issue_request.description
+        issue.topic = issue_request.topic
+        issue.scope = issue_request.scope
+        issue.location = issue_request.location
+        issue.latitude = issue_request.latitude
+        issue.longitude = issue_request.longitude
+        issue.evidence_note = issue_request.evidence_note
+        issue.show_creator_name = issue_request.show_creator_name
+        issue.approved_help_types = issue_request.approved_help_types
+        self._sync_primary_image(issue=issue, issue_request=issue_request)
+        self._db.flush()
+        self._db.refresh(issue)
+        return issue
+
+    def _sync_primary_image(
+        self,
+        *,
+        issue: Issue,
+        issue_request: IssueRequest,
+    ) -> None:
+        attachment = self._db.scalar(
+            select(IssueRequestAttachment)
+            .where(
+                IssueRequestAttachment.issue_request_id == issue_request.id,
+                IssueRequestAttachment.attachment_type == IssueRequestAttachmentType.IMAGE,
+                IssueRequestAttachment.status == IssueRequestAttachmentStatus.APPROVED,
+            )
+            .order_by(desc(IssueRequestAttachment.created_at))
+        )
+        if attachment is None:
+            issue.primary_image_storage_key = None
+            issue.primary_image_file_name = None
+            issue.primary_image_content_type = None
+            return
+
+        issue.primary_image_storage_key = attachment.storage_key
+        issue.primary_image_file_name = attachment.file_name
+        issue.primary_image_content_type = attachment.content_type

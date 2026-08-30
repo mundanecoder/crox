@@ -16,6 +16,7 @@ import { useState } from "react";
 
 import { siteConfig } from "@/config/site";
 
+import { UserAvatar } from "../../app/user-avatar";
 import { Button } from "../../ui/button";
 
 export default function Navbar({
@@ -123,12 +124,6 @@ function CroxNavbarAccountMenu() {
   const [isOpen, setIsOpen] = useState(false);
   const displayName = user?.fullName ?? user?.firstName ?? "Crox user";
   const email = user?.primaryEmailAddress?.emailAddress ?? "Signed in";
-  const initials = displayName
-    .split(" ")
-    .map((part) => part[0])
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
 
   return (
     <div className="relative">
@@ -139,9 +134,7 @@ function CroxNavbarAccountMenu() {
         aria-label="Open account menu"
         aria-expanded={isOpen}
       >
-        <span className="flex size-7 items-center justify-center rounded-lg bg-brand text-[10px] font-black text-primary-foreground">
-          {initials || "C"}
-        </span>
+        <UserAvatar imageUrl={user?.imageUrl} name={displayName} size="sm" />
         <ChevronDown className="size-3.5 text-muted-foreground" aria-hidden="true" />
       </button>
 

@@ -28,6 +28,15 @@ import { croxApiErrorMessage, croxApiFetch } from "@/lib/crox-api";
 import { cn } from "@/lib/utils";
 
 type StepId = "about" | "interests" | "preferences";
+type OnboardingErrorKey =
+  | "username"
+  | "state"
+  | "district"
+  | "ageGroup"
+  | "languages"
+  | "topics"
+  | "intent"
+  | "helpNote";
 
 type IntentId =
   | "affected"
@@ -184,13 +193,16 @@ export function CroxOnboarding() {
   const [isSaving, setIsSaving] = useState(false);
   const [hasCompletedThisSession, setHasCompletedThisSession] = useState(false);
   const [selectedTopics, setSelectedTopics] = useState<string[]>([]);
-  const [selectedLanguages, setSelectedLanguages] = useState<string[]>(["English", "Hindi"]);
-  const [selectedIntent, setSelectedIntent] = useState<IntentId>("affected");
+  const [selectedLanguages, setSelectedLanguages] = useState<string[]>([]);
+  const [selectedIntent, setSelectedIntent] = useState<IntentId | "">("");
+  const [fieldErrors, setFieldErrors] = useState<
+    Partial<Record<OnboardingErrorKey, string>>
+  >({});
   const [profile, setProfile] = useState({
     username: user?.username ?? "",
-    state: "Assam",
-    district: "Barpeta",
-    ageGroup: "25-34",
+    state: "",
+    district: "",
+    ageGroup: "",
     helpNote: "",
   });
 
@@ -215,7 +227,71 @@ export function CroxOnboarding() {
     router,
   ]);
 
+  function getStepErrors(step: StepId): Partial<Record<OnboardingErrorKey, string>> {
+    const username = profile.username.trim();
+    const district = profile.district.trim();
+    const helpNote = profile.helpNote.trim();
+
+    if (step === "about") {
+      return {
+        ...(username.length < 2
+          ? { username: "Enter a public username with at least 2 characters." }
+          : {}),
+        ...(!profile.state ? { state: "Choose your state or public scope." } : {}),
+        ...(district.length < 2
+          ? { district: "Enter your city or district." }
+          : {}),
+        ...(!profile.ageGroup ? { ageGroup: "Choose your age group." } : {}),
+        ...(selectedLanguages.length === 0
+          ? { languages: "Choose at least one language." }
+          : {}),
+      };
+    }
+
+    if (step === "interests") {
+      return selectedTopics.length === 0
+        ? { topics: "Choose at least one issue topic." }
+        : {};
+    }
+
+    return {
+      ...(!selectedIntent ? { intent: "Choose how you want to participate." } : {}),
+      ...(helpNote.length < 10
+        ? { helpNote: "Write at least 10 characters about how you can help." }
+        : {}),
+    };
+  }
+
+  function getFirstInvalidStep() {
+    return steps.findIndex((step) => Object.keys(getStepErrors(step.id)).length > 0);
+  }
+
+  function setFieldValue(nextProfile: typeof profile, clearKey?: OnboardingErrorKey) {
+    setProfile(nextProfile);
+    if (clearKey) {
+      setFieldErrors((errors) => ({ ...errors, [clearKey]: undefined }));
+    }
+    setSaveError(null);
+  }
+
+  function validateStep(step: StepId) {
+    const nextErrors = getStepErrors(step);
+    setFieldErrors((errors) => ({ ...errors, ...nextErrors }));
+
+    if (Object.keys(nextErrors).length > 0) {
+      setSaveError("Complete the highlighted fields before continuing.");
+      return false;
+    }
+
+    setSaveError(null);
+    return true;
+  }
+
   function goNext() {
+    if (!validateStep(activeStep.id)) {
+      return;
+    }
+
     setStepIndex((value) => Math.min(value + 1, steps.length - 1));
   }
 
@@ -236,6 +312,8 @@ export function CroxOnboarding() {
     }
 
     setSelectedTopics(toggleValue(selectedTopics, topicId));
+    setFieldErrors((errors) => ({ ...errors, topics: undefined }));
+    setSaveError(null);
   }
 
   async function completeOnboarding() {
@@ -245,31 +323,17 @@ export function CroxOnboarding() {
     const district = profile.district.trim();
     const helpNote = profile.helpNote.trim();
 
-    if (username.length < 2) {
-      setSaveError("Add a username before continuing.");
-      setStepIndex(0);
-      setShowCommitment(false);
-      return;
-    }
+    const allErrors = steps.reduce<Partial<Record<OnboardingErrorKey, string>>>(
+      (errors, step) => ({ ...errors, ...getStepErrors(step.id) }),
+      {},
+    );
+    const firstInvalidStep = getFirstInvalidStep();
 
-    if (district.length < 2) {
-      setSaveError("Add your district or city before continuing.");
-      setStepIndex(0);
+    if (firstInvalidStep >= 0) {
+      setFieldErrors(allErrors);
+      setStepIndex(firstInvalidStep);
       setShowCommitment(false);
-      return;
-    }
-
-    if (selectedLanguages.length === 0) {
-      setSaveError("Choose at least one language.");
-      setStepIndex(0);
-      setShowCommitment(false);
-      return;
-    }
-
-    if (selectedTopics.length === 0) {
-      setSaveError("Choose at least one issue that matters to you.");
-      setStepIndex(1);
-      setShowCommitment(false);
+      setSaveError("Complete the highlighted fields before entering Crox.");
       return;
     }
 
@@ -281,9 +345,9 @@ export function CroxOnboarding() {
         getToken,
         body: JSON.stringify({
           username,
-          state: profile.state,
+          state: profile.state.trim(),
           district,
-          age_group: profile.ageGroup,
+          age_group: profile.ageGroup.trim(),
           preferred_languages: selectedLanguages,
           interest_topics: selectedTopics,
           participation_intent: selectedIntent,
@@ -355,7 +419,15 @@ export function CroxOnboarding() {
                       style={{ width: `${progress}%` }}
                     />
                   </div>
-                  <OnboardingStepper activeIndex={stepIndex} onSelect={setStepIndex} />
+                  <OnboardingStepper
+                    activeIndex={stepIndex}
+                    onSelect={(index) => {
+                      if (index <= stepIndex || validateStep(activeStep.id)) {
+                        setStepIndex(index);
+                      }
+                    }}
+                    canSelectStep={(index) => index <= stepIndex}
+                  />
                 </div>
               ) : null}
 
@@ -373,21 +445,35 @@ export function CroxOnboarding() {
                       <AboutStep
                         displayName={displayName}
                         profile={profile}
-                        setProfile={setProfile}
+                        setProfile={setFieldValue}
                         selectedLanguages={selectedLanguages}
-                        setSelectedLanguages={setSelectedLanguages}
+                        setSelectedLanguages={(languages) => {
+                          setSelectedLanguages(languages);
+                          setFieldErrors((errors) => ({
+                            ...errors,
+                            languages: undefined,
+                          }));
+                          setSaveError(null);
+                        }}
+                        errors={fieldErrors}
                       />
                     ) : activeStep.id === "interests" ? (
                       <InterestsStep
                         selectedTopics={selectedTopics}
                         toggleTopic={toggleTopic}
+                        error={fieldErrors.topics}
                       />
                     ) : (
                       <PreferencesStep
                         selectedIntent={selectedIntent}
-                        setSelectedIntent={setSelectedIntent}
+                        setSelectedIntent={(intent) => {
+                          setSelectedIntent(intent);
+                          setFieldErrors((errors) => ({ ...errors, intent: undefined }));
+                          setSaveError(null);
+                        }}
                         profile={profile}
-                        setProfile={setProfile}
+                        setProfile={setFieldValue}
+                        errors={fieldErrors}
                       />
                     )}
                   </>
@@ -416,12 +502,17 @@ export function CroxOnboarding() {
 
                   <div className="flex flex-col gap-3 sm:flex-row">
                     <Button variant="secondary" asChild>
-                      <Link href="/">Skip</Link>
+                      <Link href="/">Back to home</Link>
                     </Button>
                     {showCommitment ? null : activeStep.id === "preferences" ? (
                       <Button
                         type="button"
-                        onClick={() => setShowCommitment(true)}
+                        disabled={Object.keys(getStepErrors(activeStep.id)).length > 0}
+                        onClick={() => {
+                          if (validateStep(activeStep.id)) {
+                            setShowCommitment(true);
+                          }
+                        }}
                         className="bg-brand text-primary-foreground shadow-brand/15 hover:bg-brand/90"
                       >
                         Continue
@@ -431,6 +522,7 @@ export function CroxOnboarding() {
                       <Button
                         type="button"
                         onClick={goNext}
+                        disabled={Object.keys(getStepErrors(activeStep.id)).length > 0}
                         className="bg-brand text-primary-foreground shadow-brand/15 hover:bg-brand/90"
                       >
                         Continue
@@ -451,26 +543,32 @@ export function CroxOnboarding() {
 function OnboardingStepper({
   activeIndex,
   onSelect,
+  canSelectStep,
 }: {
   activeIndex: number;
   onSelect: (index: number) => void;
+  canSelectStep: (index: number) => boolean;
 }) {
   return (
     <div className="grid grid-cols-3 overflow-hidden rounded-2xl bg-background/42 p-1 ring-1 ring-border/20 dark:ring-white/8">
       {steps.map((step, index) => {
         const active = index === activeIndex;
         const complete = index < activeIndex;
+        const canSelect = canSelectStep(index);
 
         return (
           <button
             key={step.id}
             type="button"
             onClick={() => onSelect(index)}
+            disabled={!canSelect}
+            aria-disabled={!canSelect}
             className={cn(
               "flex items-center justify-center gap-2 rounded-xl px-3 py-3 text-center transition",
               active
                 ? "bg-brand text-primary-foreground shadow-lg shadow-brand/15"
                 : "text-muted-foreground hover:bg-muted/45 hover:text-foreground",
+              !canSelect ? "cursor-not-allowed opacity-55 hover:bg-transparent" : null,
             )}
           >
             <span
@@ -549,6 +647,7 @@ function AboutStep({
   setProfile,
   selectedLanguages,
   setSelectedLanguages,
+  errors,
 }: {
   displayName: string;
   profile: {
@@ -558,15 +657,19 @@ function AboutStep({
     ageGroup: string;
     helpNote: string;
   };
-  setProfile: (profile: {
-    username: string;
-    state: string;
-    district: string;
-    ageGroup: string;
-    helpNote: string;
-  }) => void;
+  setProfile: (
+    profile: {
+      username: string;
+      state: string;
+      district: string;
+      ageGroup: string;
+      helpNote: string;
+    },
+    clearKey?: OnboardingErrorKey,
+  ) => void;
   selectedLanguages: string[];
   setSelectedLanguages: (languages: string[]) => void;
+  errors: Partial<Record<OnboardingErrorKey, string>>;
 }) {
   return (
     <StepFrame
@@ -575,41 +678,71 @@ function AboutStep({
       copy="Crox uses this to personalize your feed. No full address, ID, or document is needed here."
     >
       <div className="grid max-w-5xl gap-4 md:grid-cols-2 xl:grid-cols-4">
-        <Field label="Username" icon={Users}>
+        <Field label="Username" icon={Users} error={errors.username}>
           <input
             value={profile.username}
-            onChange={(event) => setProfile({ ...profile, username: event.target.value })}
+            onChange={(event) =>
+              setProfile({ ...profile, username: event.target.value }, "username")
+            }
             placeholder="yourname"
-            className="h-12 w-full rounded-xl bg-background px-3 text-sm font-semibold outline-none ring-1 ring-border/40 focus:ring-brand"
+            aria-invalid={Boolean(errors.username)}
+            className={cn(
+              "h-12 w-full rounded-xl bg-background px-3 text-sm font-semibold outline-none ring-1 ring-border/40 focus:ring-brand",
+              errors.username ? "ring-destructive/70" : null,
+            )}
           />
         </Field>
-        <Field label="State or scope" icon={MapPin}>
+        <Field label="State or scope" icon={MapPin} error={errors.state}>
           <select
             value={profile.state}
-            onChange={(event) => setProfile({ ...profile, state: event.target.value })}
-            className="h-12 w-full rounded-xl bg-background px-3 text-sm font-semibold outline-none ring-1 ring-border/40 focus:ring-brand"
+            onChange={(event) =>
+              setProfile({ ...profile, state: event.target.value }, "state")
+            }
+            aria-invalid={Boolean(errors.state)}
+            className={cn(
+              "h-12 w-full rounded-xl bg-background px-3 text-sm font-semibold outline-none ring-1 ring-border/40 focus:ring-brand",
+              errors.state ? "ring-destructive/70" : null,
+            )}
           >
+            <option value="">Select state or scope</option>
             {states.map((state) => (
-              <option key={state}>{state}</option>
+              <option key={state} value={state}>
+                {state}
+              </option>
             ))}
           </select>
         </Field>
-        <Field label="District or city" icon={MapPin}>
+        <Field label="District or city" icon={MapPin} error={errors.district}>
           <input
             value={profile.district}
-            onChange={(event) => setProfile({ ...profile, district: event.target.value })}
-            placeholder="Barpeta"
-            className="h-12 w-full rounded-xl bg-background px-3 text-sm font-semibold outline-none ring-1 ring-border/40 focus:ring-brand"
+            onChange={(event) =>
+              setProfile({ ...profile, district: event.target.value }, "district")
+            }
+            placeholder="Your city or district"
+            aria-invalid={Boolean(errors.district)}
+            className={cn(
+              "h-12 w-full rounded-xl bg-background px-3 text-sm font-semibold outline-none ring-1 ring-border/40 focus:ring-brand",
+              errors.district ? "ring-destructive/70" : null,
+            )}
           />
         </Field>
-        <Field label="Age group" icon={Users}>
+        <Field label="Age group" icon={Users} error={errors.ageGroup}>
           <select
             value={profile.ageGroup}
-            onChange={(event) => setProfile({ ...profile, ageGroup: event.target.value })}
-            className="h-12 w-full rounded-xl bg-background px-3 text-sm font-semibold outline-none ring-1 ring-border/40 focus:ring-brand"
+            onChange={(event) =>
+              setProfile({ ...profile, ageGroup: event.target.value }, "ageGroup")
+            }
+            aria-invalid={Boolean(errors.ageGroup)}
+            className={cn(
+              "h-12 w-full rounded-xl bg-background px-3 text-sm font-semibold outline-none ring-1 ring-border/40 focus:ring-brand",
+              errors.ageGroup ? "ring-destructive/70" : null,
+            )}
           >
+            <option value="">Select age group</option>
             {ageGroups.map((ageGroup) => (
-              <option key={ageGroup}>{ageGroup}</option>
+              <option key={ageGroup} value={ageGroup}>
+                {ageGroup}
+              </option>
             ))}
           </select>
         </Field>
@@ -632,6 +765,7 @@ function AboutStep({
             </ChoiceButton>
           ))}
         </div>
+        {errors.languages ? <InlineError>{errors.languages}</InlineError> : null}
       </div>
 
     </StepFrame>
@@ -641,9 +775,11 @@ function AboutStep({
 function InterestsStep({
   selectedTopics,
   toggleTopic,
+  error,
 }: {
   selectedTopics: string[];
   toggleTopic: (topicId: string) => void;
+  error?: string;
 }) {
   return (
     <StepFrame
@@ -675,6 +811,7 @@ function InterestsStep({
             );
           })}
         </div>
+        {error ? <InlineError>{error}</InlineError> : null}
       </div>
     </StepFrame>
   );
@@ -685,8 +822,9 @@ function PreferencesStep({
   setSelectedIntent,
   profile,
   setProfile,
+  errors,
 }: {
-  selectedIntent: IntentId;
+  selectedIntent: IntentId | "";
   setSelectedIntent: (intent: IntentId) => void;
   profile: {
     username: string;
@@ -695,13 +833,17 @@ function PreferencesStep({
     ageGroup: string;
     helpNote: string;
   };
-  setProfile: (profile: {
-    username: string;
-    state: string;
-    district: string;
-    ageGroup: string;
-    helpNote: string;
-  }) => void;
+  setProfile: (
+    profile: {
+      username: string;
+      state: string;
+      district: string;
+      ageGroup: string;
+      helpNote: string;
+    },
+    clearKey?: OnboardingErrorKey,
+  ) => void;
+  errors: Partial<Record<OnboardingErrorKey, string>>;
 }) {
   return (
     <StepFrame
@@ -748,6 +890,7 @@ function PreferencesStep({
               );
             })}
           </div>
+          {errors.intent ? <InlineError>{errors.intent}</InlineError> : null}
         </SectionPanel>
 
         <SectionPanel title="How could you help?">
@@ -758,14 +901,21 @@ function PreferencesStep({
             </span>
             <textarea
               value={profile.helpNote}
-              onChange={(event) => setProfile({ ...profile, helpNote: event.target.value })}
+              onChange={(event) =>
+                setProfile({ ...profile, helpNote: event.target.value }, "helpNote")
+              }
               rows={8}
               maxLength={420}
-              placeholder="Example: I can report education issues in my district and help verify student updates."
-              className="min-h-32 resize-none rounded-xl bg-background px-4 py-3 text-sm font-medium leading-6 outline-none ring-1 ring-border/40 placeholder:text-muted-foreground/55 focus:ring-brand"
+              placeholder="Describe the issues you can report or verify."
+              aria-invalid={Boolean(errors.helpNote)}
+              className={cn(
+                "min-h-32 resize-none rounded-xl bg-background px-4 py-3 text-sm font-medium leading-6 outline-none ring-1 ring-border/40 placeholder:text-muted-foreground/55 focus:ring-brand",
+                errors.helpNote ? "ring-destructive/70" : null,
+              )}
             />
-            <span className="block text-right text-xs text-muted-foreground">
-              {profile.helpNote.length}/420
+            <span className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
+              {errors.helpNote ? <InlineError>{errors.helpNote}</InlineError> : <span />}
+              <span>{profile.helpNote.length}/420</span>
             </span>
           </label>
         </SectionPanel>
@@ -803,10 +953,12 @@ function Field({
   label,
   icon: Icon,
   children,
+  error,
 }: {
   label: string;
   icon: LucideIcon;
   children: ReactNode;
+  error?: string;
 }) {
   return (
     <label className="space-y-2">
@@ -815,7 +967,16 @@ function Field({
         {label}
       </span>
       {children}
+      {error ? <InlineError>{error}</InlineError> : null}
     </label>
+  );
+}
+
+function InlineError({ children }: { children: ReactNode }) {
+  return (
+    <span className="block text-xs font-semibold text-destructive" role="alert">
+      {children}
+    </span>
   );
 }
 

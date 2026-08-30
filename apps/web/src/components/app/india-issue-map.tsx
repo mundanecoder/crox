@@ -283,6 +283,12 @@ function IssueMapList({
 
   return (
     <div className={grid ? "grid gap-2 sm:grid-cols-2" : "space-y-2"}>
+      {issues.length === 0 ? (
+        <div className="rounded-xl bg-background/75 p-3 text-sm text-muted-foreground ring-1 ring-border/20 dark:ring-white/8">
+          No approved issue rooms to show on the map yet.
+        </div>
+      ) : null}
+
       {issues.map((issue) => (
         <Link
           key={issue.slug}

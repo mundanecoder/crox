@@ -5,6 +5,7 @@ from svix.webhooks import WebhookVerificationError
 from crox.core.database import get_db
 from crox.users.service import UserService
 from crox.webhooks.clerk import (
+    clerk_user_avatar_url,
     clerk_user_display_name,
     clerk_user_email,
     verify_clerk_webhook,
@@ -51,6 +52,7 @@ async def handle_clerk_webhook(
             clerk_user_id=clerk_user_id,
             email=clerk_user_email(data),
             display_name=clerk_user_display_name(data),
+            avatar_url=clerk_user_avatar_url(data),
         )
     elif event_type == "user.deleted":
         user_service.delete_clerk_webhook_user(clerk_user_id=clerk_user_id)

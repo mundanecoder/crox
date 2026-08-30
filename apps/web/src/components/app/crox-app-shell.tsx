@@ -7,6 +7,7 @@ import { usePathname } from "next/navigation";
 import { useState } from "react";
 import type { ReactNode } from "react";
 
+import { UserAvatar } from "@/components/app/user-avatar";
 import { Button } from "@/components/ui/button";
 import { useCurrentCroxUser } from "@/hooks/current-crox-user-provider";
 import { can, type CroxPermission } from "@/lib/crox-permissions";
@@ -14,8 +15,9 @@ import { cn } from "@/lib/utils";
 
 const baseNavItems = [
   { href: "/feed", label: "Feed", icon: "material-symbols:home-rounded" },
+  { href: "/news", label: "News", icon: "material-symbols:newspaper-rounded" },
   { href: "/map", label: "Map", icon: "material-symbols:map-rounded" },
-  { href: "/issues/assam-flood-response", label: "Rooms", icon: "material-symbols:forum-rounded" },
+  { href: "/rooms", label: "Rooms", icon: "material-symbols:forum-rounded" },
   { href: "/requests", label: "Requests", icon: "material-symbols:assignment-rounded" },
   { href: "/profile", label: "Profile", icon: "material-symbols:person-rounded" },
   { href: "/settings", label: "Settings", icon: "material-symbols:settings-rounded" },
@@ -121,6 +123,7 @@ export function CroxAppShell({
               Request issue
             </Link>
           </Button>
+
         </aside>
 
         <section className="min-w-0 border-r border-border/35 dark:border-white/8">
@@ -192,12 +195,6 @@ function CroxAccountMenu() {
   const [isOpen, setIsOpen] = useState(false);
   const displayName = user?.fullName ?? user?.firstName ?? "Crox user";
   const email = user?.primaryEmailAddress?.emailAddress ?? "Signed in";
-  const initials = displayName
-    .split(" ")
-    .map((part) => part[0])
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
 
   return (
     <div className="relative">
@@ -208,9 +205,7 @@ function CroxAccountMenu() {
         aria-expanded={isOpen}
         aria-label="Open account menu"
       >
-        <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-brand text-[11px] font-black text-primary-foreground">
-          {initials || "C"}
-        </span>
+        <UserAvatar imageUrl={user?.imageUrl} name={displayName} size="sm" />
         <span className="hidden max-w-28 truncate text-xs font-bold 2xl:block">
           {displayName}
         </span>
@@ -221,9 +216,7 @@ function CroxAccountMenu() {
         <div className="absolute right-0 top-11 z-50 w-64 overflow-hidden rounded-xl bg-popover shadow-xl ring-1 ring-border/35 dark:ring-white/10">
           <div className="border-b border-border/25 p-3 dark:border-white/8">
             <div className="flex items-center gap-3">
-              <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-brand text-xs font-black text-primary-foreground">
-                {initials || "C"}
-              </span>
+              <UserAvatar imageUrl={user?.imageUrl} name={displayName} size="md" />
               <span className="min-w-0">
                 <span className="block truncate text-[13px] font-semibold">{displayName}</span>
                 <span className="mt-0.5 block truncate text-xs text-muted-foreground">

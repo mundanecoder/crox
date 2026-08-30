@@ -1,4 +1,4 @@
-import { FileText, Heart, MessageCircle, Users } from "lucide-react";
+import { AlertTriangle, FileText, Heart, MessageCircle, Users } from "lucide-react";
 
 import type { CivicPost, IssueRoom } from "@/lib/crox-data";
 
@@ -7,7 +7,7 @@ export function IssueActionBar({
 }: {
   metrics:
     | CivicPost["metrics"]
-    | Pick<IssueRoom, "supporters" | "evidence" | "discussion" | "affected">;
+    | Pick<IssueRoom, "supporters" | "evidence" | "discussion" | "challenge" | "affected">;
 }) {
   const values =
     "support" in metrics
@@ -16,6 +16,7 @@ export function IssueActionBar({
           support: metrics.supporters,
           evidence: String(metrics.evidence),
           comments: String(metrics.discussion),
+          challenge: String(metrics.challenge),
           affected: metrics.affected,
         };
 
@@ -36,6 +37,10 @@ export function IssueActionBar({
       <span className="inline-flex items-center gap-1.5 hover:text-brand">
         <MessageCircle className="size-3.5" aria-hidden="true" />
         {values.comments} discussion
+      </span>
+      <span className="inline-flex items-center gap-1.5 hover:text-brand">
+        <AlertTriangle className="size-3.5" aria-hidden="true" />
+        {values.challenge ?? "0"} challenges
       </span>
     </div>
   );

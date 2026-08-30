@@ -1,24 +1,37 @@
+from datetime import datetime
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy.orm import Session
 
 from crox.authz.context import ActorContext
-from crox.authz.dependencies import require_permission
+from crox.authz.dependencies import get_actor_context, require_permission
 from crox.authz.features import AuthzAction, AuthzFeature
 from crox.core.database import get_db
 from crox.issue_requests.schemas import (
     IssueRequestAssignment,
+    IssueRequestAttachmentCreate,
+    IssueRequestAttachmentDownloadResponse,
+    IssueRequestAttachmentReview,
+    IssueRequestAttachmentResponse,
+    IssueRequestAttachmentUploadCreate,
+    IssueRequestAttachmentUploadResponse,
     IssueRequestCreate,
     IssueRequestPageResponse,
     IssueRequestResponse,
     IssueRequestReview,
     IssueRequestReviewerResponse,
+    IssueRequestUpdate,
 )
 from crox.issue_requests.service import IssueRequestService
 from crox.issue_requests.models import DuplicateCheckStatus
+from crox.storage import StorageSigner
 
 router = APIRouter(prefix="/issue-requests", tags=["issue-requests"])
+
+
+def get_storage_signer(request: Request) -> StorageSigner:
+    return request.app.state.storage_signer
 
 
 @router.post(
@@ -54,6 +67,9 @@ def list_issue_request_review_queue(
     db: Session = Depends(get_db),
     search: str | None = Query(default=None, max_length=100),
     assigned_to: Literal["all", "me", "unassigned"] = "all",
+    topic: str | None = Query(default=None, max_length=80),
+    scope: str | None = Query(default=None, max_length=40),
+    created_after: datetime | None = None,
     duplicate_check_status: DuplicateCheckStatus | None = None,
     limit: int = Query(default=25, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
@@ -64,6 +80,9 @@ def list_issue_request_review_queue(
         actor=actor,
         search=search,
         assigned_to=assigned_to,
+        topic=topic,
+        scope=scope,
+        created_after=created_after,
         duplicate_check_status=duplicate_check_status,
     )
     return IssueRequestPageResponse(
@@ -85,6 +104,177 @@ def list_issue_request_reviewers(
         IssueRequestReviewerResponse.model_validate(reviewer)
         for reviewer in IssueRequestService(db).list_reviewers()
     ]
+
+
+@router.get("/{issue_request_id}", response_model=IssueRequestResponse)
+def get_issue_request(
+    issue_request_id: str,
+    actor: ActorContext = Depends(get_actor_context),
+    db: Session = Depends(get_db),
+):
+    return IssueRequestService(db).get_visible_to_actor(issue_request_id, actor)
+
+
+@router.patch("/{issue_request_id}", response_model=IssueRequestResponse)
+def update_issue_request(
+    issue_request_id: str,
+    payload: IssueRequestUpdate,
+    actor: ActorContext = Depends(get_actor_context),
+    db: Session = Depends(get_db),
+):
+    return IssueRequestService(db).update_for_actor(
+        issue_request_id=issue_request_id,
+        actor=actor,
+        payload=payload,
+    )
+
+
+@router.delete("/{issue_request_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_issue_request(
+    issue_request_id: str,
+    actor: ActorContext = Depends(get_actor_context),
+    db: Session = Depends(get_db),
+) -> Response:
+    IssueRequestService(db).delete_for_actor(
+        issue_request_id=issue_request_id,
+        actor=actor,
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/{issue_request_id}/attachments/upload-url",
+    response_model=IssueRequestAttachmentUploadResponse,
+)
+def create_issue_request_attachment_upload_url(
+    issue_request_id: str,
+    payload: IssueRequestAttachmentUploadCreate,
+    actor: ActorContext = Depends(get_actor_context),
+    db: Session = Depends(get_db),
+    storage_signer: StorageSigner = Depends(get_storage_signer),
+) -> IssueRequestAttachmentUploadResponse:
+    presigned, storage_key = IssueRequestService(db).create_attachment_upload_url(
+        issue_request_id=issue_request_id,
+        actor=actor,
+        payload=payload,
+        storage_signer=storage_signer,
+    )
+    return IssueRequestAttachmentUploadResponse(
+        upload_url=presigned.upload_url,
+        method=presigned.method,
+        headers=presigned.headers,
+        storage_key=storage_key,
+        expires_in_seconds=presigned.expires_in_seconds,
+    )
+
+
+@router.post(
+    "/{issue_request_id}/attachments",
+    response_model=IssueRequestAttachmentResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_issue_request_attachment(
+    issue_request_id: str,
+    payload: IssueRequestAttachmentCreate,
+    actor: ActorContext = Depends(get_actor_context),
+    db: Session = Depends(get_db),
+) -> IssueRequestAttachmentResponse:
+    attachment = IssueRequestService(db).create_attachment(
+        issue_request_id=issue_request_id,
+        actor=actor,
+        payload=payload,
+    )
+    return IssueRequestAttachmentResponse.model_validate(attachment)
+
+
+@router.post(
+    "/{issue_request_id}/attachments/upload",
+    response_model=IssueRequestAttachmentResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def upload_issue_request_attachment(
+    issue_request_id: str,
+    request: Request,
+    file_name: str = Query(min_length=1, max_length=255),
+    actor: ActorContext = Depends(get_actor_context),
+    db: Session = Depends(get_db),
+    storage_signer: StorageSigner = Depends(get_storage_signer),
+) -> IssueRequestAttachmentResponse:
+    body = await request.body()
+    attachment = IssueRequestService(db).upload_attachment(
+        issue_request_id=issue_request_id,
+        actor=actor,
+        file_name=file_name,
+        content_type=request.headers.get("content-type", "application/octet-stream"),
+        body=body,
+        storage_signer=storage_signer,
+    )
+    return IssueRequestAttachmentResponse.model_validate(attachment)
+
+
+@router.get(
+    "/{issue_request_id}/attachments",
+    response_model=list[IssueRequestAttachmentResponse],
+)
+def list_issue_request_attachments(
+    issue_request_id: str,
+    actor: ActorContext = Depends(get_actor_context),
+    db: Session = Depends(get_db),
+) -> list[IssueRequestAttachmentResponse]:
+    return [
+        IssueRequestAttachmentResponse.model_validate(attachment)
+        for attachment in IssueRequestService(db).list_attachments_visible_to_actor(
+            issue_request_id=issue_request_id,
+            actor=actor,
+        )
+    ]
+
+
+@router.post(
+    "/{issue_request_id}/attachments/{attachment_id}/download-url",
+    response_model=IssueRequestAttachmentDownloadResponse,
+)
+def create_issue_request_attachment_download_url(
+    issue_request_id: str,
+    attachment_id: str,
+    actor: ActorContext = Depends(get_actor_context),
+    db: Session = Depends(get_db),
+    storage_signer: StorageSigner = Depends(get_storage_signer),
+) -> IssueRequestAttachmentDownloadResponse:
+    download_url = IssueRequestService(db).create_attachment_download_url(
+        issue_request_id=issue_request_id,
+        attachment_id=attachment_id,
+        actor=actor,
+        storage_signer=storage_signer,
+    )
+    return IssueRequestAttachmentDownloadResponse(
+        download_url=download_url,
+        expires_in_seconds=900,
+    )
+
+
+@router.patch(
+    "/{issue_request_id}/attachments/{attachment_id}/review",
+    response_model=IssueRequestAttachmentResponse,
+)
+def review_issue_request_attachment(
+    issue_request_id: str,
+    attachment_id: str,
+    payload: IssueRequestAttachmentReview,
+    actor: ActorContext = Depends(
+        require_permission(
+            AuthzFeature.ISSUE_REQUEST, AuthzAction.REVIEW_ISSUE_REQUEST
+        )
+    ),
+    db: Session = Depends(get_db),
+) -> IssueRequestAttachmentResponse:
+    attachment = IssueRequestService(db).review_attachment(
+        issue_request_id=issue_request_id,
+        attachment_id=attachment_id,
+        reviewer=actor,
+        payload=payload,
+    )
+    return IssueRequestAttachmentResponse.model_validate(attachment)
 
 
 @router.patch("/{issue_request_id}/assignment", response_model=IssueRequestResponse)
