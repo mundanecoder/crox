@@ -2,12 +2,19 @@
 
 import { useAuth } from "@clerk/nextjs";
 import { Icon } from "@iconify/react";
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import {
+  IssueAttachmentList,
+  type IssueAttachmentSummary,
+} from "@/components/app/issue-attachment-list";
+import { TableBodySkeleton } from "@/components/app/loading-skeletons";
 import { Button } from "@/components/ui/button";
 import { useCurrentCroxUser } from "@/hooks/current-crox-user-provider";
 import {
   assignIssueRequestReviewer,
+  deleteIssueRequest,
   listIssueRequestReviewers,
   listIssueRequestReviewQueue,
   reviewIssueRequest,
@@ -16,19 +23,22 @@ import {
   type IssueRequest,
   type IssueRequestReviewer,
 } from "@/lib/crox-issue-requests";
+import {
+  listIssueChallengeReviewQueue,
+  listIssueCommentReviewQueue,
+  listIssueHelpApplicationReviewQueue,
+  reviewIssueChallenge,
+  reviewIssueComment,
+  reviewIssueHelpApplication,
+  type IssueHelpApplication,
+  type PublicIssueChallenge,
+  type PublicIssueComment,
+} from "@/lib/crox-issues";
 import { can } from "@/lib/crox-permissions";
+import { issueHelpLabel, issueHelpOptions } from "@/lib/issue-help";
+import { issueScopeOptions, issueTopicOptions } from "@/lib/issue-taxonomy";
 
-const issueTopics = [
-  "Floods",
-  "Education",
-  "Health",
-  "Water",
-  "Exams",
-  "Governance",
-  "Roads",
-];
-
-const issueScopes = ["Locality", "District", "State", "India-wide"];
+const issueScopes = issueScopeOptions.map((scope) => scope.label);
 
 const ageFilters = [
   { value: "all", label: "All ages", days: null },
@@ -48,6 +58,24 @@ export default function ModerationPage() {
     limit: 25,
     offset: 0,
   });
+  const [commentPage, setCommentPage] = useState({
+    items: [] as PublicIssueComment[],
+    total: 0,
+    limit: 25,
+    offset: 0,
+  });
+  const [challengePage, setChallengePage] = useState({
+    items: [] as PublicIssueChallenge[],
+    total: 0,
+    limit: 25,
+    offset: 0,
+  });
+  const [helpApplicationPage, setHelpApplicationPage] = useState({
+    items: [] as IssueHelpApplication[],
+    total: 0,
+    limit: 25,
+    offset: 0,
+  });
   const [selectedRequestId, setSelectedRequestId] = useState<string | null>(null);
   const [queueSearch, setQueueSearch] = useState("");
   const [duplicateFilter, setDuplicateFilter] = useState<
@@ -55,17 +83,37 @@ export default function ModerationPage() {
   >("all");
   const [assignmentFilter, setAssignmentFilter] =
     useState<AssignedToFilter>("all");
+  const [topicFilter, setTopicFilter] = useState("all");
+  const [scopeFilter, setScopeFilter] = useState("all");
+  const [ageFilter, setAgeFilter] = useState<AgeFilter>("all");
   const [reviewers, setReviewers] = useState<IssueRequestReviewer[]>([]);
   const [reviewReasons, setReviewReasons] = useState<Record<string, string>>({});
+  const [approvedHelpTypes, setApprovedHelpTypes] = useState<Record<string, string[]>>({});
+  const [attachmentSummaries, setAttachmentSummaries] = useState<
+    Record<string, IssueAttachmentSummary>
+  >({});
+  const [commentReviewReasons, setCommentReviewReasons] = useState<Record<string, string>>({});
+  const [challengeReviewReasons, setChallengeReviewReasons] = useState<Record<string, string>>({});
   const [isLoadingQueue, setIsLoadingQueue] = useState(false);
+  const [isLoadingComments, setIsLoadingComments] = useState(false);
+  const [isLoadingChallenges, setIsLoadingChallenges] = useState(false);
+  const [isLoadingHelpApplications, setIsLoadingHelpApplications] = useState(false);
   const [isLoadingReviewers, setIsLoadingReviewers] = useState(false);
   const [actionId, setActionId] = useState<string | null>(null);
+  const [commentActionId, setCommentActionId] = useState<string | null>(null);
+  const [challengeActionId, setChallengeActionId] = useState<string | null>(null);
+  const [helpApplicationActionId, setHelpApplicationActionId] = useState<string | null>(null);
   const [assignmentActionId, setAssignmentActionId] = useState<string | null>(null);
+  const [deleteActionId, setDeleteActionId] = useState<string | null>(null);
+  const [isReviewWorkspaceOpen, setIsReviewWorkspaceOpen] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const canReview = can(user, "issue_request:review_issue_request");
   const canAssign = can(user, "issue_request:assign_reviewer");
   const requests = requestPage.items;
+  const comments = commentPage.items;
+  const challenges = challengePage.items;
+  const helpApplications = helpApplicationPage.items;
   const reviewerById = useMemo(() => {
     return new Map(reviewers.map((reviewer) => [reviewer.id, reviewer]));
   }, [reviewers]);
@@ -80,6 +128,27 @@ export default function ModerationPage() {
   const pageEnd = Math.min(requestPage.total, requestPage.offset + requests.length);
   const canGoPrevious = requestPage.offset > 0;
   const canGoNext = requestPage.offset + requestPage.limit < requestPage.total;
+  const commentPageStart = commentPage.total === 0 ? 0 : commentPage.offset + 1;
+  const commentPageEnd = Math.min(commentPage.total, commentPage.offset + comments.length);
+  const canGoPreviousComments = commentPage.offset > 0;
+  const canGoNextComments = commentPage.offset + commentPage.limit < commentPage.total;
+  const challengePageStart = challengePage.total === 0 ? 0 : challengePage.offset + 1;
+  const challengePageEnd = Math.min(
+    challengePage.total,
+    challengePage.offset + challenges.length,
+  );
+  const canGoPreviousChallenges = challengePage.offset > 0;
+  const canGoNextChallenges =
+    challengePage.offset + challengePage.limit < challengePage.total;
+  const helpApplicationPageStart =
+    helpApplicationPage.total === 0 ? 0 : helpApplicationPage.offset + 1;
+  const helpApplicationPageEnd = Math.min(
+    helpApplicationPage.total,
+    helpApplicationPage.offset + helpApplications.length,
+  );
+  const canGoPreviousHelpApplications = helpApplicationPage.offset > 0;
+  const canGoNextHelpApplications =
+    helpApplicationPage.offset + helpApplicationPage.limit < helpApplicationPage.total;
 
   const refreshQueue = useCallback(async (nextOffset: number) => {
     if (!canReview) return;
@@ -123,14 +192,80 @@ export default function ModerationPage() {
     topicFilter,
   ]);
 
+  const refreshCommentQueue = useCallback(async (nextOffset: number) => {
+    if (!canReview) return;
+
+    setIsLoadingComments(true);
+    setErrorMessage(null);
+
+    try {
+      const nextPage = await listIssueCommentReviewQueue(getToken, {
+        limit: commentPage.limit,
+        offset: nextOffset,
+      });
+      setCommentPage(nextPage);
+    } catch {
+      setErrorMessage("Could not load the comment review queue.");
+    } finally {
+      setIsLoadingComments(false);
+    }
+  }, [canReview, commentPage.limit, getToken]);
+
+  const refreshChallengeQueue = useCallback(async (nextOffset: number) => {
+    if (!canReview) return;
+
+    setIsLoadingChallenges(true);
+    setErrorMessage(null);
+
+    try {
+      const nextPage = await listIssueChallengeReviewQueue(getToken, {
+        limit: challengePage.limit,
+        offset: nextOffset,
+      });
+      setChallengePage(nextPage);
+    } catch {
+      setErrorMessage("Could not load the challenge review queue.");
+    } finally {
+      setIsLoadingChallenges(false);
+    }
+  }, [canReview, challengePage.limit, getToken]);
+
+  const refreshHelpApplicationQueue = useCallback(async (nextOffset: number) => {
+    if (!canReview) return;
+
+    setIsLoadingHelpApplications(true);
+    setErrorMessage(null);
+
+    try {
+      const nextPage = await listIssueHelpApplicationReviewQueue(getToken, {
+        limit: helpApplicationPage.limit,
+        offset: nextOffset,
+      });
+      setHelpApplicationPage(nextPage);
+    } catch {
+      setErrorMessage("Could not load the help offer review queue.");
+    } finally {
+      setIsLoadingHelpApplications(false);
+    }
+  }, [canReview, getToken, helpApplicationPage.limit]);
+
   useEffect(() => {
     if (!canReview) return;
     const timeoutId = window.setTimeout(() => {
       void refreshQueue(0);
+      void refreshCommentQueue(0);
+      void refreshChallengeQueue(0);
+      void refreshHelpApplicationQueue(0);
     }, 300);
 
     return () => window.clearTimeout(timeoutId);
-  }, [canReview, refreshQueue]);
+  }, [
+    canReview,
+    refreshChallengeQueue,
+    refreshCommentQueue,
+    refreshHelpApplicationQueue,
+    refreshQueue,
+  ]);
 
   useEffect(() => {
     if (!canAssign) return;
@@ -187,6 +322,8 @@ export default function ModerationPage() {
     status: "approved" | "rejected",
   ) {
     const reason = reviewReasons[issueRequestId]?.trim() ?? "";
+    const request = requests.find((item) => item.id === issueRequestId);
+    const requestedHelpTypes = request ? helpTypesForReview(request) : [];
     if (status === "rejected" && !reason) {
       setErrorMessage("Add a reason before rejecting this request.");
       return;
@@ -201,10 +338,19 @@ export default function ModerationPage() {
         {
           status,
           review_reason: reason,
+          approved_help_types:
+            status === "approved"
+              ? approvedHelpTypes[issueRequestId] ?? requestedHelpTypes
+              : undefined,
         },
         getToken,
       );
       setReviewReasons((current) => {
+        const next = { ...current };
+        delete next[issueRequestId];
+        return next;
+      });
+      setApprovedHelpTypes((current) => {
         const next = { ...current };
         delete next[issueRequestId];
         return next;
@@ -217,14 +363,172 @@ export default function ModerationPage() {
     }
   }
 
+  async function deleteRequest(issueRequestId: string) {
+    const confirmed = window.confirm(
+      "Delete this request and its attached files from the moderation queue? Public approved rooms are protected.",
+    );
+    if (!confirmed) return;
+
+    setDeleteActionId(issueRequestId);
+    setErrorMessage(null);
+
+    try {
+      await deleteIssueRequest(issueRequestId, getToken);
+      setReviewReasons((current) => {
+        const next = { ...current };
+        delete next[issueRequestId];
+        return next;
+      });
+      setApprovedHelpTypes((current) => {
+        const next = { ...current };
+        delete next[issueRequestId];
+        return next;
+      });
+      setAttachmentSummaries((current) => {
+        const next = { ...current };
+        delete next[issueRequestId];
+        return next;
+      });
+      await refreshQueue(requestPage.offset);
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error ? error.message : "Could not delete the request.",
+      );
+    } finally {
+      setDeleteActionId(null);
+    }
+  }
+
+  async function reviewComment(
+    commentId: string,
+    status: "visible" | "rejected" | "hidden",
+  ) {
+    const reason = commentReviewReasons[commentId]?.trim() ?? "";
+    if (status !== "visible" && !reason) {
+      setErrorMessage("Add a reason before hiding or rejecting this comment.");
+      return;
+    }
+
+    setCommentActionId(commentId);
+    setErrorMessage(null);
+
+    try {
+      await reviewIssueComment(
+        commentId,
+        {
+          status,
+          review_reason: reason,
+        },
+        getToken,
+      );
+      setCommentReviewReasons((current) => {
+        const next = { ...current };
+        delete next[commentId];
+        return next;
+      });
+      await refreshCommentQueue(commentPage.offset);
+    } catch {
+      setErrorMessage("Could not save the comment review decision.");
+    } finally {
+      setCommentActionId(null);
+    }
+  }
+
+  async function reviewChallenge(
+    challengeId: string,
+    status: "accepted" | "rejected",
+  ) {
+    const reason = challengeReviewReasons[challengeId]?.trim() ?? "";
+    if (status === "rejected" && !reason) {
+      setErrorMessage("Add a reason before rejecting this challenge.");
+      return;
+    }
+
+    setChallengeActionId(challengeId);
+    setErrorMessage(null);
+
+    try {
+      await reviewIssueChallenge(
+        challengeId,
+        {
+          status,
+          review_reason: reason,
+        },
+        getToken,
+      );
+      setChallengeReviewReasons((current) => {
+        const next = { ...current };
+        delete next[challengeId];
+        return next;
+      });
+      await refreshChallengeQueue(challengePage.offset);
+    } catch {
+      setErrorMessage("Could not save the challenge review decision.");
+    } finally {
+      setChallengeActionId(null);
+    }
+  }
+
+  async function reviewHelpApplication(
+    applicationId: string,
+    status: "approved" | "rejected",
+  ) {
+    setHelpApplicationActionId(applicationId);
+    setErrorMessage(null);
+
+    try {
+      await reviewIssueHelpApplication(
+        applicationId,
+        {
+          status,
+          review_reason:
+            status === "approved"
+              ? "Approved for this issue help slot."
+              : "Not approved for this issue help slot.",
+        },
+        getToken,
+      );
+      await refreshHelpApplicationQueue(helpApplicationPage.offset);
+    } catch {
+      setErrorMessage("Could not save the help offer review decision.");
+    } finally {
+      setHelpApplicationActionId(null);
+    }
+  }
+
   return (
     <>
-      <header className="sticky top-0 z-20 border-b border-border/35 bg-background/88 px-4 py-4 backdrop-blur-xl dark:border-white/8">
-        <p className="text-xs font-bold uppercase tracking-[0.18em] text-brand">Moderation</p>
-        <h1 className="mt-1 font-serif text-2xl font-semibold">Review issue requests.</h1>
+      <header className="sticky top-0 z-20 border-b border-border/35 bg-background/88 px-4 py-4 backdrop-blur-xl dark:border-white/8 sm:px-6">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-[0.18em] text-brand">Moderation</p>
+            <h1 className="mt-1 font-serif text-2xl font-semibold">Review issue requests.</h1>
+            <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
+              Triage new requests and pending edits before anything changes in the public feed.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="grid grid-cols-3 overflow-hidden rounded-lg bg-muted/20 text-center ring-1 ring-border/20 dark:ring-white/8">
+              <MetricCell label="Queue" value={requestPage.total} />
+              <MetricCell label="Shown" value={requests.length} />
+              <MetricCell label="Page" value={Math.floor(requestPage.offset / requestPage.limit) + 1} />
+            </div>
+            {canReview ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={() => setIsReviewWorkspaceOpen(true)}
+              >
+                <Icon icon="material-symbols:open-in-full-rounded" className="size-4" aria-hidden="true" />
+                Expand
+              </Button>
+            ) : null}
+          </div>
+        </div>
       </header>
 
-      <section className="space-y-4 px-4 py-5 pb-24">
+      <section className="space-y-4 px-4 py-5 pb-24 sm:px-6">
         {isUserLoading ? (
           <StatusPanel icon="material-symbols:progress-activity" title="Loading permissions" />
         ) : null}
@@ -244,7 +548,43 @@ export default function ModerationPage() {
               </p>
             ) : null}
 
-            <section className="overflow-hidden rounded-xl bg-muted/18 ring-1 ring-border/20 dark:ring-white/8">
+            {isReviewWorkspaceOpen ? (
+              <div
+                className="fixed inset-0 z-40 bg-background/72 backdrop-blur-sm"
+                aria-hidden="true"
+                onClick={() => setIsReviewWorkspaceOpen(false)}
+              />
+            ) : null}
+
+            <section
+              role={isReviewWorkspaceOpen ? "dialog" : undefined}
+              aria-modal={isReviewWorkspaceOpen ? "true" : undefined}
+              aria-label={isReviewWorkspaceOpen ? "Expanded moderation workspace" : undefined}
+              className={
+                isReviewWorkspaceOpen
+                  ? "fixed inset-3 z-50 flex flex-col overflow-hidden rounded-xl bg-background shadow-2xl ring-1 ring-border/35 dark:ring-white/10 sm:inset-5"
+                  : "overflow-hidden rounded-xl bg-muted/18 ring-1 ring-border/20 dark:ring-white/8"
+              }
+            >
+              {isReviewWorkspaceOpen ? (
+                <div className="flex items-center justify-between gap-3 border-b border-border/25 px-4 py-3 dark:border-white/8">
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-[0.16em] text-brand">
+                      Expanded review
+                    </p>
+                    <h2 className="text-sm font-bold">Moderation workspace</h2>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => setIsReviewWorkspaceOpen(false)}
+                  >
+                    <Icon icon="material-symbols:close-fullscreen-rounded" className="size-4" aria-hidden="true" />
+                    Close
+                  </Button>
+                </div>
+              ) : null}
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/25 px-4 py-3 dark:border-white/8">
                 <div>
                   <h2 className="text-sm font-bold">Submitted requests</h2>
@@ -260,7 +600,7 @@ export default function ModerationPage() {
                 ) : null}
               </div>
 
-              <div className="grid gap-3 border-b border-border/25 p-3 dark:border-white/8 md:grid-cols-2 xl:grid-cols-[minmax(16rem,1fr)_12rem_13rem_8rem]">
+              <div className="grid gap-3 border-b border-border/25 p-3 dark:border-white/8 md:grid-cols-2 xl:grid-cols-[minmax(18rem,1fr)_repeat(5,minmax(8rem,10rem))_8rem]">
                 <label className="relative block">
                   <span className="sr-only">Search issue requests</span>
                   <Icon
@@ -277,6 +617,44 @@ export default function ModerationPage() {
                     placeholder="Search title, place, topic, or facts"
                     className="h-10 w-full rounded-lg bg-background pl-9 pr-3 text-sm outline-none ring-1 ring-border/30 transition placeholder:text-muted-foreground/70 focus:ring-brand"
                   />
+                </label>
+
+                <label>
+                  <span className="sr-only">Topic filter</span>
+                  <select
+                    value={topicFilter}
+                    onChange={(event) => {
+                      setRequestPage((current) => ({ ...current, offset: 0 }));
+                      setTopicFilter(event.target.value);
+                    }}
+                    className="h-10 w-full cursor-pointer rounded-lg bg-background px-3 text-xs font-bold outline-none ring-1 ring-border/30 transition focus:ring-brand"
+                  >
+                    <option value="all">All topics</option>
+                    {issueTopicOptions.map((topic) => (
+                      <option key={topic.value} value={topic.value}>
+                        {topic.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label>
+                  <span className="sr-only">Scope filter</span>
+                  <select
+                    value={scopeFilter}
+                    onChange={(event) => {
+                      setRequestPage((current) => ({ ...current, offset: 0 }));
+                      setScopeFilter(event.target.value);
+                    }}
+                    className="h-10 w-full cursor-pointer rounded-lg bg-background px-3 text-xs font-bold outline-none ring-1 ring-border/30 transition focus:ring-brand"
+                  >
+                    <option value="all">All scopes</option>
+                    {issueScopes.map((scope) => (
+                      <option key={scope} value={scope}>
+                        {scope}
+                      </option>
+                    ))}
+                  </select>
                 </label>
 
                 <label>
@@ -354,87 +732,87 @@ export default function ModerationPage() {
                 </label>
               </div>
 
-              <div className="grid min-h-[30rem] lg:grid-cols-[minmax(0,1fr)_24rem]">
-                <div className="overflow-x-auto">
-                  <table className="min-w-[880px] table-fixed text-left text-sm">
-                    <thead className="border-b border-border/25 bg-muted/20 text-[11px] font-bold uppercase tracking-[0.12em] text-muted-foreground dark:border-white/8">
-                      <tr>
-                        <th className="w-[32%] px-4 py-3">Issue</th>
-                        <th className="w-[16%] px-3 py-3">Place</th>
-                        <th className="w-[12%] px-3 py-3">Topic</th>
-                        <th className="w-[16%] px-3 py-3">Reviewer</th>
-                        <th className="w-[12%] px-3 py-3">Duplicate</th>
-                        <th className="w-[12%] px-3 py-3">Submitted</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-border/20 dark:divide-white/8">
-                      {!isLoadingQueue && requests.length === 0 ? (
-                        <tr>
-                          <td
-                            colSpan={6}
-                            className="px-4 py-8 text-center text-sm font-medium text-muted-foreground"
-                          >
-                            No submitted issue requests.
-                          </td>
-                        </tr>
-                      ) : null}
+              <div
+                className={
+                  isReviewWorkspaceOpen
+                    ? "grid min-h-0 flex-1 lg:grid-cols-[23rem_minmax(0,1fr)] 2xl:grid-cols-[27rem_minmax(0,1fr)]"
+                    : "grid min-h-[34rem]"
+                }
+              >
+                <div
+                  className={
+                    isReviewWorkspaceOpen
+                      ? "border-b border-border/25 bg-background/20 p-3 dark:border-white/8 lg:border-b-0 lg:border-r"
+                      : "border-b border-border/25 bg-background/20 p-3 dark:border-white/8"
+                  }
+                >
+                  <div className="mb-3 flex items-center justify-between gap-3">
+                    <div>
+                      <h3 className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                        Queue
+                      </h3>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        Select one request to inspect.
+                      </p>
+                    </div>
+                    {isLoadingQueue ? (
+                      <Icon icon="material-symbols:progress-activity" className="size-4 animate-spin text-brand" aria-hidden="true" />
+                    ) : null}
+                  </div>
 
-                      {requests.map((request) => {
-                        const isSelected = selectedRequest?.id === request.id;
-                        return (
-                          <tr
-                            key={request.id}
-                            className={isSelected ? "bg-brand/8" : "bg-background/35"}
-                          >
-                            <td className="px-4 py-3">
-                              <button
-                                type="button"
-                                onClick={() => setSelectedRequestId(request.id)}
-                                className="block w-full min-w-0 cursor-pointer text-left"
-                              >
-                                <span className="block truncate font-bold">
-                                  {request.title}
-                                </span>
-                                <span className="mt-0.5 block line-clamp-1 text-xs text-muted-foreground">
-                                  {request.description}
-                                </span>
-                              </button>
-                            </td>
-                            <td className="px-3 py-3 text-xs font-medium text-muted-foreground">
-                              <span className="line-clamp-2">{request.location}</span>
-                            </td>
-                            <td className="px-3 py-3">
-                              <span className="rounded-full bg-brand/10 px-2 py-1 text-[11px] font-bold text-brand">
-                                {request.topic}
-                              </span>
-                            </td>
-                            <td className="px-3 py-3 text-xs font-semibold text-muted-foreground">
-                              <span className="line-clamp-2">
-                                {reviewerNameForRequest(request, reviewerById)}
-                              </span>
-                            </td>
-                            <td className="px-3 py-3">
-                              <DuplicateBadge status={request.duplicate_check_status} />
-                            </td>
-                            <td className="px-3 py-3 text-xs font-medium text-muted-foreground">
-                              {formatDate(request.created_at)}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+                  <div
+                    className={
+                      isReviewWorkspaceOpen
+                        ? "max-h-[calc(100vh-15rem)] min-h-[22rem] space-y-2 overflow-y-auto pr-1"
+                        : "max-h-[28rem] min-h-[14rem] space-y-2 overflow-y-auto pr-1"
+                    }
+                  >
+                    {isLoadingQueue ? (
+                      <div className="overflow-hidden rounded-lg ring-1 ring-border/20 dark:ring-white/8">
+                        <table className="w-full">
+                          <tbody>
+                            <TableBodySkeleton columns={1} rows={6} />
+                          </tbody>
+                        </table>
+                      </div>
+                    ) : null}
+
+                    {!isLoadingQueue && requests.length === 0 ? (
+                      <div className="rounded-lg bg-background/65 p-5 text-center text-sm font-medium text-muted-foreground ring-1 ring-border/20 dark:ring-white/8">
+                        No submitted issue requests.
+                      </div>
+                    ) : null}
+
+                    {requests.map((request) => (
+                      <RequestQueueCard
+                        key={request.id}
+                        request={request}
+                        isSelected={selectedRequest?.id === request.id}
+                        reviewerName={reviewerNameForRequest(request, reviewerById)}
+                        onSelect={() => setSelectedRequestId(request.id)}
+                      />
+                    ))}
+                  </div>
                 </div>
 
                 <IssueReviewPanel
                   actionId={actionId}
                   assignmentActionId={assignmentActionId}
                   canAssign={canAssign}
+                  canDelete={user?.platform_role === "admin"}
+                  deleteActionId={deleteActionId}
+                  isExpanded={isReviewWorkspaceOpen}
                   isLoadingReviewers={isLoadingReviewers}
                   request={selectedRequest}
                   reviewerById={reviewerById}
                   reviewers={reviewers}
                   reviewReason={selectedRequest ? reviewReasons[selectedRequest.id] ?? "" : ""}
+                  approvedHelpTypes={
+                    selectedRequest
+                      ? approvedHelpTypes[selectedRequest.id] ??
+                        helpTypesForReview(selectedRequest)
+                      : []
+                  }
                   onAssign={(assignedReviewerUserId) => {
                     if (!selectedRequest) return;
                     void assignReviewer(selectedRequest.id, assignedReviewerUserId);
@@ -446,9 +824,33 @@ export default function ModerationPage() {
                       [selectedRequest.id]: value,
                     }));
                   }}
+                  onApprovedHelpTypesChange={(values) => {
+                    if (!selectedRequest) return;
+                    setApprovedHelpTypes((current) => ({
+                      ...current,
+                      [selectedRequest.id]: values,
+                    }));
+                  }}
+                  onDelete={() => {
+                    if (!selectedRequest) return;
+                    void deleteRequest(selectedRequest.id);
+                  }}
+                  attachmentSummary={
+                    selectedRequest ? attachmentSummaries[selectedRequest.id] : undefined
+                  }
+                  onAttachmentSummaryChange={(summary) => {
+                    if (!selectedRequest) return;
+                    setAttachmentSummaries((current) => ({
+                      ...current,
+                      [selectedRequest.id]: summary,
+                    }));
+                  }}
                   onReview={(status) => {
                     if (!selectedRequest) return;
                     void reviewRequest(selectedRequest.id, status);
+                  }}
+                  onEvidenceReviewed={() => {
+                    void refreshQueue(requestPage.offset);
                   }}
                 />
               </div>
@@ -485,6 +887,252 @@ export default function ModerationPage() {
                 </div>
               </div>
             </section>
+
+            <section className="overflow-hidden rounded-xl bg-muted/18 ring-1 ring-border/20 dark:ring-white/8">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/25 px-4 py-3 dark:border-white/8">
+                <div>
+                  <h2 className="text-sm font-bold">Help offers</h2>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Review people who raised their hand for legal, media, expert, or volunteer slots.
+                  </p>
+                </div>
+                {isLoadingHelpApplications ? (
+                  <span className="inline-flex items-center gap-2 text-xs font-semibold text-muted-foreground">
+                    <Icon icon="material-symbols:progress-activity" className="size-4 animate-spin text-brand" aria-hidden="true" />
+                    Loading
+                  </span>
+                ) : null}
+              </div>
+
+              <div className="grid gap-3 p-3">
+                {isLoadingHelpApplications ? (
+                  <div className="space-y-2">
+                    <div className="h-28 animate-pulse rounded-lg bg-muted/35 ring-1 ring-border/10 dark:bg-white/7 dark:ring-white/8" />
+                    <div className="h-28 animate-pulse rounded-lg bg-muted/35 ring-1 ring-border/10 dark:bg-white/7 dark:ring-white/8" />
+                  </div>
+                ) : null}
+
+                {!isLoadingHelpApplications && helpApplications.length === 0 ? (
+                  <div className="rounded-lg bg-background/65 p-5 text-center text-sm font-medium text-muted-foreground ring-1 ring-border/20 dark:ring-white/8">
+                    No help offers are waiting for review.
+                  </div>
+                ) : null}
+
+                {helpApplications.map((application) => (
+                  <HelpApplicationReviewCard
+                    key={application.id}
+                    actionId={helpApplicationActionId}
+                    application={application}
+                    onReview={(status) =>
+                      void reviewHelpApplication(application.id, status)
+                    }
+                  />
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/25 px-4 py-3 text-xs text-muted-foreground dark:border-white/8">
+                <span className="font-medium">
+                  Showing {helpApplicationPageStart}-{helpApplicationPageEnd} of {helpApplicationPage.total}
+                </span>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={!canGoPreviousHelpApplications || isLoadingHelpApplications}
+                    onClick={() =>
+                      void refreshHelpApplicationQueue(
+                        Math.max(
+                          0,
+                          helpApplicationPage.offset - helpApplicationPage.limit,
+                        ),
+                      )
+                    }
+                    className="cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    <Icon icon="material-symbols:chevron-left-rounded" className="size-4" aria-hidden="true" />
+                    Previous
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={!canGoNextHelpApplications || isLoadingHelpApplications}
+                    onClick={() =>
+                      void refreshHelpApplicationQueue(
+                        helpApplicationPage.offset + helpApplicationPage.limit,
+                      )
+                    }
+                    className="cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    Next
+                    <Icon icon="material-symbols:chevron-right-rounded" className="size-4" aria-hidden="true" />
+                  </Button>
+                </div>
+              </div>
+            </section>
+
+            <section className="overflow-hidden rounded-xl bg-muted/18 ring-1 ring-border/20 dark:ring-white/8">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/25 px-4 py-3 dark:border-white/8">
+                <div>
+                  <h2 className="text-sm font-bold">Discussion safety</h2>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Comments publish immediately. Review any legacy pending comments or unsafe discussion that needs action.
+                  </p>
+                </div>
+                {isLoadingComments ? (
+                  <span className="inline-flex items-center gap-2 text-xs font-semibold text-muted-foreground">
+                    <Icon icon="material-symbols:progress-activity" className="size-4 animate-spin text-brand" aria-hidden="true" />
+                    Loading
+                  </span>
+                ) : null}
+              </div>
+
+              <div className="grid gap-3 p-3">
+                {isLoadingComments ? (
+                  <div className="space-y-2">
+                    <div className="h-24 animate-pulse rounded-lg bg-muted/35 ring-1 ring-border/10 dark:bg-white/7 dark:ring-white/8" />
+                    <div className="h-24 animate-pulse rounded-lg bg-muted/35 ring-1 ring-border/10 dark:bg-white/7 dark:ring-white/8" />
+                  </div>
+                ) : null}
+
+                {!isLoadingComments && comments.length === 0 ? (
+                  <div className="rounded-lg bg-background/65 p-5 text-center text-sm font-medium text-muted-foreground ring-1 ring-border/20 dark:ring-white/8">
+                    No discussion comments need moderator action.
+                  </div>
+                ) : null}
+
+                {comments.map((comment) => (
+                  <CommentReviewCard
+                    key={comment.id}
+                    actionId={commentActionId}
+                    comment={comment}
+                    reviewReason={commentReviewReasons[comment.id] ?? ""}
+                    onReasonChange={(value) =>
+                      setCommentReviewReasons((current) => ({
+                        ...current,
+                        [comment.id]: value,
+                      }))
+                    }
+                    onReview={(status) => void reviewComment(comment.id, status)}
+                  />
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/25 px-4 py-3 text-xs text-muted-foreground dark:border-white/8">
+                <span className="font-medium">
+                  Showing {commentPageStart}-{commentPageEnd} of {commentPage.total}
+                </span>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={!canGoPreviousComments || isLoadingComments}
+                    onClick={() =>
+                      void refreshCommentQueue(Math.max(0, commentPage.offset - commentPage.limit))
+                    }
+                    className="cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    <Icon icon="material-symbols:chevron-left-rounded" className="size-4" aria-hidden="true" />
+                    Previous
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={!canGoNextComments || isLoadingComments}
+                    onClick={() => void refreshCommentQueue(commentPage.offset + commentPage.limit)}
+                    className="cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    Next
+                    <Icon icon="material-symbols:chevron-right-rounded" className="size-4" aria-hidden="true" />
+                  </Button>
+                </div>
+              </div>
+            </section>
+
+            <section className="overflow-hidden rounded-xl bg-muted/18 ring-1 ring-border/20 dark:ring-white/8">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/25 px-4 py-3 dark:border-white/8">
+                <div>
+                  <h2 className="text-sm font-bold">Pending challenges</h2>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Review fake, duplicate, location, and wording challenges before they become public.
+                  </p>
+                </div>
+                {isLoadingChallenges ? (
+                  <span className="inline-flex items-center gap-2 text-xs font-semibold text-muted-foreground">
+                    <Icon icon="material-symbols:progress-activity" className="size-4 animate-spin text-brand" aria-hidden="true" />
+                    Loading
+                  </span>
+                ) : null}
+              </div>
+
+              <div className="grid gap-3 p-3">
+                {isLoadingChallenges ? (
+                  <div className="space-y-2">
+                    <div className="h-28 animate-pulse rounded-lg bg-muted/35 ring-1 ring-border/10 dark:bg-white/7 dark:ring-white/8" />
+                    <div className="h-28 animate-pulse rounded-lg bg-muted/35 ring-1 ring-border/10 dark:bg-white/7 dark:ring-white/8" />
+                  </div>
+                ) : null}
+
+                {!isLoadingChallenges && challenges.length === 0 ? (
+                  <div className="rounded-lg bg-background/65 p-5 text-center text-sm font-medium text-muted-foreground ring-1 ring-border/20 dark:ring-white/8">
+                    No issue challenges are waiting for review.
+                  </div>
+                ) : null}
+
+                {challenges.map((challenge) => (
+                  <ChallengeReviewCard
+                    key={challenge.id}
+                    actionId={challengeActionId}
+                    challenge={challenge}
+                    reviewReason={challengeReviewReasons[challenge.id] ?? ""}
+                    onReasonChange={(value) =>
+                      setChallengeReviewReasons((current) => ({
+                        ...current,
+                        [challenge.id]: value,
+                      }))
+                    }
+                    onReview={(status) => void reviewChallenge(challenge.id, status)}
+                  />
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/25 px-4 py-3 text-xs text-muted-foreground dark:border-white/8">
+                <span className="font-medium">
+                  Showing {challengePageStart}-{challengePageEnd} of {challengePage.total}
+                </span>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={!canGoPreviousChallenges || isLoadingChallenges}
+                    onClick={() =>
+                      void refreshChallengeQueue(
+                        Math.max(0, challengePage.offset - challengePage.limit),
+                      )
+                    }
+                    className="cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    <Icon icon="material-symbols:chevron-left-rounded" className="size-4" aria-hidden="true" />
+                    Previous
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={!canGoNextChallenges || isLoadingChallenges}
+                    onClick={() => void refreshChallengeQueue(challengePage.offset + challengePage.limit)}
+                    className="cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    Next
+                    <Icon icon="material-symbols:chevron-right-rounded" className="size-4" aria-hidden="true" />
+                  </Button>
+                </div>
+              </div>
+            </section>
           </>
         ) : null}
       </section>
@@ -494,92 +1142,278 @@ export default function ModerationPage() {
 
 function StatusPanel({ icon, title }: { icon: string; title: string }) {
   return (
-    <div className="flex items-center gap-3 rounded-3xl bg-muted/20 p-4 text-sm font-semibold text-muted-foreground ring-1 ring-border/20 dark:ring-white/8">
+    <div className="flex items-center gap-3 rounded-xl bg-muted/20 p-4 text-sm font-semibold text-muted-foreground ring-1 ring-border/20 dark:ring-white/8">
       <Icon icon={icon} className="size-5 text-brand" aria-hidden="true" />
       {title}
     </div>
   );
 }
 
+function MetricCell({ label, value }: { label: string; value: number }) {
+  return (
+    <div className="min-w-20 border-r border-border/20 px-3 py-2 last:border-r-0 dark:border-white/8">
+      <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-muted-foreground">
+        {label}
+      </p>
+      <p className="mt-0.5 text-sm font-black">{value}</p>
+    </div>
+  );
+}
+
+function RequestQueueCard({
+  request,
+  isSelected,
+  reviewerName,
+  onSelect,
+}: {
+  request: IssueRequest;
+  isSelected: boolean;
+  reviewerName: string;
+  onSelect: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      className={`block w-full rounded-lg p-3 text-left ring-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${
+        isSelected
+          ? "bg-brand/10 ring-brand/35"
+          : "bg-background/65 ring-border/20 hover:bg-background dark:ring-white/8"
+      }`}
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="rounded-full bg-brand/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.08em] text-brand">
+              {request.topic}
+            </span>
+            {request.pending_update_created_at ? (
+              <span className="rounded-full bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.08em] text-amber-700 dark:text-amber-300">
+                Pending edit
+              </span>
+            ) : null}
+          </div>
+          <h3 className="mt-2 line-clamp-2 text-sm font-bold leading-5">
+            {request.pending_title ?? request.title}
+          </h3>
+        </div>
+        <Icon
+          icon={isSelected ? "material-symbols:radio-button-checked" : "material-symbols:radio-button-unchecked"}
+          className="mt-1 size-4 shrink-0 text-brand"
+          aria-hidden="true"
+        />
+      </div>
+      <p className="mt-2 line-clamp-2 text-xs leading-5 text-muted-foreground">
+        {request.pending_description ?? request.description}
+      </p>
+      <div className="mt-3 grid gap-1.5 text-[11px] font-semibold text-muted-foreground">
+        <span className="flex items-center gap-1.5">
+          <Icon icon="material-symbols:location-on-rounded" className="size-3.5 text-brand" aria-hidden="true" />
+          <span className="line-clamp-1">{request.pending_location ?? request.location}</span>
+        </span>
+        <span className="flex items-center gap-1.5">
+          <Icon icon="material-symbols:person-check-rounded" className="size-3.5 text-brand" aria-hidden="true" />
+          <span className="line-clamp-1">{reviewerName}</span>
+        </span>
+        <span className="flex items-center justify-between gap-2">
+          <DuplicateBadge status={request.duplicate_check_status} />
+          <span>{formatDate(request.created_at)}</span>
+        </span>
+      </div>
+    </button>
+  );
+}
+
 function IssueReviewPanel({
   actionId,
+  approvedHelpTypes,
+  attachmentSummary,
   assignmentActionId,
   canAssign,
+  canDelete,
+  deleteActionId,
+  isExpanded,
   isLoadingReviewers,
   request,
   reviewerById,
   reviewers,
   reviewReason,
   onAssign,
+  onApprovedHelpTypesChange,
+  onAttachmentSummaryChange,
+  onDelete,
   onReasonChange,
   onReview,
+  onEvidenceReviewed,
 }: {
   actionId: string | null;
+  approvedHelpTypes: string[];
+  attachmentSummary?: IssueAttachmentSummary;
   assignmentActionId: string | null;
   canAssign: boolean;
+  canDelete: boolean;
+  deleteActionId: string | null;
+  isExpanded: boolean;
   isLoadingReviewers: boolean;
   request: IssueRequest | null;
   reviewerById: Map<string, IssueRequestReviewer>;
   reviewers: IssueRequestReviewer[];
   reviewReason: string;
   onAssign: (assignedReviewerUserId: string | null) => void;
+  onApprovedHelpTypesChange: (values: string[]) => void;
+  onAttachmentSummaryChange: (summary: IssueAttachmentSummary) => void;
+  onDelete: () => void;
   onReasonChange: (value: string) => void;
   onReview: (status: "approved" | "rejected") => void;
+  onEvidenceReviewed: () => void;
 }) {
   if (!request) {
     return (
-      <aside className="border-t border-border/25 p-4 dark:border-white/8 lg:border-l lg:border-t-0">
+      <section className="min-h-0 overflow-y-auto p-4">
         <StatusPanel
           icon="material-symbols:task-alt-rounded"
           title="Select a request to review."
         />
-      </aside>
+      </section>
     );
   }
 
   const isActing = actionId === request.id;
   const isAssigning = assignmentActionId === request.id;
+  const isDeleting = deleteActionId === request.id;
   const assignedReviewer = request.assigned_reviewer_user_id
     ? reviewerById.get(request.assigned_reviewer_user_id)
     : null;
+  const requestedHelpTypes = helpTypesForReview(request);
+  const requiresInitialEvidence = request.status !== "approved";
+  const reviewableImageCount = attachmentSummary?.reviewableImages ?? 0;
+  const isEvidenceReady =
+    !requiresInitialEvidence || (attachmentSummary !== undefined && reviewableImageCount >= 2);
+  const approveDisabled = isActing || !isEvidenceReady;
 
   return (
-    <aside className="border-t border-border/25 bg-background/45 p-4 dark:border-white/8 lg:border-l lg:border-t-0">
-      <div className="sticky top-24 space-y-4">
-        <div>
-          <div className="mb-2 flex flex-wrap items-center gap-2">
+    <section className="min-h-0 overflow-y-auto bg-background/45 p-4">
+      <div className="space-y-4">
+        <div className="rounded-xl bg-background/70 p-4 ring-1 ring-border/20 dark:ring-white/8">
+          <div className="mb-3 flex flex-wrap items-center gap-2">
             <span className="rounded-full bg-brand/10 px-2 py-1 text-[11px] font-bold text-brand">
-              {request.topic}
+              {request.pending_topic ?? request.topic}
             </span>
             <span className="rounded-full bg-muted px-2 py-1 text-[11px] font-bold text-muted-foreground">
-              {request.scope}
+              {request.pending_scope ?? request.scope}
             </span>
             <DuplicateBadge status={request.duplicate_check_status} />
+            {request.pending_update_created_at ? (
+              <span className="rounded-full bg-amber-500/10 px-2 py-1 text-[11px] font-bold text-amber-700 dark:text-amber-300">
+                Pending public update
+              </span>
+            ) : null}
           </div>
-          <h2 className="text-base font-black leading-6">{request.title}</h2>
-          <p className="mt-2 text-sm leading-6 text-muted-foreground">
-            {request.description}
-          </p>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <h2 className="font-serif text-2xl font-semibold leading-tight">
+                {request.pending_title ?? request.title}
+              </h2>
+              <p className="mt-2 max-w-4xl text-sm leading-6 text-muted-foreground">
+                {request.pending_description ?? request.description}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {canDelete && request.status !== "approved" ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  disabled={isDeleting || isActing}
+                  onClick={onDelete}
+                  className="h-8 cursor-pointer px-2.5 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive disabled:cursor-not-allowed"
+                >
+                  <Icon
+                    icon={
+                      isDeleting
+                        ? "material-symbols:progress-activity"
+                        : "material-symbols:delete-outline-rounded"
+                    }
+                    className={`size-4 ${isDeleting ? "animate-spin" : ""}`}
+                    aria-hidden="true"
+                  />
+                  Delete
+                </Button>
+              ) : null}
+              <Button size="sm" variant="secondary" asChild>
+                <Link href={`/requests/${request.id}`}>
+                  Open request
+                  <Icon
+                    icon="material-symbols:arrow-forward-rounded"
+                    className="size-4"
+                    aria-hidden="true"
+                  />
+                </Link>
+              </Button>
+            </div>
+          </div>
         </div>
 
-        <div className="space-y-2 rounded-lg bg-muted/20 p-3 text-xs font-semibold text-muted-foreground ring-1 ring-border/20 dark:ring-white/8">
-          <p className="flex items-center gap-2">
-            <Icon icon="material-symbols:location-on-rounded" className="size-4 text-brand" aria-hidden="true" />
-            {request.location}
-          </p>
-          {request.latitude !== null && request.longitude !== null ? (
-            <p className="flex items-center gap-2">
-              <Icon icon="material-symbols:my-location-rounded" className="size-4 text-brand" aria-hidden="true" />
-              {request.latitude.toFixed(5)}, {request.longitude.toFixed(5)}
-            </p>
-          ) : null}
-          <p className="flex items-center gap-2">
-            <Icon icon="material-symbols:schedule-rounded" className="size-4 text-brand" aria-hidden="true" />
-            Submitted {formatDate(request.created_at)}
-          </p>
-        </div>
+        <div
+          className={
+            isExpanded
+              ? "grid gap-3 xl:grid-cols-[minmax(0,1fr)_18rem]"
+              : "grid gap-3"
+          }
+        >
+          <div className="space-y-3">
+            {request.pending_update_created_at ? <PendingUpdateSummary request={request} /> : null}
 
-        <label className="block space-y-2 rounded-lg bg-muted/20 p-3 ring-1 ring-border/20 dark:ring-white/8">
+            <div className="grid gap-3 md:grid-cols-3">
+              <FactCard
+                icon="material-symbols:location-on-rounded"
+                label="Place"
+                value={request.pending_location ?? request.location}
+              />
+              <FactCard
+                icon="material-symbols:my-location-rounded"
+                label="Coordinates"
+                value={
+                  request.latitude !== null && request.longitude !== null
+                    ? `${request.latitude.toFixed(5)}, ${request.longitude.toFixed(5)}`
+                    : "Not pinned"
+                }
+              />
+              <FactCard
+                icon="material-symbols:schedule-rounded"
+                label="Submitted"
+                value={formatDate(request.created_at)}
+              />
+            </div>
+
+            {(request.pending_evidence_note ?? request.evidence_note) ? (
+              <div className="rounded-lg bg-muted/20 p-3 ring-1 ring-border/20 dark:ring-white/8">
+                <p className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                  Evidence note
+                </p>
+                <p className="mt-2 text-sm leading-6 text-muted-foreground">
+                  {request.pending_evidence_note ?? request.evidence_note}
+                </p>
+              </div>
+            ) : null}
+
+            <HelpApprovalPanel
+              approvedHelpTypes={approvedHelpTypes}
+              requestedHelpTypes={requestedHelpTypes}
+              onChange={onApprovedHelpTypesChange}
+            />
+
+            <IssueAttachmentList
+              canReview
+              issueRequestId={request.id}
+              reviewReason={reviewReason}
+              onSummaryChange={onAttachmentSummaryChange}
+              onReviewed={onEvidenceReviewed}
+            />
+          </div>
+
+          <div className="space-y-3">
+            <label className="block space-y-2 rounded-lg bg-muted/20 p-3 ring-1 ring-border/20 dark:ring-white/8">
           <span className="flex items-center justify-between gap-2 text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
             Reviewer
             {isAssigning ? (
@@ -612,32 +1446,21 @@ function IssueReviewPanel({
               </option>
             ))}
           </select>
-        </label>
+            </label>
 
-        {request.duplicate_check_status === "possible_duplicate" ? (
-          <div className="rounded-lg bg-amber-500/10 p-3 text-xs leading-5 text-amber-700 ring-1 ring-amber-500/20 dark:text-amber-300">
-            <p className="flex items-center gap-2 font-bold">
-              <Icon icon="material-symbols:content-copy-outline-rounded" className="size-4" aria-hidden="true" />
-              Possible duplicate
-            </p>
-            <p className="mt-1">
-              Compare with request {request.possible_duplicate_issue_request_id}.
-            </p>
-          </div>
-        ) : null}
+            {request.duplicate_check_status === "possible_duplicate" ? (
+              <div className="rounded-lg bg-amber-500/10 p-3 text-xs leading-5 text-amber-700 ring-1 ring-amber-500/20 dark:text-amber-300">
+                <p className="flex items-center gap-2 font-bold">
+                  <Icon icon="material-symbols:content-copy-outline-rounded" className="size-4" aria-hidden="true" />
+                  Possible duplicate
+                </p>
+                <p className="mt-1">
+                  Compare with request {request.possible_duplicate_issue_request_id}.
+                </p>
+              </div>
+            ) : null}
 
-        {request.evidence_note ? (
-          <div className="rounded-lg bg-muted/20 p-3 ring-1 ring-border/20 dark:ring-white/8">
-            <p className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
-              Evidence note
-            </p>
-            <p className="mt-2 text-sm leading-6 text-muted-foreground">
-              {request.evidence_note}
-            </p>
-          </div>
-        ) : null}
-
-        <label className="block space-y-2">
+            <label className="block space-y-2">
           <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
             Decision reason
           </span>
@@ -648,11 +1471,252 @@ function IssueReviewPanel({
             placeholder="Required when rejecting. Useful for approvals too."
             className="w-full resize-none rounded-lg bg-background px-3 py-2 text-sm leading-6 outline-none ring-1 ring-border/30 focus:ring-brand"
           />
-        </label>
+            </label>
 
-        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-1">
+            {requiresInitialEvidence ? (
+              <div
+                className={`rounded-lg p-3 text-xs font-semibold leading-5 ring-1 ${
+                  isEvidenceReady
+                    ? "bg-brand/10 text-brand ring-brand/20"
+                    : "bg-amber-500/10 text-amber-700 ring-amber-500/20 dark:text-amber-300"
+                }`}
+              >
+                <p className="font-bold">
+                  {attachmentSummary
+                    ? `${reviewableImageCount}/2 reviewable evidence images`
+                    : "Checking evidence files"}
+                </p>
+                <p className="mt-1">
+                  Videos and documents can support the case, but the MVP approval rule requires at least two image files before the issue room is published.
+                </p>
+              </div>
+            ) : null}
+
+            <div className="flex flex-wrap justify-end gap-2">
           <Button
             type="button"
+            size="sm"
+            variant="secondary"
+            disabled={isActing}
+            onClick={() => onReview("rejected")}
+            className="h-9 min-w-28 cursor-pointer disabled:cursor-not-allowed"
+          >
+            <Icon icon="material-symbols:close-rounded" className="size-4" aria-hidden="true" />
+            Reject
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            className="h-9 min-w-28 cursor-pointer bg-brand text-primary-foreground hover:bg-brand/90 disabled:cursor-not-allowed"
+            disabled={approveDisabled}
+            onClick={() => onReview("approved")}
+          >
+            <Icon icon="material-symbols:check-rounded" className="size-4" aria-hidden="true" />
+            Approve
+          </Button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function HelpApprovalPanel({
+  approvedHelpTypes,
+  requestedHelpTypes,
+  onChange,
+}: {
+  approvedHelpTypes: string[];
+  requestedHelpTypes: string[];
+  onChange: (values: string[]) => void;
+}) {
+  const requested = requestedHelpTypes.filter(Boolean);
+
+  function toggleHelpType(value: string) {
+    if (approvedHelpTypes.includes(value)) {
+      onChange(approvedHelpTypes.filter((item) => item !== value));
+      return;
+    }
+    onChange([...approvedHelpTypes, value]);
+  }
+
+  return (
+    <div className="rounded-lg bg-muted/20 p-3 ring-1 ring-border/20 dark:ring-white/8">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <p className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+            Help requested
+          </p>
+          <p className="mt-1 text-xs leading-5 text-muted-foreground">
+            Choose which support types should be visible after approval.
+          </p>
+        </div>
+        {requested.length ? (
+          <span className="rounded-full bg-brand/10 px-2.5 py-1 text-[11px] font-bold text-brand">
+            {approvedHelpTypes.length}/{requested.length} selected
+          </span>
+        ) : null}
+      </div>
+
+      {requested.length === 0 ? (
+        <p className="mt-3 rounded-lg bg-background/70 p-3 text-sm font-semibold text-muted-foreground ring-1 ring-border/20 dark:ring-white/8">
+          No specialist, legal, media, or verification help was requested.
+        </p>
+      ) : (
+        <div className="mt-3 grid gap-2 sm:grid-cols-2">
+          {requested.map((value) => {
+            const option = issueHelpOptions.find((item) => item.value === value);
+            const isApproved = approvedHelpTypes.includes(value);
+            return (
+              <label
+                key={value}
+                className={`flex cursor-pointer items-start gap-3 rounded-lg p-3 text-sm ring-1 transition ${
+                  isApproved
+                    ? "bg-brand/10 text-brand ring-brand/25"
+                    : "bg-background/70 text-muted-foreground ring-border/20 hover:text-foreground dark:ring-white/8"
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={isApproved}
+                  onChange={() => toggleHelpType(value)}
+                  className="mt-0.5 size-4 accent-brand"
+                />
+                <span className="min-w-0">
+                  <span className="block font-bold text-foreground">
+                    {option?.label ?? issueHelpLabel(value)}
+                  </span>
+                  {option?.hint ? (
+                    <span className="mt-0.5 block text-xs leading-5 text-muted-foreground">
+                      {option.hint}
+                    </span>
+                  ) : null}
+                </span>
+              </label>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function FactCard({
+  icon,
+  label,
+  value,
+}: {
+  icon: string;
+  label: string;
+  value: string;
+}) {
+  return (
+    <div className="min-w-0 rounded-lg bg-muted/20 p-3 ring-1 ring-border/20 dark:ring-white/8">
+      <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+        <Icon icon={icon} className="size-4 shrink-0 text-brand" aria-hidden="true" />
+        {label}
+      </p>
+      <p className="mt-2 break-words text-sm font-semibold leading-5">{value}</p>
+    </div>
+  );
+}
+
+function PendingUpdateSummary({ request }: { request: IssueRequest }) {
+  const rows = [
+    ["Title", request.title, request.pending_title],
+    ["Topic", request.topic, request.pending_topic],
+    ["Scope", request.scope, request.pending_scope],
+    ["Location", request.location, request.pending_location],
+    ["Description", request.description, request.pending_description],
+    [
+      "Evidence note",
+      request.evidence_note || "No note",
+      request.pending_evidence_note || "No note",
+    ],
+  ].filter(([, current, pending]) => pending !== null && current !== pending);
+
+  if (rows.length === 0) {
+    return (
+      <section className="rounded-lg bg-amber-500/10 p-3 text-sm leading-6 text-amber-700 ring-1 ring-amber-500/20 dark:text-amber-300">
+        This review contains new evidence files. Approving will make accepted files available on the public issue.
+      </section>
+    );
+  }
+
+  return (
+    <section className="rounded-lg bg-amber-500/10 p-3 ring-1 ring-amber-500/20">
+      <h3 className="text-xs font-bold uppercase tracking-[0.14em] text-amber-700 dark:text-amber-300">
+        Pending public changes
+      </h3>
+      <div className="mt-3 divide-y divide-amber-500/15 overflow-hidden rounded-lg bg-background/70 ring-1 ring-amber-500/15">
+        {rows.map(([label, current, pending]) => (
+          <div key={label} className="grid gap-2 p-3 text-sm lg:grid-cols-[8rem_1fr_1fr]">
+            <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              {label}
+            </span>
+            <span className="break-words text-muted-foreground">{current}</span>
+            <span className="break-words font-semibold">{pending}</span>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function CommentReviewCard({
+  actionId,
+  comment,
+  reviewReason,
+  onReasonChange,
+  onReview,
+}: {
+  actionId: string | null;
+  comment: PublicIssueComment;
+  reviewReason: string;
+  onReasonChange: (value: string) => void;
+  onReview: (status: "visible" | "rejected" | "hidden") => void;
+}) {
+  const isActing = actionId === comment.id;
+
+  return (
+    <article className="rounded-lg bg-background/70 p-4 ring-1 ring-border/20 dark:ring-white/8">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-muted-foreground">
+            <span className="font-bold text-foreground">
+              {comment.author_display_name}
+            </span>
+            <span>{comment.author_role.replaceAll("_", " ")}</span>
+            <span>·</span>
+            <span>{formatDate(comment.created_at)}</span>
+            <span className="rounded-full bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.08em] text-amber-700 dark:text-amber-300">
+              Pending
+            </span>
+          </div>
+          <Link
+            href={`/issues/${comment.issue_slug}#discussion`}
+            className="mt-2 inline-flex text-sm font-bold text-brand transition hover:text-foreground"
+          >
+            {comment.issue_title}
+          </Link>
+        </div>
+      </div>
+
+      <p className="mt-3 text-sm leading-6 text-foreground">{comment.body}</p>
+
+      <div className="mt-4 grid gap-3 lg:grid-cols-[minmax(0,1fr)_14rem]">
+        <textarea
+          value={reviewReason}
+          onChange={(event) => onReasonChange(event.target.value)}
+          rows={3}
+          placeholder="Optional approval note. Required when rejecting or hiding."
+          className="w-full resize-none rounded-lg bg-background px-3 py-2 text-sm leading-6 outline-none ring-1 ring-border/30 focus:ring-brand"
+        />
+        <div className="grid content-end gap-2">
+          <Button
+            type="button"
+            size="sm"
             variant="secondary"
             disabled={isActing}
             onClick={() => onReview("rejected")}
@@ -663,16 +1727,188 @@ function IssueReviewPanel({
           </Button>
           <Button
             type="button"
-            className="cursor-pointer bg-brand text-primary-foreground hover:bg-brand/90 disabled:cursor-not-allowed"
+            size="sm"
             disabled={isActing}
-            onClick={() => onReview("approved")}
+            onClick={() => onReview("visible")}
+            className="cursor-pointer bg-brand text-primary-foreground hover:bg-brand/90 disabled:cursor-not-allowed"
           >
-            <Icon icon="material-symbols:check-rounded" className="size-4" aria-hidden="true" />
+            <Icon
+              icon={
+                isActing
+                  ? "material-symbols:progress-activity"
+                  : "material-symbols:check-rounded"
+              }
+              className={isActing ? "size-4 animate-spin" : "size-4"}
+              aria-hidden="true"
+            />
             Approve
           </Button>
         </div>
       </div>
-    </aside>
+    </article>
+  );
+}
+
+function HelpApplicationReviewCard({
+  actionId,
+  application,
+  onReview,
+}: {
+  actionId: string | null;
+  application: IssueHelpApplication;
+  onReview: (status: "approved" | "rejected") => void;
+}) {
+  const isActing = actionId === application.id;
+
+  return (
+    <article className="rounded-lg bg-background/70 p-4 ring-1 ring-border/20 dark:ring-white/8">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-muted-foreground">
+            <span className="font-bold text-foreground">
+              {application.applicant_display_name}
+            </span>
+            <span>offered {issueHelpLabel(application.help_type).toLowerCase()}</span>
+            <span>·</span>
+            <span>{formatDate(application.created_at)}</span>
+            <span className="rounded-full bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.08em] text-amber-700 dark:text-amber-300">
+              Pending
+            </span>
+          </div>
+          <Link
+            href={`/issues/${application.issue_slug}`}
+            className="mt-2 inline-flex text-sm font-bold text-brand transition hover:text-foreground"
+          >
+            {application.issue_title}
+          </Link>
+          <p className="mt-2 text-sm leading-6 text-foreground">
+            {application.note}
+          </p>
+          {application.credential_note ? (
+            <p className="mt-3 rounded-lg bg-muted/20 p-3 text-xs leading-5 text-muted-foreground ring-1 ring-border/20 dark:ring-white/8">
+              Credentials: {application.credential_note}
+            </p>
+          ) : null}
+        </div>
+        <div className="flex shrink-0 flex-wrap justify-end gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            disabled={isActing}
+            onClick={() => onReview("rejected")}
+            className="h-9 min-w-24 cursor-pointer disabled:cursor-not-allowed"
+          >
+            <Icon icon="material-symbols:close-rounded" className="size-4" aria-hidden="true" />
+            Reject
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            disabled={isActing}
+            onClick={() => onReview("approved")}
+            className="h-9 min-w-24 cursor-pointer bg-brand text-primary-foreground hover:bg-brand/90 disabled:cursor-not-allowed"
+          >
+            <Icon icon="material-symbols:check-rounded" className="size-4" aria-hidden="true" />
+            Assign
+          </Button>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+function ChallengeReviewCard({
+  actionId,
+  challenge,
+  reviewReason,
+  onReasonChange,
+  onReview,
+}: {
+  actionId: string | null;
+  challenge: PublicIssueChallenge;
+  reviewReason: string;
+  onReasonChange: (value: string) => void;
+  onReview: (status: "accepted" | "rejected") => void;
+}) {
+  const isActing = actionId === challenge.id;
+
+  return (
+    <article className="rounded-lg bg-background/70 p-4 ring-1 ring-border/20 dark:ring-white/8">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-muted-foreground">
+            <span className="font-bold text-foreground">
+              {challenge.challenger_display_name}
+            </span>
+            <span>·</span>
+            <span>{formatDate(challenge.created_at)}</span>
+            <span className="rounded-full bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.08em] text-amber-700 dark:text-amber-300">
+              Challenge
+            </span>
+          </div>
+          <Link
+            href={`/issues/${challenge.issue_slug}#challenges`}
+            className="mt-2 inline-flex text-sm font-bold text-brand transition hover:text-foreground"
+          >
+            {challenge.issue_title}
+          </Link>
+        </div>
+      </div>
+
+      <div className="mt-3 rounded-lg bg-muted/20 p-3 ring-1 ring-border/15 dark:ring-white/8">
+        <p className="text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">
+          {challenge.reason}
+        </p>
+        <p className="mt-2 text-sm leading-6 text-foreground">{challenge.details}</p>
+        {challenge.evidence_note ? (
+          <p className="mt-3 text-xs font-semibold leading-5 text-muted-foreground">
+            Evidence: {challenge.evidence_note}
+          </p>
+        ) : null}
+      </div>
+
+      <div className="mt-4 grid gap-3 lg:grid-cols-[minmax(0,1fr)_14rem]">
+        <textarea
+          value={reviewReason}
+          onChange={(event) => onReasonChange(event.target.value)}
+          rows={3}
+          placeholder="Optional acceptance note. Required when rejecting."
+          className="w-full resize-none rounded-lg bg-background px-3 py-2 text-sm leading-6 outline-none ring-1 ring-border/30 focus:ring-brand"
+        />
+        <div className="grid content-end gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            disabled={isActing}
+            onClick={() => onReview("rejected")}
+            className="cursor-pointer disabled:cursor-not-allowed"
+          >
+            <Icon icon="material-symbols:close-rounded" className="size-4" aria-hidden="true" />
+            Reject
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            disabled={isActing}
+            onClick={() => onReview("accepted")}
+            className="cursor-pointer bg-brand text-primary-foreground hover:bg-brand/90 disabled:cursor-not-allowed"
+          >
+            <Icon
+              icon={
+                isActing
+                  ? "material-symbols:progress-activity"
+                  : "material-symbols:check-rounded"
+              }
+              className={isActing ? "size-4 animate-spin" : "size-4"}
+              aria-hidden="true"
+            />
+            Accept
+          </Button>
+        </div>
+      </div>
+    </article>
   );
 }
 
@@ -724,6 +1960,24 @@ function reviewerNameForRequest(
   return reviewerLabel(reviewer);
 }
 
+function helpTypesForReview(request: IssueRequest) {
+  if (request.pending_update_created_at && request.pending_requested_help_types) {
+    return request.pending_requested_help_types;
+  }
+  return request.requested_help_types;
+}
+
 function reviewerLabel(reviewer: IssueRequestReviewer) {
   return reviewer.display_name || reviewer.email || "Reviewer";
+}
+
+function createdAfterForAgeFilter(ageFilter: AgeFilter) {
+  const selectedAge = ageFilters.find((filter) => filter.value === ageFilter);
+  if (!selectedAge?.days) {
+    return undefined;
+  }
+
+  const createdAfter = new Date();
+  createdAfter.setDate(createdAfter.getDate() - selectedAge.days);
+  return createdAfter.toISOString();
 }

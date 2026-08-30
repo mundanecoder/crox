@@ -2,9 +2,17 @@ type GetClerkToken = () => Promise<string | null>;
 
 const API_ORIGIN = process.env.NEXT_PUBLIC_CROX_API_URL ?? "http://127.0.0.1:8000";
 
+export function croxApiUrl(path: string) {
+  return new URL(path, API_ORIGIN).toString();
+}
+
 type CroxApiFetchOptions = Omit<RequestInit, "headers"> & {
   headers?: HeadersInit;
   getToken: GetClerkToken;
+};
+
+type CroxPublicApiFetchOptions = Omit<RequestInit, "headers"> & {
+  headers?: HeadersInit;
 };
 
 export async function croxApiFetch(path: string, options: CroxApiFetchOptions) {
@@ -19,7 +27,23 @@ export async function croxApiFetch(path: string, options: CroxApiFetchOptions) {
     headers.set("Content-Type", "application/json");
   }
 
-  return fetch(new URL(path, API_ORIGIN), {
+  return fetch(croxApiUrl(path), {
+    ...options,
+    headers,
+  });
+}
+
+export function croxPublicApiFetch(
+  path: string,
+  options: CroxPublicApiFetchOptions = {},
+) {
+  const headers = new Headers(options.headers);
+
+  if (!headers.has("Content-Type") && options.body) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  return fetch(croxApiUrl(path), {
     ...options,
     headers,
   });

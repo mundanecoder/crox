@@ -1,4 +1,4 @@
-import { croxApiErrorMessage, croxApiFetch } from "@/lib/crox-api";
+import { croxApiErrorMessage, croxApiFetch, croxApiUrl } from "@/lib/crox-api";
 import type { CroxPlatformRole } from "@/lib/crox-permissions";
 
 type GetToken = () => Promise<string | null>;
@@ -6,6 +6,7 @@ type GetToken = () => Promise<string | null>;
 export type IssueRequestStatus = "submitted" | "approved" | "rejected";
 export type DuplicateCheckStatus = "not_checked" | "clear" | "possible_duplicate";
 export type AssignedToFilter = "all" | "me" | "unassigned";
+export type IssueRequestAttachmentStatus = "submitted" | "approved" | "rejected";
 
 export type IssueRequest = {
   id: string;
@@ -18,6 +19,9 @@ export type IssueRequest = {
   latitude: number | null;
   longitude: number | null;
   evidence_note: string;
+  show_creator_name: boolean;
+  requested_help_types: string[];
+  approved_help_types: string[];
   duplicate_check_status: DuplicateCheckStatus;
   possible_duplicate_issue_request_id: string | null;
   status: IssueRequestStatus;
@@ -25,6 +29,19 @@ export type IssueRequest = {
   assigned_reviewer_user_id: string | null;
   review_reason: string | null;
   reviewed_at: string | null;
+  pending_title: string | null;
+  pending_description: string | null;
+  pending_topic: string | null;
+  pending_scope: string | null;
+  pending_location: string | null;
+  pending_latitude: number | null;
+  pending_longitude: number | null;
+  pending_evidence_note: string | null;
+  pending_show_creator_name: boolean | null;
+  pending_requested_help_types: string[] | null;
+  pending_duplicate_check_status: DuplicateCheckStatus | null;
+  pending_possible_duplicate_issue_request_id: string | null;
+  pending_update_created_at: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -54,6 +71,53 @@ export type IssueRequestReviewer = {
   platform_role: CroxPlatformRole;
 };
 
+export type IssueRequestAttachmentType =
+  | "image"
+  | "video"
+  | "audio"
+  | "document"
+  | "other";
+
+export type IssueRequestAttachment = {
+  id: string;
+  issue_request_id: string;
+  uploader_user_id: string;
+  attachment_type: IssueRequestAttachmentType;
+  file_name: string;
+  content_type: string;
+  size_bytes: number;
+  storage_key: string;
+  status: IssueRequestAttachmentStatus;
+  reviewed_by_user_id: string | null;
+  review_reason: string | null;
+  reviewed_at: string | null;
+  created_at: string;
+};
+
+export type IssueRequestAttachmentUpload = {
+  upload_url: string;
+  method: "PUT";
+  headers: Record<string, string>;
+  storage_key: string;
+  expires_in_seconds: number;
+};
+
+export type IssueRequestAttachmentUploadProgress = {
+  fileName: string;
+  fileIndex: number;
+  fileCount: number;
+  phase: "preparing" | "uploading" | "fallback" | "saving";
+  loadedBytes: number;
+  totalBytes: number;
+  percent: number;
+};
+
+type IssueRequestAttachmentUploadOptions = {
+  fileIndex?: number;
+  fileCount?: number;
+  onProgress?: (progress: IssueRequestAttachmentUploadProgress) => void;
+};
+
 export type IssueRequestCreatePayload = {
   title: string;
   description: string;
@@ -63,6 +127,8 @@ export type IssueRequestCreatePayload = {
   latitude: number;
   longitude: number;
   evidence_note: string;
+  show_creator_name: boolean;
+  requested_help_types: string[];
 };
 
 export async function createIssueRequest(
@@ -98,6 +164,385 @@ export async function listMyIssueRequests(getToken: GetToken) {
   return (await response.json()) as IssueRequest[];
 }
 
+export async function getIssueRequest(issueRequestId: string, getToken: GetToken) {
+  const response = await croxApiFetch(`/api/v1/issue-requests/${issueRequestId}`, {
+    getToken,
+  });
+
+  if (!response.ok) {
+    throw new Error(
+      await croxApiErrorMessage(response, "Issue request could not be loaded."),
+    );
+  }
+
+  return (await response.json()) as IssueRequest;
+}
+
+export async function updateIssueRequest(
+  issueRequestId: string,
+  payload: IssueRequestCreatePayload,
+  getToken: GetToken,
+) {
+  const response = await croxApiFetch(`/api/v1/issue-requests/${issueRequestId}`, {
+    method: "PATCH",
+    getToken,
+    body: JSON.stringify(payload),
+  });
+
+  if (!response.ok) {
+    throw new Error(
+      await croxApiErrorMessage(response, "Issue request could not be updated."),
+    );
+  }
+
+  return (await response.json()) as IssueRequest;
+}
+
+export async function deleteIssueRequest(
+  issueRequestId: string,
+  getToken: GetToken,
+) {
+  const response = await croxApiFetch(`/api/v1/issue-requests/${issueRequestId}`, {
+    method: "DELETE",
+    getToken,
+  });
+
+  if (!response.ok) {
+    throw new Error(
+      await croxApiErrorMessage(response, "Issue request could not be deleted."),
+    );
+  }
+}
+
+export async function uploadIssueRequestAttachment(
+  issueRequestId: string,
+  file: File,
+  getToken: GetToken,
+  options: IssueRequestAttachmentUploadOptions = {},
+) {
+  const contentType = file.type || "application/octet-stream";
+  const fileIndex = options.fileIndex ?? 1;
+  const fileCount = options.fileCount ?? 1;
+  const reportProgress = (
+    phase: IssueRequestAttachmentUploadProgress["phase"],
+    loadedBytes: number,
+    totalBytes = file.size,
+  ) => {
+    options.onProgress?.({
+      fileName: file.name,
+      fileIndex,
+      fileCount,
+      phase,
+      loadedBytes,
+      totalBytes,
+      percent:
+        totalBytes > 0
+          ? Math.min(100, Math.round((loadedBytes / totalBytes) * 100))
+          : 0,
+    });
+  };
+
+  reportProgress("preparing", 0);
+  const upload = await createIssueRequestAttachmentUploadUrl(
+    issueRequestId,
+    {
+      file_name: file.name,
+      content_type: contentType,
+      size_bytes: file.size,
+      attachment_type: attachmentTypeForFile(file),
+    },
+    getToken,
+  );
+  reportProgress("uploading", 0);
+  const uploadResponse = await uploadFileWithProgress({
+    url: upload.upload_url,
+    method: upload.method,
+    headers: upload.headers,
+    body: file,
+    onProgress: (loadedBytes, totalBytes) =>
+      reportProgress("uploading", loadedBytes, totalBytes),
+  }).catch(() => null);
+
+  if (!uploadResponse?.ok) {
+    reportProgress("fallback", 0);
+    return uploadIssueRequestAttachmentThroughBackend(
+      issueRequestId,
+      file,
+      getToken,
+      {
+        ...options,
+        onProgress: (progress) => {
+          options.onProgress?.({ ...progress, phase: "fallback" });
+        },
+      },
+    );
+  }
+
+  reportProgress("saving", file.size);
+  return createIssueRequestAttachment(
+    issueRequestId,
+    {
+      file_name: file.name,
+      content_type: contentType,
+      size_bytes: file.size,
+      attachment_type: attachmentTypeForFile(file),
+      storage_key: upload.storage_key,
+    },
+    getToken,
+  );
+}
+
+async function uploadIssueRequestAttachmentThroughBackend(
+  issueRequestId: string,
+  file: File,
+  getToken: GetToken,
+  options: IssueRequestAttachmentUploadOptions = {},
+) {
+  const token = await getToken();
+  const searchParams = new URLSearchParams({ file_name: file.name });
+  const headers: Record<string, string> = {
+    "Content-Type": file.type || "application/octet-stream",
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  const response = await uploadFileWithProgress({
+    url: croxApiUrl(
+      `/api/v1/issue-requests/${issueRequestId}/attachments/upload?${searchParams}`,
+    ),
+    method: "POST",
+    headers,
+    body: file,
+    onProgress: (loadedBytes, totalBytes) => {
+      options.onProgress?.({
+        fileName: file.name,
+        fileIndex: options.fileIndex ?? 1,
+        fileCount: options.fileCount ?? 1,
+        phase: "fallback",
+        loadedBytes,
+        totalBytes,
+        percent:
+          totalBytes > 0
+            ? Math.min(100, Math.round((loadedBytes / totalBytes) * 100))
+            : 0,
+      });
+    },
+  });
+
+  if (!response.ok) {
+    throw new Error(response.errorMessage ?? "Attachment could not be uploaded.");
+  }
+
+  return response.body as IssueRequestAttachment;
+}
+
+export async function createIssueRequestAttachmentUploadUrl(
+  issueRequestId: string,
+  payload: {
+    file_name: string;
+    content_type: string;
+    size_bytes: number;
+    attachment_type: IssueRequestAttachmentType;
+  },
+  getToken: GetToken,
+) {
+  const response = await croxApiFetch(
+    `/api/v1/issue-requests/${issueRequestId}/attachments/upload-url`,
+    {
+      method: "POST",
+      getToken,
+      body: JSON.stringify(payload),
+    },
+  );
+
+  if (!response.ok) {
+    throw new Error(
+      await croxApiErrorMessage(response, "Attachment upload could not be prepared."),
+    );
+  }
+
+  return (await response.json()) as IssueRequestAttachmentUpload;
+}
+
+export async function createIssueRequestAttachment(
+  issueRequestId: string,
+  payload: {
+    attachment_type: IssueRequestAttachmentType;
+    file_name: string;
+    content_type: string;
+    size_bytes: number;
+    storage_key: string;
+  },
+  getToken: GetToken,
+) {
+  const response = await croxApiFetch(
+    `/api/v1/issue-requests/${issueRequestId}/attachments`,
+    {
+      method: "POST",
+      getToken,
+      body: JSON.stringify(payload),
+    },
+  );
+
+  if (!response.ok) {
+    throw new Error(
+      await croxApiErrorMessage(response, "Attachment could not be saved."),
+    );
+  }
+
+  return (await response.json()) as IssueRequestAttachment;
+}
+
+export async function listIssueRequestAttachments(
+  issueRequestId: string,
+  getToken: GetToken,
+) {
+  const response = await croxApiFetch(
+    `/api/v1/issue-requests/${issueRequestId}/attachments`,
+    {
+      getToken,
+    },
+  );
+
+  if (!response.ok) {
+    throw new Error(
+      await croxApiErrorMessage(response, "Attachments could not be loaded."),
+    );
+  }
+
+  return (await response.json()) as IssueRequestAttachment[];
+}
+
+function attachmentTypeForFile(file: File): IssueRequestAttachmentType {
+  if (file.type.startsWith("image/")) return "image";
+  if (file.type.startsWith("video/")) return "video";
+  if (file.type.startsWith("audio/")) return "audio";
+  if (
+    file.type === "application/pdf" ||
+    file.type === "text/plain" ||
+    file.type === "text/csv" ||
+    file.type === "application/msword" ||
+    file.type ===
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+  ) {
+    return "document";
+  }
+  return "other";
+}
+
+function uploadFileWithProgress({
+  url,
+  method,
+  headers,
+  body,
+  onProgress,
+}: {
+  url: string;
+  method: string;
+  headers: Record<string, string>;
+  body: File;
+  onProgress?: (loadedBytes: number, totalBytes: number) => void;
+}) {
+  return new Promise<{ ok: boolean; status: number; body?: unknown; errorMessage?: string }>(
+    (resolve, reject) => {
+      const request = new XMLHttpRequest();
+
+      request.open(method, url);
+      Object.entries(headers).forEach(([key, value]) => {
+        request.setRequestHeader(key, value);
+      });
+
+      request.upload.onprogress = (event) => {
+        if (event.lengthComputable) {
+          onProgress?.(event.loaded, event.total);
+        }
+      };
+      request.onerror = () => reject(new Error("Network error during upload."));
+      request.ontimeout = () => reject(new Error("Upload timed out."));
+      request.onload = () => {
+        let responseBody: unknown;
+        try {
+          responseBody = request.responseText ? JSON.parse(request.responseText) : undefined;
+        } catch {
+          responseBody = undefined;
+        }
+
+        if (request.status >= 200 && request.status < 300) {
+          onProgress?.(body.size, body.size);
+          resolve({ ok: true, status: request.status, body: responseBody });
+          return;
+        }
+
+        const detail =
+          responseBody &&
+          typeof responseBody === "object" &&
+          "detail" in responseBody &&
+          typeof responseBody.detail === "string"
+            ? responseBody.detail
+            : undefined;
+        resolve({
+          ok: false,
+          status: request.status,
+          errorMessage: detail,
+        });
+      };
+
+      request.send(body);
+    },
+  );
+}
+
+export async function createIssueRequestAttachmentDownloadUrl(
+  issueRequestId: string,
+  attachmentId: string,
+  getToken: GetToken,
+) {
+  const response = await croxApiFetch(
+    `/api/v1/issue-requests/${issueRequestId}/attachments/${attachmentId}/download-url`,
+    {
+      method: "POST",
+      getToken,
+    },
+  );
+
+  if (!response.ok) {
+    throw new Error(
+      await croxApiErrorMessage(response, "Attachment could not be opened."),
+    );
+  }
+
+  return (await response.json()) as {
+    download_url: string;
+    expires_in_seconds: number;
+  };
+}
+
+export async function reviewIssueRequestAttachment(
+  issueRequestId: string,
+  attachmentId: string,
+  payload: {
+    status: Exclude<IssueRequestAttachmentStatus, "submitted">;
+    review_reason: string;
+  },
+  getToken: GetToken,
+) {
+  const response = await croxApiFetch(
+    `/api/v1/issue-requests/${issueRequestId}/attachments/${attachmentId}/review`,
+    {
+      method: "PATCH",
+      getToken,
+      body: JSON.stringify(payload),
+    },
+  );
+
+  if (!response.ok) {
+    throw new Error(
+      await croxApiErrorMessage(response, "Evidence review could not be saved."),
+    );
+  }
+
+  return (await response.json()) as IssueRequestAttachment;
+}
+
 export async function listIssueRequestReviewQueue(
   getToken: GetToken,
   params: ReviewQueueParams = {},
@@ -112,6 +557,18 @@ export async function listIssueRequestReviewQueue(
 
   if (params.assignedTo && params.assignedTo !== "all") {
     searchParams.set("assigned_to", params.assignedTo);
+  }
+
+  if (params.topic?.trim()) {
+    searchParams.set("topic", params.topic.trim().toLowerCase());
+  }
+
+  if (params.scope?.trim()) {
+    searchParams.set("scope", params.scope.trim());
+  }
+
+  if (params.createdAfter) {
+    searchParams.set("created_after", params.createdAfter);
   }
 
   if (params.duplicateCheckStatus) {
@@ -172,7 +629,11 @@ export async function assignIssueRequestReviewer(
 
 export async function reviewIssueRequest(
   issueRequestId: string,
-  payload: { status: Exclude<IssueRequestStatus, "submitted">; review_reason: string },
+  payload: {
+    status: Exclude<IssueRequestStatus, "submitted">;
+    review_reason: string;
+    approved_help_types?: string[];
+  },
   getToken: GetToken,
 ) {
   const response = await croxApiFetch(`/api/v1/issue-requests/${issueRequestId}/review`, {

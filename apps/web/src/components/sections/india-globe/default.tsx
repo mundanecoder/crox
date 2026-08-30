@@ -64,179 +64,369 @@ type SignalArc = {
   title: string;
 };
 
-const issueDetails: Record<string, IssueMarker> = {
+const issueDetails: Partial<Record<string, IssueMarker>> = {
   "India-wide": {
     status: "urgent",
-    title: "NEET paper leak accountability room",
-    location: "India-wide issue room",
-    evidence: "128 reports",
-    affected: "Students nationwide",
-    color: "#f97316",
+    title: "Exam paper leak escalation",
+    location: "National",
+    evidence: "18 reports",
+    affected: "India-wide",
+    color: "#22c55e",
+  },
+  "Andhra Pradesh": {
+    status: "review",
+    title: "Coastal drainage damage",
+    location: "Vijayawada",
+    evidence: "4 photos",
+    affected: "86 affected",
+    color: "#14b8a6",
+  },
+  "Arunachal Pradesh": {
+    status: "action",
+    title: "Border road connectivity gap",
+    location: "Lower Subansiri",
+    evidence: "3 files",
+    affected: "42 affected",
+    color: "#38bdf8",
   },
   Assam: {
-    status: "urgent",
-    title: "Flood response room",
-    location: "Barpeta, Assam",
-    evidence: "86 evidence",
-    affected: "2.4k affected",
-    color: "#ef4444",
+    status: "live",
+    title: "Urban waterlogging room",
+    location: "Guwahati",
+    evidence: "6 photos",
+    affected: "124 affected",
+    color: "#14b8a6",
   },
   Bihar: {
     status: "review",
-    title: "PHC night staff review",
-    location: "District health room",
-    evidence: "19 evidence",
-    affected: "14k affected",
+    title: "Hospital medicine shortage",
+    location: "Patna",
+    evidence: "3 sources",
+    affected: "71 affected",
     color: "#f59e0b",
+  },
+  Chhattisgarh: {
+    status: "action",
+    title: "Forest road access blocked",
+    location: "Bastar",
+    evidence: "5 photos",
+    affected: "58 affected",
+    color: "#84cc16",
+  },
+  Goa: {
+    status: "review",
+    title: "Beach waste pickup delay",
+    location: "North Goa",
+    evidence: "4 photos",
+    affected: "39 affected",
+    color: "#06b6d4",
+  },
+  Gujarat: {
+    status: "action",
+    title: "Industrial air complaints",
+    location: "Ankleshwar",
+    evidence: "7 reports",
+    affected: "116 affected",
+    color: "#f97316",
+  },
+  Haryana: {
+    status: "review",
+    title: "School transport safety",
+    location: "Gurugram",
+    evidence: "3 photos",
+    affected: "51 affected",
+    color: "#a78bfa",
+  },
+  "Himachal Pradesh": {
+    status: "urgent",
+    title: "Landslide road closure",
+    location: "Mandi",
+    evidence: "5 photos",
+    affected: "92 affected",
+    color: "#fb7185",
+  },
+  Jharkhand: {
+    status: "review",
+    title: "Mining dust exposure",
+    location: "Dhanbad",
+    evidence: "4 files",
+    affected: "68 affected",
+    color: "#f59e0b",
+  },
+  Karnataka: {
+    status: "live",
+    title: "Lake encroachment watch",
+    location: "Bengaluru",
+    evidence: "9 records",
+    affected: "143 affected",
+    color: "#14b8a6",
+  },
+  Kerala: {
+    status: "action",
+    title: "Coastal erosion repairs",
+    location: "Alappuzha",
+    evidence: "6 photos",
+    affected: "88 affected",
+    color: "#06b6d4",
+  },
+  "Madhya Pradesh": {
+    status: "review",
+    title: "Irrigation canal repair",
+    location: "Sehore",
+    evidence: "3 photos",
+    affected: "64 affected",
+    color: "#84cc16",
+  },
+  Maharashtra: {
+    status: "action",
+    title: "Railway bridge repair",
+    location: "Mumbai",
+    evidence: "8 files",
+    affected: "201 affected",
+    color: "#f97316",
+  },
+  Manipur: {
+    status: "urgent",
+    title: "Relief camp supplies",
+    location: "Imphal",
+    evidence: "4 reports",
+    affected: "97 affected",
+    color: "#fb7185",
+  },
+  Meghalaya: {
+    status: "review",
+    title: "Hill road sinking",
+    location: "Shillong",
+    evidence: "3 photos",
+    affected: "47 affected",
+    color: "#38bdf8",
+  },
+  Mizoram: {
+    status: "action",
+    title: "Power outage cluster",
+    location: "Aizawl",
+    evidence: "5 reports",
+    affected: "73 affected",
+    color: "#a78bfa",
+  },
+  Nagaland: {
+    status: "review",
+    title: "Health centre staffing gap",
+    location: "Kohima",
+    evidence: "3 files",
+    affected: "44 affected",
+    color: "#f59e0b",
+  },
+  Odisha: {
+    status: "action",
+    title: "Cyclone shelter repair",
+    location: "Puri",
+    evidence: "5 photos",
+    affected: "118 affected",
+    color: "#06b6d4",
+  },
+  Punjab: {
+    status: "review",
+    title: "Crop smoke complaints",
+    location: "Ludhiana",
+    evidence: "4 reports",
+    affected: "77 affected",
+    color: "#f97316",
+  },
+  Rajasthan: {
+    status: "urgent",
+    title: "Drinking water tanker delay",
+    location: "Barmer",
+    evidence: "6 photos",
+    affected: "132 affected",
+    color: "#fb7185",
+  },
+  Sikkim: {
+    status: "urgent",
+    title: "Glacial flood warning",
+    location: "Mangan",
+    evidence: "4 files",
+    affected: "61 affected",
+    color: "#38bdf8",
+  },
+  "Tamil Nadu": {
+    status: "review",
+    title: "Bus depot sanitation",
+    location: "Chennai",
+    evidence: "3 photos",
+    affected: "55 affected",
+    color: "#14b8a6",
+  },
+  Telangana: {
+    status: "action",
+    title: "Hostel food safety",
+    location: "Hyderabad",
+    evidence: "5 reports",
+    affected: "81 affected",
+    color: "#a78bfa",
+  },
+  Tripura: {
+    status: "review",
+    title: "Flood relief audit",
+    location: "Agartala",
+    evidence: "4 files",
+    affected: "49 affected",
+    color: "#06b6d4",
+  },
+  "Uttar Pradesh": {
+    status: "live",
+    title: "Exam centre complaints",
+    location: "Lucknow",
+    evidence: "11 reports",
+    affected: "238 affected",
+    color: "#22c55e",
+  },
+  Uttarakhand: {
+    status: "urgent",
+    title: "Pilgrim route landslide",
+    location: "Rudraprayag",
+    evidence: "7 photos",
+    affected: "104 affected",
+    color: "#fb7185",
+  },
+  "West Bengal": {
+    status: "action",
+    title: "Drainage pump failure",
+    location: "Kolkata",
+    evidence: "5 photos",
+    affected: "99 affected",
+    color: "#14b8a6",
   },
   Delhi: {
     status: "live",
-    title: "Open drain action room",
-    location: "Locality / Delhi",
-    evidence: "51 evidence",
-    affected: "1.1k affected",
-    color: "#38bdf8",
-  },
-  Karnataka: {
-    status: "action",
-    title: "Water contamination room",
-    location: "Ward / Bengaluru",
-    evidence: "34 evidence",
-    affected: "890 affected",
+    title: "Air quality school safety",
+    location: "Delhi NCR",
+    evidence: "10 records",
+    affected: "310 affected",
     color: "#22c55e",
   },
-  "Daman & Diu": {
+  "Jammu & Kashmir": {
     status: "review",
-    title: "Coastal waste review room",
-    location: "Daman & Diu",
-    evidence: "22 evidence",
-    affected: "310 affected",
-    color: "#fb7185",
+    title: "Snow clearance delay",
+    location: "Anantnag",
+    evidence: "3 photos",
+    affected: "46 affected",
+    color: "#38bdf8",
   },
-  "Dadra & Nagar Haveli": {
+  Ladakh: {
     status: "action",
-    title: "Industrial drainage action room",
-    location: "Silvassa belt",
-    evidence: "31 evidence",
-    affected: "740 affected",
+    title: "Winter medical evacuation",
+    location: "Leh",
+    evidence: "4 reports",
+    affected: "29 affected",
     color: "#a78bfa",
   },
-  "Jammu & Kashmir": {
-    status: "live",
-    title: "Winter road access room",
-    location: "District access route",
-    evidence: "47 evidence",
-    affected: "6.8k affected",
-    color: "#60a5fa",
-  },
-  Maharashtra: {
-    status: "urgent",
-    title: "Urban flooding response room",
-    location: "Mumbai metropolitan",
-    evidence: "69 evidence",
-    affected: "8.2k affected",
-    color: "#f97316",
-  },
-  Odisha: {
+  Chandigarh: {
     status: "review",
-    title: "School sanitation review room",
-    location: "Village / Odisha",
-    evidence: "27 evidence",
-    affected: "460 affected",
-    color: "#eab308",
+    title: "Streetlight outage cluster",
+    location: "Sector 22",
+    evidence: "3 photos",
+    affected: "38 affected",
+    color: "#f59e0b",
   },
-  Rajasthan: {
+  Puducherry: {
     status: "action",
-    title: "Water tanker delivery room",
-    location: "Rural Rajasthan",
-    evidence: "38 evidence",
-    affected: "3.1k affected",
+    title: "Coastal road erosion",
+    location: "Puducherry",
+    evidence: "4 photos",
+    affected: "43 affected",
+    color: "#06b6d4",
+  },
+  "Andaman & Nicobar": {
+    status: "review",
+    title: "Ferry safety disruption",
+    location: "Port Blair",
+    evidence: "3 reports",
+    affected: "57 affected",
+    color: "#38bdf8",
+  },
+  Lakshadweep: {
+    status: "action",
+    title: "Island waste handling",
+    location: "Kavaratti",
+    evidence: "3 photos",
+    affected: "33 affected",
     color: "#14b8a6",
   },
-  "Tamil Nadu": {
-    status: "live",
-    title: "Public hospital queue room",
-    location: "District hospital",
-    evidence: "44 evidence",
-    affected: "1.7k affected",
-    color: "#c084fc",
-  },
-  "Uttar Pradesh": {
+  "Dadra & Nagar Haveli": {
     status: "review",
-    title: "Public funds delay room",
-    location: "District benefit office",
-    evidence: "53 evidence",
-    affected: "12k affected",
-    color: "#facc15",
+    title: "Factory discharge complaint",
+    location: "Silvassa",
+    evidence: "4 files",
+    affected: "62 affected",
+    color: "#f97316",
+  },
+  "Daman & Diu": {
+    status: "action",
+    title: "Harbour waste dumping",
+    location: "Diu",
+    evidence: "3 photos",
+    affected: "36 affected",
+    color: "#06b6d4",
   },
 };
 
-const indiaMarkers: StateMarker[] = [
-  {
-    name: "India-wide",
-    kind: "national",
-    lat: 22.97,
-    lng: 78.66,
-    issue: issueDetails["India-wide"],
-  },
+const indiaMarkerCoordinates: Array<Omit<StateMarker, "issue" | "nationalEvidence">> = [
+  { name: "India-wide", kind: "national", lat: 22.97, lng: 78.66 },
   { name: "Andhra Pradesh", kind: "state", lat: 15.91, lng: 79.74 },
   { name: "Arunachal Pradesh", kind: "state", lat: 28.22, lng: 94.73 },
-  { name: "Assam", kind: "state", lat: 26.2, lng: 92.94, issue: issueDetails.Assam },
-  { name: "Bihar", kind: "state", lat: 25.1, lng: 85.31, issue: issueDetails.Bihar, nationalEvidence: true },
+  { name: "Assam", kind: "state", lat: 26.2, lng: 92.94 },
+  { name: "Bihar", kind: "state", lat: 25.1, lng: 85.31 },
   { name: "Chhattisgarh", kind: "state", lat: 21.28, lng: 81.86 },
   { name: "Goa", kind: "state", lat: 15.3, lng: 74.12 },
-  { name: "Gujarat", kind: "state", lat: 22.26, lng: 71.19, nationalEvidence: true },
+  { name: "Gujarat", kind: "state", lat: 22.26, lng: 71.19 },
   { name: "Haryana", kind: "state", lat: 29.06, lng: 76.09 },
   { name: "Himachal Pradesh", kind: "state", lat: 31.1, lng: 77.17 },
   { name: "Jharkhand", kind: "state", lat: 23.61, lng: 85.28 },
-  { name: "Karnataka", kind: "state", lat: 15.32, lng: 75.71, issue: issueDetails.Karnataka },
+  { name: "Karnataka", kind: "state", lat: 15.32, lng: 75.71 },
   { name: "Kerala", kind: "state", lat: 10.85, lng: 76.27 },
   { name: "Madhya Pradesh", kind: "state", lat: 22.97, lng: 78.66 },
-  { name: "Maharashtra", kind: "state", lat: 19.75, lng: 75.71, issue: issueDetails.Maharashtra, nationalEvidence: true },
+  { name: "Maharashtra", kind: "state", lat: 19.75, lng: 75.71 },
   { name: "Manipur", kind: "state", lat: 24.66, lng: 93.9 },
   { name: "Meghalaya", kind: "state", lat: 25.47, lng: 91.37 },
   { name: "Mizoram", kind: "state", lat: 23.16, lng: 92.94 },
   { name: "Nagaland", kind: "state", lat: 26.16, lng: 94.56 },
-  { name: "Odisha", kind: "state", lat: 20.95, lng: 85.1, issue: issueDetails.Odisha },
+  { name: "Odisha", kind: "state", lat: 20.95, lng: 85.1 },
   { name: "Punjab", kind: "state", lat: 31.15, lng: 75.34 },
-  { name: "Rajasthan", kind: "state", lat: 27.02, lng: 74.22, issue: issueDetails.Rajasthan, nationalEvidence: true },
+  { name: "Rajasthan", kind: "state", lat: 27.02, lng: 74.22 },
   { name: "Sikkim", kind: "state", lat: 27.53, lng: 88.51 },
-  { name: "Tamil Nadu", kind: "state", lat: 11.13, lng: 78.65, issue: issueDetails["Tamil Nadu"] },
+  { name: "Tamil Nadu", kind: "state", lat: 11.13, lng: 78.65 },
   { name: "Telangana", kind: "state", lat: 18.11, lng: 79.02 },
   { name: "Tripura", kind: "state", lat: 23.94, lng: 91.99 },
-  { name: "Uttar Pradesh", kind: "state", lat: 26.85, lng: 80.95, issue: issueDetails["Uttar Pradesh"], nationalEvidence: true },
+  { name: "Uttar Pradesh", kind: "state", lat: 26.85, lng: 80.95 },
   { name: "Uttarakhand", kind: "state", lat: 30.07, lng: 79.02 },
   { name: "West Bengal", kind: "state", lat: 22.99, lng: 87.85 },
-  { name: "Delhi", kind: "ut", lat: 28.61, lng: 77.21, issue: issueDetails.Delhi, nationalEvidence: true },
-  { name: "Jammu & Kashmir", kind: "ut", lat: 33.78, lng: 76.58, issue: issueDetails["Jammu & Kashmir"] },
+  { name: "Delhi", kind: "ut", lat: 28.61, lng: 77.21 },
+  { name: "Jammu & Kashmir", kind: "ut", lat: 33.78, lng: 76.58 },
   { name: "Ladakh", kind: "ut", lat: 34.23, lng: 77.56 },
   { name: "Chandigarh", kind: "ut", lat: 30.73, lng: 76.78 },
   { name: "Puducherry", kind: "ut", lat: 11.94, lng: 79.81 },
   { name: "Andaman & Nicobar", kind: "ut", lat: 11.74, lng: 92.66 },
   { name: "Lakshadweep", kind: "ut", lat: 10.57, lng: 72.64 },
-  { name: "Dadra & Nagar Haveli", kind: "ut", lat: 20.22, lng: 73.02, issue: issueDetails["Dadra & Nagar Haveli"] },
-  { name: "Daman & Diu", kind: "ut", lat: 20.42, lng: 72.85, issue: issueDetails["Daman & Diu"] },
+  { name: "Dadra & Nagar Haveli", kind: "ut", lat: 20.22, lng: 73.02 },
+  { name: "Daman & Diu", kind: "ut", lat: 20.42, lng: 72.85 },
 ];
 
-const issueCards = indiaMarkers.filter((marker) => marker.issue);
-const nationalIssueMarker = indiaMarkers.find((marker) => marker.kind === "national");
-const nationalEvidenceStateNames = new Set(
-  indiaMarkers
-    .filter((marker) => marker.nationalEvidence)
-    .map((marker) => marker.name),
-);
-const signalArcs: SignalArc[] = indiaMarkers
-  .filter((marker) => marker.nationalEvidence)
-  .map((marker) => ({
-    startLat: nationalIssueMarker?.lat ?? 22.97,
-    startLng: nationalIssueMarker?.lng ?? 78.66,
-    endLat: marker.lat,
-    endLng: marker.lng,
-    color: issueDetails["India-wide"].color,
-    title: `${marker.name} evidence signal`,
-  }));
+const indiaMarkers: StateMarker[] = indiaMarkerCoordinates.map((marker) => ({
+  ...marker,
+  issue: issueDetails[marker.name],
+}));
 
-function seededUnit(index: number) {
+const issueCards = indiaMarkers.filter((marker) => marker.issue);
+const pulsingIssueCards = issueCards.filter(
+  (marker, index) => marker.kind === "national" || index % 4 === 0,
+);
+const nationalEvidenceStateNames = new Set<string>();
+const signalArcs: SignalArc[] = [];
+
+const INDIA_GLOBE_VIEW = { lat: 22.6, lng: 79.2 };
+
+function deterministicUnit(index: number) {
   const value = Math.sin(index * 12.9898) * 43758.5453;
   return value - Math.floor(value);
 }
@@ -297,11 +487,11 @@ export function IndiaGlobe() {
         context.globalAlpha = 0.035;
 
         for (let index = 0; index < 2200; index += 1) {
-          const value = 120 + Math.round(seededUnit(index) * 90);
+          const value = 120 + Math.round(deterministicUnit(index) * 90);
           context.fillStyle = `rgb(${value} ${value} ${value})`;
           context.fillRect(
-            seededUnit(index + 1000) * canvas.width,
-            seededUnit(index + 2000) * canvas.height,
+            deterministicUnit(index + 1000) * canvas.width,
+            deterministicUnit(index + 2000) * canvas.height,
             1,
             1,
           );
@@ -377,7 +567,13 @@ export function IndiaGlobe() {
       return;
     }
 
-    globe.pointOfView({ lat: 22, lng: 82, altitude: globeWidth < 500 ? 1.48 : 1.28 }, 900);
+    globe.pointOfView(
+      {
+        ...INDIA_GLOBE_VIEW,
+        altitude: globeWidth < 500 ? 1.72 : 1.42,
+      },
+      900,
+    );
 
     const controls = globe.controls();
     controls.autoRotate = false;
@@ -391,13 +587,16 @@ export function IndiaGlobe() {
     }
 
     globeRef.current?.pointOfView(
-      { lat: 22, lng: 82, altitude: globeWidth < 500 ? 1.48 : 1.28 },
+      {
+        ...INDIA_GLOBE_VIEW,
+        altitude: globeWidth < 500 ? 1.72 : 1.42,
+      },
       450,
     );
   }, [globeWidth, stateFeatures.length]);
 
   const isCompact = globeWidth < 500;
-  const globeHeight = isCompact ? 360 : 640;
+  const globeHeight = isCompact ? 330 : 620;
   const getFeatureName = useCallback((feature: object) =>
     ((feature as IndiaStateFeature).properties.STNAME_SH ??
       (feature as IndiaStateFeature).properties.STNAME ??
@@ -464,7 +663,7 @@ export function IndiaGlobe() {
   }, [getFeatureIssue, getFeatureName, stateFeatures]);
 
   return (
-    <div className="animate-appear pointer-events-auto relative -mb-14 mt-0 h-[360px] w-full max-w-none opacity-0 delay-500 sm:-mb-28 sm:-mt-4 sm:h-[640px] sm:w-screen md:-mt-6 md:h-[720px]">
+    <div className="animate-appear pointer-events-auto relative -mb-10 mt-0 h-[360px] w-full max-w-none opacity-0 delay-500 sm:-mb-24 sm:-mt-4 sm:h-[640px] sm:w-screen md:-mt-6 md:h-[700px]">
       <div
         className="pointer-events-none absolute left-1/2 top-8 h-64 w-[min(84vw,840px)] -translate-x-1/2 rounded-full opacity-45 blur-3xl [mask-image:radial-gradient(ellipse_at_center,black_0%,black_38%,transparent_70%)] sm:top-10 sm:h-80 md:h-96"
         style={{
@@ -479,7 +678,7 @@ export function IndiaGlobe() {
           ref={globeRef}
           width={globeWidth}
           height={globeHeight}
-          globeOffset={[isCompact ? -6 : 0, isCompact ? -16 : 8]}
+          globeOffset={[isCompact ? 10 : 18, isCompact ? 38 : 56]}
           backgroundColor="rgba(0,0,0,0)"
           globeMaterial={globeMaterial}
           onGlobeReady={handleGlobeReady}
@@ -543,7 +742,7 @@ export function IndiaGlobe() {
               : item.name;
           }}
           onPointHover={(marker) => setHovered((marker as StateMarker | null) ?? null)}
-          ringsData={issueCards}
+          ringsData={pulsingIssueCards}
           ringLat={(marker) => (marker as StateMarker).lat}
           ringLng={(marker) => (marker as StateMarker).lng}
           ringColor={(marker: object) => {

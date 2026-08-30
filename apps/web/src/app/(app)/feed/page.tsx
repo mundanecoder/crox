@@ -1,3 +1,4 @@
+/* eslint-disable @next/next/no-img-element -- Public evidence images use short-lived signed storage URLs. */
 import {
   AlertTriangle,
   ArrowRight,
@@ -5,38 +6,49 @@ import {
   CheckCircle2,
   Filter,
   FileText,
+  MapPin,
   MessageCircle,
   Reply,
   Search,
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
-import Image from "next/image";
 import Link from "next/link";
 
 import { FeedComposer } from "@/components/app/feed-composer";
+import { FeedNewsSection } from "@/components/app/feed-news-section";
 import { IndiaIssueMap } from "@/components/app/india-issue-map";
-import { IssueActionBar } from "@/components/app/issue-action-bar";
 import { IssueCard } from "@/components/app/issue-card";
 import { Button } from "@/components/ui/button";
-import { civicPosts, getIssueRoom, issueRooms } from "@/lib/crox-data";
+import { issueToRoom, listPublicIssues } from "@/lib/crox-issues";
 
 const tabs = ["For you", "Assam", "India-wide", "Evidence", "Live"];
-const evidencePosts = civicPosts.filter((post) => post.evidenceAttachment);
-const discussionItems = issueRooms
-  .flatMap((issue) =>
-    (issue.comments ?? []).flatMap((comment) => [
-      { issue, comment, parentAuthor: null as string | null },
-      ...(comment.replies ?? []).map((reply) => ({
-        issue,
-        comment: reply,
-        parentAuthor: comment.author,
-      })),
-    ]),
-  )
-  .slice(0, 6);
 
-export default function FeedPage() {
+export default async function FeedPage() {
+  const approvedRooms = await listPublicIssues()
+    .then((issues) => issues.map(issueToRoom))
+    .catch(() => []);
+  const evidencePosts = approvedRooms
+    .flatMap((issue) =>
+      (issue.evidenceFiles ?? []).map((file) => ({
+        issue,
+        file,
+      })),
+    )
+    .slice(0, 4);
+  const discussionItems = approvedRooms
+    .flatMap((issue) =>
+      (issue.comments ?? []).flatMap((comment) => [
+        { issue, comment, parentAuthor: null as string | null },
+        ...(comment.replies ?? []).map((reply) => ({
+          issue,
+          comment: reply,
+          parentAuthor: comment.author,
+        })),
+      ]),
+    )
+    .slice(0, 6);
+
   return (
     <>
       <header className="sticky top-0 z-20 border-b border-border/35 bg-background/88 px-4 py-4 backdrop-blur-xl dark:border-white/8">
@@ -72,6 +84,8 @@ export default function FeedPage() {
 
       <FeedComposer />
 
+      <FeedNewsSection />
+
       <section className="border-b border-border/35 bg-background px-4 py-5 dark:border-white/8">
         <div className="mb-4 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-sm font-bold">
@@ -87,53 +101,89 @@ export default function FeedPage() {
         </div>
 
         <div id="evidence" className="grid gap-3">
-          {evidencePosts.slice(0, 4).map((post) => {
-            const issue = getIssueRoom(post.issueSlug);
-            if (!issue || !post.evidenceAttachment) return null;
+          {evidencePosts.length === 0 ? (
+            <EmptyFeedState
+              title="No evidence has been published yet."
+              body="Approved evidence will appear here after moderators review submitted issue requests."
+              href="/request-issue"
+              action="Request an issue room"
+            />
+          ) : null}
 
-            return (
-              <Link
-                key={`evidence-${post.id}`}
-                href={`/issues/${issue.slug}#evidence`}
-                className="grid gap-3 rounded-3xl bg-muted/20 p-3 ring-1 ring-border/20 transition hover:bg-muted/30 sm:grid-cols-[9rem_1fr] dark:ring-white/8"
-              >
-                {post.evidenceAttachment.image ? (
-                  <Image
-                    src={post.evidenceAttachment.image}
-                    alt=""
-                    width={280}
-                    height={180}
-                    className="aspect-[16/10] w-full rounded-2xl object-cover"
+          {evidencePosts.map(({ issue, file }) => (
+            <article
+              key={`evidence-${file.id}`}
+              className="group overflow-hidden rounded-2xl bg-muted/20 ring-1 ring-border/20 transition hover:bg-muted/30 dark:ring-white/8"
+            >
+              <Link href={`/issues/${issue.slug}#evidence`} className="block">
+                {file.type === "image" && file.url ? (
+                  <img
+                    src={file.url}
+                    alt={file.fileName}
+                    className="aspect-[16/9] w-full object-cover transition duration-500 group-hover:scale-[1.01]"
                   />
                 ) : (
-                  <div className="flex aspect-[16/10] w-full items-center justify-center rounded-2xl bg-brand/10 text-brand">
-                    <FileText className="size-5" aria-hidden="true" />
+                  <div className="flex aspect-[16/9] w-full items-center justify-center bg-brand/10 text-brand">
+                    <FileText className="size-7" aria-hidden="true" />
                   </div>
                 )}
-                <div className="min-w-0 self-center">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="rounded-full bg-brand/10 px-2 py-0.5 text-[10px] font-black uppercase tracking-[0.12em] text-brand">
-                      {post.evidenceAttachment.type}
-                    </span>
-                    {post.evidenceStatus ? <PostEvidenceBadge status={post.evidenceStatus} /> : null}
+              </Link>
+              <div className="p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded-full bg-brand/10 px-2 py-0.5 text-[10px] font-black uppercase tracking-[0.12em] text-brand">
+                        {file.type}
+                      </span>
+                      <PostEvidenceBadge status="Verified" />
+                    </div>
+                    <p className="mt-3 text-[11px] font-black uppercase tracking-[0.14em] text-muted-foreground">
+                      Linked room
+                    </p>
                   </div>
-                  <h2 className="mt-2 text-sm font-black leading-5">
-                    {post.evidenceAttachment.title}
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    className="h-8 shrink-0 rounded-full border-transparent bg-transparent px-2.5 text-[11px] font-black text-brand shadow-none hover:bg-brand/10 hover:text-brand"
+                    asChild
+                  >
+                    <Link href={`/issues/${issue.slug}`}>
+                      Open room
+                      <ArrowRight className="size-3" aria-hidden="true" />
+                    </Link>
+                  </Button>
+                </div>
+
+                <Link href={`/issues/${issue.slug}`} className="mt-1 block">
+                  <h2 className="font-serif text-lg font-semibold leading-tight tracking-normal transition hover:text-brand">
+                    {issue.title}
                   </h2>
-                  <p className="mt-1 text-xs font-semibold text-muted-foreground">
-                    Issue: {issue.title}
-                  </p>
-                  <p className="mt-1 text-xs leading-5 text-muted-foreground">
-                    {post.evidenceAttachment.source}
-                  </p>
-                  <span className="mt-3 inline-flex items-center gap-1.5 text-xs font-black text-brand">
+                </Link>
+                <p className="mt-1 flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+                  <MapPin className="size-3.5" aria-hidden="true" />
+                  {issue.scope} · {issue.location}
+                </p>
+                <p className="mt-2 text-sm font-semibold text-muted-foreground">
+                  {file.fileName}
+                </p>
+                <p className="mt-1 text-xs leading-5 text-muted-foreground">
+                  {file.contentType} · {file.createdAt}
+                </p>
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+                  <Link
+                    href={`/issues/${issue.slug}#evidence`}
+                    className="inline-flex items-center gap-1.5 text-xs font-black text-brand transition hover:text-foreground"
+                  >
                     View evidence
                     <ArrowRight className="size-3.5" aria-hidden="true" />
+                  </Link>
+                  <span className="text-xs font-semibold text-muted-foreground">
+                    Under {issue.title}
                   </span>
                 </div>
-              </Link>
-            );
-          })}
+              </div>
+            </article>
+          ))}
         </div>
       </section>
 
@@ -149,6 +199,13 @@ export default function FeedPage() {
         </div>
 
         <div id="discussion" className="space-y-3">
+          {discussionItems.length === 0 ? (
+            <EmptyFeedState
+              title="No room discussions yet."
+              body="Discussion will open once real issue rooms have been approved."
+            />
+          ) : null}
+
           {discussionItems.map(({ issue, comment, parentAuthor }) => (
             <article
               key={`discussion-${comment.id}`}
@@ -217,9 +274,20 @@ export default function FeedPage() {
         </div>
       </section>
 
-      {issueRooms.map((issue) => (
+      {approvedRooms.map((issue) => (
         <IssueCard key={issue.slug} issue={issue} />
       ))}
+
+      {approvedRooms.length === 0 ? (
+        <section className="border-b border-border/35 bg-background px-4 py-8 dark:border-white/8">
+          <EmptyFeedState
+            title="No public issue rooms yet."
+            body="Submitted requests will appear as public rooms after duplicate checks and moderation."
+            href="/request-issue"
+            action="Start a request"
+          />
+        </section>
+      ) : null}
 
       <section className="border-b border-border/35 bg-background px-4 py-5 dark:border-white/8">
         <div className="mb-4 flex items-center gap-2 text-sm font-bold">
@@ -227,102 +295,10 @@ export default function FeedPage() {
           Verified updates
         </div>
         <div className="space-y-4">
-          {civicPosts.map((post) => {
-            const issue = getIssueRoom(post.issueSlug);
-
-            return (
-              <article key={post.id} className="rounded-2xl bg-muted/20 p-4 ring-1 ring-border/20 dark:ring-white/8">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                  <Link
-                    href={`/profiles/${post.authorHandle}`}
-                    className="font-bold text-foreground transition hover:text-brand"
-                  >
-                    {post.author}
-                  </Link>
-                  <span>{post.role}</span>
-                  <span>·</span>
-                  <span>{post.time}</span>
-                  <span className="rounded-full bg-brand/10 px-2 py-0.5 font-semibold text-brand">
-                    {post.kind}
-                  </span>
-                  {post.evidenceStatus ? <PostEvidenceBadge status={post.evidenceStatus} /> : null}
-                </div>
-                <p className="mt-3 text-sm leading-6 text-foreground">{post.body}</p>
-                {issue ? (
-                  <div className="mt-3 rounded-2xl bg-background/64 p-3 ring-1 ring-border/20 dark:ring-white/8">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-brand">
-                          Connected issue
-                        </p>
-                        <Link
-                          href={`/issues/${issue.slug}`}
-                          className="mt-1 block text-sm font-bold leading-5 transition hover:text-brand"
-                        >
-                          {issue.title}
-                        </Link>
-                        <p className="mt-1 text-xs font-semibold text-muted-foreground">
-                          {issue.scope} · {issue.location}
-                        </p>
-                      </div>
-                      <span className="shrink-0 rounded-full bg-muted/55 px-2 py-1 text-[10px] font-black text-muted-foreground">
-                        {issue.topic}
-                      </span>
-                    </div>
-
-                    {post.evidenceAttachment ? (
-                      <Link
-                        href={`/issues/${issue.slug}#evidence`}
-                        className="mt-3 grid gap-3 rounded-2xl bg-muted/20 p-2 ring-1 ring-border/20 transition hover:bg-muted/35 sm:grid-cols-[8.5rem_1fr] dark:ring-white/8"
-                      >
-                        {post.evidenceAttachment.image ? (
-                          <Image
-                            src={post.evidenceAttachment.image}
-                            alt=""
-                            width={260}
-                            height={160}
-                            className="aspect-[16/10] w-full rounded-xl object-cover"
-                          />
-                        ) : (
-                          <div className="flex aspect-[16/10] w-full items-center justify-center rounded-xl bg-brand/10 text-brand">
-                            <FileText className="size-5" aria-hidden="true" />
-                          </div>
-                        )}
-                        <div className="min-w-0 self-center">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="rounded-full bg-brand/10 px-2 py-0.5 text-[10px] font-black uppercase tracking-[0.12em] text-brand">
-                              {post.evidenceAttachment.type}
-                            </span>
-                            {post.evidenceStatus ? (
-                              <PostEvidenceBadge status={post.evidenceStatus} />
-                            ) : null}
-                          </div>
-                          <p className="mt-2 text-sm font-bold leading-5">
-                            {post.evidenceAttachment.title}
-                          </p>
-                          <p className="mt-1 text-xs leading-5 text-muted-foreground">
-                            {post.evidenceAttachment.source}
-                          </p>
-                        </div>
-                      </Link>
-                    ) : null}
-                  </div>
-                ) : null}
-                <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                  <IssueActionBar metrics={post.metrics} />
-                  {issue && post.evidenceAttachment ? (
-                    <Link
-                      href={`/issues/${issue.slug}#evidence`}
-                      className="inline-flex items-center gap-1.5 text-xs font-black text-brand transition hover:text-foreground"
-                    >
-                      View evidence
-                      <ArrowRight className="size-3.5" aria-hidden="true" />
-                    </Link>
-                  ) : null}
-                </div>
-              </article>
-            );
-          })}
+            <EmptyFeedState
+              title="No verified updates yet."
+              body="Updates will appear here when approved rooms receive moderated activity."
+            />
         </div>
       </section>
 
@@ -330,6 +306,34 @@ export default function FeedPage() {
         <IndiaIssueMap />
       </div>
     </>
+  );
+}
+
+function EmptyFeedState({
+  title,
+  body,
+  href,
+  action,
+}: {
+  title: string;
+  body: string;
+  href?: string;
+  action?: string;
+}) {
+  return (
+    <div className="rounded-2xl bg-muted/20 p-4 ring-1 ring-border/20 dark:ring-white/8">
+      <p className="text-sm font-bold">{title}</p>
+      <p className="mt-1 text-xs leading-5 text-muted-foreground">{body}</p>
+      {href && action ? (
+        <Link
+          href={href}
+          className="mt-3 inline-flex items-center gap-1.5 text-xs font-black text-brand transition hover:text-foreground"
+        >
+          {action}
+          <ArrowRight className="size-3.5" aria-hidden="true" />
+        </Link>
+      ) : null}
+    </div>
   );
 }
 

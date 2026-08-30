@@ -17,6 +17,8 @@ PUBLIC_PATHS = {
     "/openapi.json",
     "/redoc",
     "/favicon.ico",
+    "/api/v1/issues",
+    "/api/v1/news",
     "/api/v1/webhooks/clerk",
 }
 
@@ -26,6 +28,7 @@ class ClerkIdentity:
     clerk_user_id: str
     email: str | None = None
     display_name: str | None = None
+    avatar_url: str | None = None
 
 
 class ClerkTokenVerifier(Protocol):
@@ -72,6 +75,7 @@ class SDKClerkTokenVerifier:
 
         email = payload.get("email") or payload.get("email_address")
         display_name = payload.get("name")
+        avatar_url = payload.get("image_url") or payload.get("picture")
 
         if not email:
             clerk = Clerk(bearer_auth=self._settings.clerk_secret_key)
@@ -87,11 +91,13 @@ class SDKClerkTokenVerifier:
             display_name = " ".join(
                 part for part in [first_name, last_name] if part
             ) or display_name
+            avatar_url = getattr(clerk_user, "image_url", None) or avatar_url
 
         return ClerkIdentity(
             clerk_user_id=str(clerk_user_id),
             email=str(email) if email else None,
             display_name=str(display_name) if display_name else None,
+            avatar_url=str(avatar_url) if avatar_url else None,
         )
 
 
@@ -108,7 +114,10 @@ class ClerkAuthMiddleware(BaseHTTPMiddleware):
         self._verifier = verifier
 
     async def dispatch(self, request: Request, call_next) -> Response:
-        if request.method == "OPTIONS" or self._is_public_path(request.url.path):
+        if request.method == "OPTIONS" or self._is_public_path(
+            request.url.path,
+            request.method,
+        ):
             return await call_next(request)
 
         auth_header = request.headers.get("authorization", "")
@@ -131,7 +140,41 @@ class ClerkAuthMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
     @staticmethod
-    def _is_public_path(path: str) -> bool:
-        return path in PUBLIC_PATHS or path.startswith("/docs/") or path.startswith(
-            "/static/"
+    def _is_public_path(path: str, method: str = "GET") -> bool:
+        return (
+            path in PUBLIC_PATHS
+            or _is_public_issue_path(path, method)
+            or _is_public_profile_path(path, method)
+            or path.startswith("/docs/")
+            or path.startswith("/static/")
         )
+
+
+def _is_public_issue_path(path: str, method: str) -> bool:
+    if method != "GET":
+        return False
+
+    prefix = "/api/v1/issues/"
+    if not path.startswith(prefix):
+        return False
+    slug = path.removeprefix(prefix)
+    if bool(slug) and "/" not in slug:
+        return True
+    if slug.endswith("/comments"):
+        issue_slug = slug.removesuffix("/comments")
+        return bool(issue_slug) and "/" not in issue_slug
+    if slug.endswith("/challenges"):
+        issue_slug = slug.removesuffix("/challenges")
+        return bool(issue_slug) and "/" not in issue_slug
+    return False
+
+
+def _is_public_profile_path(path: str, method: str) -> bool:
+    if method != "GET":
+        return False
+
+    prefix = "/api/v1/users/profiles/"
+    if not path.startswith(prefix):
+        return False
+    handle = path.removeprefix(prefix)
+    return bool(handle) and "/" not in handle

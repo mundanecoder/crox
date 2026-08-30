@@ -2,7 +2,17 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from uuid import uuid4
 
-from sqlalchemy import DateTime, Float, ForeignKey, String, Text
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    JSON,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from crox.core.database import Base
@@ -12,6 +22,30 @@ class IssueStatus(StrEnum):
     OPEN = "open"
     RESOLVED = "resolved"
     ARCHIVED = "archived"
+
+
+class IssueCommentStatus(StrEnum):
+    PENDING_REVIEW = "pending_review"
+    VISIBLE = "visible"
+    REJECTED = "rejected"
+    HIDDEN = "hidden"
+
+
+class IssueChallengeStatus(StrEnum):
+    PENDING_REVIEW = "pending_review"
+    ACCEPTED = "accepted"
+    REJECTED = "rejected"
+
+
+class IssueHelpApplicationStatus(StrEnum):
+    PENDING_REVIEW = "pending_review"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+
+
+class IssueHelpAssignmentStatus(StrEnum):
+    ACTIVE = "active"
+    REMOVED = "removed"
 
 
 class Issue(Base):
@@ -36,8 +70,240 @@ class Issue(Base):
     latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
     longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
     evidence_note: Mapped[str] = mapped_column(Text, default="")
+    show_creator_name: Mapped[bool] = mapped_column(Boolean, default=False)
+    approved_help_types: Mapped[list[str]] = mapped_column(JSON, default=list)
+    primary_image_storage_key: Mapped[str | None] = mapped_column(
+        String(512), nullable=True, index=True
+    )
+    primary_image_file_name: Mapped[str | None] = mapped_column(
+        String(255), nullable=True
+    )
+    primary_image_content_type: Mapped[str | None] = mapped_column(
+        String(160), nullable=True
+    )
+    watcher_count: Mapped[int] = mapped_column(Integer, default=0)
+    affected_count: Mapped[int] = mapped_column(Integer, default=0)
     status: Mapped[IssueStatus] = mapped_column(
         String(40), default=IssueStatus.OPEN.value, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+        onupdate=lambda: datetime.now(UTC),
+    )
+
+
+class IssueRoomWatch(Base):
+    __tablename__ = "issue_room_watches"
+    __table_args__ = (
+        UniqueConstraint("issue_id", "user_id", name="uq_issue_room_watches_issue_user"),
+    )
+
+    id: Mapped[str] = mapped_column(
+        String, primary_key=True, default=lambda: str(uuid4())
+    )
+    issue_id: Mapped[str] = mapped_column(String, ForeignKey("issues.id"), index=True)
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True
+    )
+
+
+class IssueRoomAffectedMarker(Base):
+    __tablename__ = "issue_room_affected_markers"
+    __table_args__ = (
+        UniqueConstraint(
+            "issue_id",
+            "user_id",
+            name="uq_issue_room_affected_markers_issue_user",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(
+        String, primary_key=True, default=lambda: str(uuid4())
+    )
+    issue_id: Mapped[str] = mapped_column(String, ForeignKey("issues.id"), index=True)
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True
+    )
+
+
+class IssueEvidenceSupport(Base):
+    __tablename__ = "issue_evidence_supports"
+    __table_args__ = (
+        UniqueConstraint(
+            "attachment_id",
+            "user_id",
+            name="uq_issue_evidence_supports_attachment_user",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(
+        String, primary_key=True, default=lambda: str(uuid4())
+    )
+    attachment_id: Mapped[str] = mapped_column(
+        String,
+        ForeignKey("issue_request_attachments.id"),
+        index=True,
+    )
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True
+    )
+
+
+class IssueComment(Base):
+    __tablename__ = "issue_comments"
+
+    id: Mapped[str] = mapped_column(
+        String, primary_key=True, default=lambda: str(uuid4())
+    )
+    issue_id: Mapped[str] = mapped_column(String, ForeignKey("issues.id"), index=True)
+    author_user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id"), index=True)
+    parent_comment_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("issue_comments.id"), nullable=True, index=True
+    )
+    body: Mapped[str] = mapped_column(Text)
+    status: Mapped[IssueCommentStatus] = mapped_column(
+        String(40), default=IssueCommentStatus.PENDING_REVIEW.value, index=True
+    )
+    support_count: Mapped[int] = mapped_column(Integer, default=0)
+    reviewed_by_user_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("users.id"), nullable=True, index=True
+    )
+    review_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+        onupdate=lambda: datetime.now(UTC),
+    )
+
+
+class IssueCommentSupport(Base):
+    __tablename__ = "issue_comment_supports"
+    __table_args__ = (
+        UniqueConstraint(
+            "comment_id",
+            "user_id",
+            name="uq_issue_comment_supports_comment_user",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(
+        String, primary_key=True, default=lambda: str(uuid4())
+    )
+    comment_id: Mapped[str] = mapped_column(
+        String,
+        ForeignKey("issue_comments.id"),
+        index=True,
+    )
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True
+    )
+
+
+class IssueChallenge(Base):
+    __tablename__ = "issue_challenges"
+
+    id: Mapped[str] = mapped_column(
+        String, primary_key=True, default=lambda: str(uuid4())
+    )
+    issue_id: Mapped[str] = mapped_column(String, ForeignKey("issues.id"), index=True)
+    challenger_user_id: Mapped[str] = mapped_column(
+        String, ForeignKey("users.id"), index=True
+    )
+    reason: Mapped[str] = mapped_column(String(80), index=True)
+    details: Mapped[str] = mapped_column(Text)
+    evidence_note: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[IssueChallengeStatus] = mapped_column(
+        String(40), default=IssueChallengeStatus.PENDING_REVIEW.value, index=True
+    )
+    reviewed_by_user_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("users.id"), nullable=True, index=True
+    )
+    review_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+        onupdate=lambda: datetime.now(UTC),
+    )
+
+
+class IssueHelpApplication(Base):
+    __tablename__ = "issue_help_applications"
+
+    id: Mapped[str] = mapped_column(
+        String, primary_key=True, default=lambda: str(uuid4())
+    )
+    issue_id: Mapped[str] = mapped_column(String, ForeignKey("issues.id"), index=True)
+    applicant_user_id: Mapped[str] = mapped_column(
+        String, ForeignKey("users.id"), index=True
+    )
+    help_type: Mapped[str] = mapped_column(String(80), index=True)
+    note: Mapped[str] = mapped_column(Text)
+    credential_note: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[IssueHelpApplicationStatus] = mapped_column(
+        String(40), default=IssueHelpApplicationStatus.PENDING_REVIEW.value, index=True
+    )
+    reviewed_by_user_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("users.id"), nullable=True, index=True
+    )
+    review_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+        onupdate=lambda: datetime.now(UTC),
+    )
+
+
+class IssueHelpAssignment(Base):
+    __tablename__ = "issue_help_assignments"
+    __table_args__ = (
+        UniqueConstraint(
+            "issue_id",
+            "helper_user_id",
+            "help_type",
+            name="uq_issue_help_assignments_issue_helper_type",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(
+        String, primary_key=True, default=lambda: str(uuid4())
+    )
+    issue_id: Mapped[str] = mapped_column(String, ForeignKey("issues.id"), index=True)
+    helper_user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id"), index=True)
+    help_type: Mapped[str] = mapped_column(String(80), index=True)
+    status: Mapped[IssueHelpAssignmentStatus] = mapped_column(
+        String(40), default=IssueHelpAssignmentStatus.ACTIVE.value, index=True
+    )
+    assigned_by_user_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("users.id"), nullable=True, index=True
+    )
+    source_application_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("issue_help_applications.id"), nullable=True, index=True
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True

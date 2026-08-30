@@ -1,43 +1,78 @@
 "use client";
 
-import { useAuth } from "@clerk/nextjs";
+import { useAuth, useUser } from "@clerk/nextjs";
 import { Icon } from "@iconify/react";
 import Link from "next/link";
-import { FormEvent, type ReactNode, type Ref, useEffect, useRef, useState } from "react";
+import {
+  FormEvent,
+  type Dispatch,
+  type ReactNode,
+  type Ref,
+  type SetStateAction,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 
-import { IssueAttachmentControls } from "@/components/app/issue-attachment-controls";
+import {
+  IssueAttachmentControls,
+  type SelectedIssueAttachment,
+} from "@/components/app/issue-attachment-controls";
+import { IssueBylineChoice } from "@/components/app/issue-byline-choice";
 import {
   IssueLocationPicker,
   type IssueCoordinates,
 } from "@/components/app/issue-location-picker";
+import { IssueRequestPreviewCard } from "@/components/app/issue-request-preview-card";
 import { Button } from "@/components/ui/button";
 import {
   createIssueRequest,
   listMyIssueRequests,
+  uploadIssueRequestAttachment,
   type IssueRequest,
+  type IssueRequestAttachmentUploadProgress,
 } from "@/lib/crox-issue-requests";
+import {
+  issueScopeOptions,
+  issueTopicOptions,
+  normalizeCustomIssueTopic,
+} from "@/lib/issue-taxonomy";
+import { issueHelpOptions, toggleIssueHelpType } from "@/lib/issue-help";
 import { cn } from "@/lib/utils";
-
-const issueTypes = ["Floods", "Education", "Health", "Water", "Exams", "Governance", "Roads"];
-const scopes = ["Locality", "District", "State", "India-wide"];
 
 export default function RequestIssuePage() {
   const { getToken } = useAuth();
+  const { user } = useUser();
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const locationSectionRef = useRef<HTMLElement | null>(null);
   const evidenceSectionRef = useRef<HTMLElement | null>(null);
   const reviewSectionRef = useRef<HTMLDivElement | null>(null);
   const [issueRequests, setIssueRequests] = useState<IssueRequest[]>([]);
   const [selectedTopic, setSelectedTopic] = useState(getInitialTopic);
+  const [customTopic, setCustomTopic] = useState(getInitialCustomTopic);
   const [selectedScope, setSelectedScope] = useState("District");
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [location, setLocation] = useState("");
   const [coordinates, setCoordinates] = useState<IssueCoordinates | null>(null);
   const [evidenceNote, setEvidenceNote] = useState("");
+  const [showCreatorName, setShowCreatorName] = useState(false);
+  const [selectedHelpTypes, setSelectedHelpTypes] = useState<string[]>([]);
+  const [attachments, setAttachments] = useState<SelectedIssueAttachment[]>([]);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submissionProgress, setSubmissionProgress] =
+    useState<IssueSubmissionProgress | null>(null);
+  const selectedTopicOption = issueTopicOptions.find(
+    (option) => option.value === selectedTopic,
+  );
+  const selectedScopeOption = issueScopeOptions.find(
+    (option) => option.label === selectedScope,
+  );
+  const imageEvidenceCount = attachments.filter((attachment) =>
+    attachment.file.type.startsWith("image/"),
+  ).length;
 
   useEffect(() => {
     const searchParams = new URLSearchParams(window.location.search);
@@ -120,28 +155,104 @@ export default function RequestIssuePage() {
       return;
     }
 
+    const topicValue =
+      selectedTopic === "other"
+        ? normalizeCustomIssueTopic(customTopic)
+        : selectedTopic;
+
+    if (selectedTopic === "other" && topicValue.length < 2) {
+      setErrorMessage("Name the category for this issue.");
+      return;
+    }
+
+    if (imageEvidenceCount < 2) {
+      setErrorMessage("Add at least two issue photos before submitting.");
+      evidenceSectionRef.current?.scrollIntoView({ block: "center" });
+      return;
+    }
+
+    const attachmentsToUpload = attachments;
     setIsSubmitting(true);
+    setSubmissionProgress({ phase: "creating" });
+    setAttachments((current) =>
+      current.map((attachment) => ({
+        ...attachment,
+        uploadError: undefined,
+        uploadPercent: 0,
+        uploadStatus: "queued",
+      })),
+    );
 
     try {
-      await createIssueRequest(
+      const createdRequest = await createIssueRequest(
         {
           title: title.trim(),
           description: description.trim(),
-          topic: selectedTopic.toLowerCase(),
+          topic: topicValue,
           scope: selectedScope,
           location: location.trim(),
           latitude: Number(coordinates.latitude.toFixed(6)),
           longitude: Number(coordinates.longitude.toFixed(6)),
           evidence_note: evidenceNote.trim(),
+          show_creator_name: showCreatorName,
+          requested_help_types: selectedHelpTypes,
         },
         getToken,
       );
+      if (attachmentsToUpload.length > 0) {
+        for (const [index, attachment] of attachmentsToUpload.entries()) {
+          setAttachmentUploadState(setAttachments, attachment.id, {
+            uploadPercent: 0,
+            uploadStatus: "uploading",
+          });
+          try {
+            await uploadIssueRequestAttachment(
+              createdRequest.id,
+              attachment.file,
+              getToken,
+              {
+                fileIndex: index + 1,
+                fileCount: attachmentsToUpload.length,
+                onProgress: (progress) => {
+                  setSubmissionProgress(progress);
+                  setAttachmentUploadState(setAttachments, attachment.id, {
+                    uploadPercent: progress.percent,
+                    uploadStatus:
+                      progress.phase === "saving" ? "saving" : "uploading",
+                  });
+                },
+              },
+            );
+            setAttachmentUploadState(setAttachments, attachment.id, {
+              uploadPercent: 100,
+              uploadStatus: "uploaded",
+            });
+          } catch (uploadError) {
+            setAttachmentUploadState(setAttachments, attachment.id, {
+              uploadError:
+                uploadError instanceof Error
+                  ? uploadError.message
+                  : "Upload failed.",
+              uploadStatus: "failed",
+            });
+            throw uploadError;
+          }
+        }
+      }
       setTitle("");
       setDescription("");
       setLocation("");
       setCoordinates(null);
       setEvidenceNote("");
-      setStatusMessage("Submitted for moderator review.");
+      setShowCreatorName(false);
+      setSelectedHelpTypes([]);
+      setAttachments([]);
+      setCustomTopic("");
+      setStatusMessage(
+        attachmentsToUpload.length > 0
+          ? "Submitted with evidence files for moderator review."
+          : "Submitted for moderator review.",
+      );
       await refreshMine();
     } catch (error) {
       setErrorMessage(
@@ -151,6 +262,7 @@ export default function RequestIssuePage() {
       );
     } finally {
       setIsSubmitting(false);
+      setSubmissionProgress(null);
     }
   }
 
@@ -162,7 +274,7 @@ export default function RequestIssuePage() {
       </header>
 
       <form className="space-y-5 px-4 py-5" onSubmit={submitRequest}>
-        <section className="rounded-3xl bg-muted/20 p-4 ring-1 ring-border/20 dark:ring-white/8">
+        <section className="rounded-xl bg-muted/20 p-4 ring-1 ring-border/20 dark:ring-white/8">
           <h2 className="text-sm font-bold">What should moderators review?</h2>
           <div className="mt-4 space-y-4">
             <label className="block space-y-2">
@@ -171,64 +283,126 @@ export default function RequestIssuePage() {
                 ref={titleInputRef}
                 value={title}
                 onChange={(event) => setTitle(event.target.value)}
-                placeholder="Example: Scholarship payments delayed for six months"
-                className="h-12 w-full rounded-2xl bg-background px-4 text-sm font-semibold outline-none ring-1 ring-border/30 focus:ring-brand"
+                placeholder="Example: Waterlogging outside Hatigaon market"
+                className="h-12 w-full rounded-lg bg-background px-4 text-sm font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
               />
             </label>
             <label className="block space-y-2">
-              <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">Short description</span>
+              <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">Facts for review</span>
               <textarea
                 value={description}
                 onChange={(event) => setDescription(event.target.value)}
                 rows={5}
-                placeholder="Explain who is affected, where it is happening, what proof exists, and why it needs public review."
-                className="w-full resize-none rounded-2xl bg-background px-4 py-3 text-sm leading-6 outline-none ring-1 ring-border/30 focus:ring-brand"
+                placeholder="Explain who is affected, where it is happening, when it started, what proof exists, and why it needs public review."
+                className="w-full resize-none rounded-lg bg-background px-4 py-3 text-sm leading-6 outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
               />
             </label>
           </div>
         </section>
 
-        <section className="grid gap-4 md:grid-cols-2">
+        <section className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           <Panel title="Topic">
-            <div className="flex flex-wrap gap-2">
-              {issueTypes.map((type) => (
-                <button
-                  key={type}
-                  type="button"
-                  onClick={() => setSelectedTopic(type)}
-                  className={cn(
-                    "rounded-full px-3 py-2 text-xs font-bold transition",
-                    selectedTopic === type
-                      ? "bg-brand text-primary-foreground"
-                      : "bg-background ring-1 ring-border/25 hover:bg-muted/45",
-                  )}
-                >
-                  {type}
-                </button>
-              ))}
-            </div>
+            <label className="block space-y-1.5">
+              <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                Select issue topic
+              </span>
+              <select
+                value={selectedTopic}
+                onChange={(event) => setSelectedTopic(event.target.value)}
+                className="h-10 w-full rounded-lg bg-background px-3 text-xs font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+              >
+                {issueTopicOptions.map((type) => (
+                  <option key={type.value} value={type.value}>
+                    {type.label}
+                  </option>
+                ))}
+              </select>
+              <span className="block text-[11px] leading-4 text-muted-foreground">
+                {selectedTopicOption?.hint}
+              </span>
+            </label>
           </Panel>
 
+          {selectedTopic === "other" ? (
+            <Panel title="Custom category">
+              <label className="block space-y-1.5">
+                <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                  Category name
+                </span>
+                <input
+                  value={customTopic}
+                  onChange={(event) => setCustomTopic(event.target.value)}
+                  placeholder="Example: electricity, housing, public transport"
+                  className="h-10 w-full rounded-lg bg-background px-3 text-xs font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+                />
+              </label>
+            </Panel>
+          ) : null}
+
           <Panel title="Scope">
-            <div className="flex flex-wrap gap-2">
-              {scopes.map((scope) => (
-                <button
-                  key={scope}
-                  type="button"
-                  onClick={() => setSelectedScope(scope)}
-                  className={cn(
-                    "rounded-full px-3 py-2 text-xs font-bold transition",
-                    selectedScope === scope
-                      ? "bg-brand text-primary-foreground"
-                      : "bg-background ring-1 ring-border/25 hover:bg-muted/45",
-                  )}
-                >
-                  {scope}
-                </button>
-              ))}
-            </div>
+            <label className="block space-y-1.5">
+              <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                Select public reach
+              </span>
+              <select
+                value={selectedScope}
+                onChange={(event) => setSelectedScope(event.target.value)}
+                className="h-10 w-full rounded-lg bg-background px-3 text-xs font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+              >
+                {issueScopeOptions.map((scope) => (
+                  <option key={scope.label} value={scope.label}>
+                    {scope.label}
+                  </option>
+                ))}
+              </select>
+              <span className="block text-[11px] leading-4 text-muted-foreground">
+                {selectedScopeOption?.hint}
+              </span>
+            </label>
           </Panel>
         </section>
+
+        <Panel title="Help needed">
+          <div className="grid gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm font-semibold text-muted-foreground">
+                Select any support this issue may need after moderation.
+              </p>
+              <span className="rounded-full bg-background/70 px-2.5 py-1 text-[11px] font-bold text-muted-foreground ring-1 ring-border/20 dark:ring-white/8">
+                Hidden until approved
+              </span>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {issueHelpOptions.map((option) => {
+                const isSelected = selectedHelpTypes.includes(option.value);
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    onClick={() =>
+                      setSelectedHelpTypes((current) =>
+                        toggleIssueHelpType(current, option.value),
+                      )
+                    }
+                    className={cn(
+                      "rounded-lg px-3 py-2 text-left ring-1 transition",
+                      isSelected
+                        ? "bg-brand/12 text-brand ring-brand/35"
+                        : "bg-background text-muted-foreground ring-border/25 hover:text-foreground",
+                    )}
+                  >
+                    <span className="block text-xs font-black text-foreground">
+                      {option.label}
+                    </span>
+                    <span className="mt-1 block text-[11px] leading-4">
+                      {option.hint}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </Panel>
 
         <section className="grid gap-4">
           <Panel title="Location" ref={locationSectionRef}>
@@ -241,8 +415,8 @@ export default function RequestIssuePage() {
                 <input
                   value={location}
                   onChange={(event) => setLocation(event.target.value)}
-                  placeholder="Barpeta, Assam"
-                  className="h-12 w-full rounded-2xl bg-background px-4 text-sm font-semibold outline-none ring-1 ring-border/30 focus:ring-brand"
+                  placeholder="Neighbourhood, town, district"
+                  className="h-12 w-full rounded-lg bg-background px-4 text-sm font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
                 />
               </label>
               <IssueLocationPicker
@@ -263,14 +437,68 @@ export default function RequestIssuePage() {
                 onChange={(event) => setEvidenceNote(event.target.value)}
                 rows={4}
                 placeholder="Add links, document names, photo details, or where evidence can be verified."
-                className="w-full resize-none rounded-2xl bg-background px-4 py-3 text-sm leading-6 outline-none ring-1 ring-border/30 focus:ring-brand"
+                className="w-full resize-none rounded-lg bg-background px-4 py-3 text-sm leading-6 outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
               />
             </label>
-            <IssueAttachmentControls />
+            <IssueAttachmentControls
+              disabled={isSubmitting}
+              files={attachments}
+              onFilesChange={setAttachments}
+            />
+            {submissionProgress ? (
+              <p className="mt-3 rounded-lg bg-brand/10 px-3 py-2 text-xs font-semibold text-brand">
+                {submissionProgressDetail(submissionProgress)}
+              </p>
+            ) : null}
+            <p
+              className={cn(
+                "mt-3 rounded-lg px-3 py-2 text-xs font-semibold",
+                imageEvidenceCount >= 2
+                  ? "bg-brand/10 text-brand"
+                  : "bg-background text-muted-foreground ring-1 ring-border/20",
+              )}
+            >
+              {imageEvidenceCount}/2 required issue photos added. Other evidence files
+              are optional.
+            </p>
           </Panel>
         </section>
 
-        <section className="rounded-3xl bg-brand/10 p-4 ring-1 ring-brand/15">
+        <section className="rounded-xl bg-muted/20 p-4 ring-1 ring-border/20 dark:ring-white/8">
+          <IssueBylineChoice
+            showCreatorName={showCreatorName}
+            userName={user?.fullName ?? user?.firstName ?? "your name"}
+            onChange={setShowCreatorName}
+          />
+        </section>
+
+        <Panel title="Public preview">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm font-semibold text-muted-foreground">
+              Review how the issue card will look after moderator approval.
+            </p>
+            <span className="rounded-full bg-background/70 px-2.5 py-1 text-[11px] font-bold text-muted-foreground ring-1 ring-border/20 dark:ring-white/8">
+              Not public yet
+            </span>
+          </div>
+          <IssueRequestPreviewCard
+            attachments={attachments}
+            creatorImageUrl={user?.imageUrl}
+            creatorName={user?.fullName ?? user?.firstName ?? "Crox user"}
+            description={description}
+            location={location}
+            scope={selectedScope}
+            showCreatorName={showCreatorName}
+            title={title}
+            topicLabel={
+              selectedTopic === "other"
+                ? customTopic.trim() || "Custom category"
+                : selectedTopicOption?.label ?? selectedTopic
+            }
+          />
+        </Panel>
+
+        <section className="rounded-xl bg-brand/10 p-4 ring-1 ring-brand/15">
           <div className="flex items-start gap-3">
             <Icon icon="material-symbols:verified-user-rounded" className="mt-0.5 size-5 shrink-0 text-brand" aria-hidden="true" />
             <p className="text-sm leading-6 text-muted-foreground">
@@ -299,7 +527,11 @@ export default function RequestIssuePage() {
             className="w-full bg-brand text-primary-foreground hover:bg-brand/90"
             disabled={isSubmitting}
           >
-            {isSubmitting ? "Submitting..." : "Submit for review"}
+            {submissionProgress
+              ? submissionProgressLabel(submissionProgress)
+              : isSubmitting
+                ? "Submitting..."
+                : "Submit for review"}
             <Icon icon="material-symbols:send-rounded" className="size-4" aria-hidden="true" />
           </Button>
         </div>
@@ -313,14 +545,14 @@ export default function RequestIssuePage() {
           </Link>
         </div>
         {issueRequests.length === 0 ? (
-          <p className="rounded-3xl bg-muted/20 p-4 text-sm text-muted-foreground ring-1 ring-border/20 dark:ring-white/8">
+            <p className="rounded-xl bg-muted/20 p-4 text-sm text-muted-foreground ring-1 ring-border/20 dark:ring-white/8">
             Your submitted requests will appear here.
           </p>
         ) : (
           issueRequests.map((request) => (
             <article
               key={request.id}
-              className="rounded-3xl bg-muted/20 p-4 ring-1 ring-border/20 dark:ring-white/8"
+              className="rounded-xl bg-muted/20 p-4 ring-1 ring-border/20 dark:ring-white/8"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-black">{request.title}</h3>
@@ -345,13 +577,27 @@ export default function RequestIssuePage() {
 }
 
 function getInitialTopic() {
-  if (typeof window === "undefined") return "Education";
+  if (typeof window === "undefined") return "education";
 
   const topic = new URLSearchParams(window.location.search).get("topic");
-  return (
-    issueTypes.find((issueType) => issueType.toLowerCase() === topic?.toLowerCase()) ??
-    "Education"
+  if (!topic) return "education";
+
+  const normalized = topic.trim().toLowerCase();
+  const knownTopic = issueTopicOptions.find(
+    (option) =>
+      option.value === normalized || option.label.toLowerCase() === normalized,
   );
+
+  return knownTopic?.value ?? "other";
+}
+
+function getInitialCustomTopic() {
+  if (typeof window === "undefined") return "";
+
+  const topic = new URLSearchParams(window.location.search).get("topic");
+  if (!topic) return "";
+
+  return getInitialTopic() === "other" ? topic : "";
 }
 
 const Panel = ({
@@ -364,9 +610,45 @@ const Panel = ({
   ref?: Ref<HTMLElement>;
 }) => {
   return (
-    <section ref={ref} className="rounded-3xl bg-muted/20 p-4 ring-1 ring-border/20 dark:ring-white/8">
-      <h2 className="mb-4 text-sm font-bold">{title}</h2>
+    <section ref={ref} className="rounded-xl bg-muted/20 p-3 ring-1 ring-border/20 dark:ring-white/8">
+      <h2 className="mb-3 text-xs font-bold">{title}</h2>
       {children}
     </section>
   );
 };
+
+type IssueSubmissionProgress =
+  | { phase: "creating" }
+  | IssueRequestAttachmentUploadProgress;
+
+function setAttachmentUploadState(
+  setAttachments: Dispatch<SetStateAction<SelectedIssueAttachment[]>>,
+  attachmentId: string,
+  updates: Partial<SelectedIssueAttachment>,
+) {
+  setAttachments((current) =>
+    current.map((attachment) =>
+      attachment.id === attachmentId ? { ...attachment, ...updates } : attachment,
+    ),
+  );
+}
+
+function submissionProgressLabel(progress: IssueSubmissionProgress) {
+  if (progress.phase === "creating") return "Creating request";
+  return `Uploading ${progress.fileIndex}/${progress.fileCount}`;
+}
+
+function submissionProgressDetail(progress: IssueSubmissionProgress) {
+  if (progress.phase === "creating") {
+    return "Creating the request before evidence files are attached.";
+  }
+
+  const phaseLabel =
+    progress.phase === "fallback"
+      ? "Uploading through backend fallback"
+      : progress.phase === "saving"
+        ? "Saving evidence record"
+        : "Uploading evidence";
+
+  return `${phaseLabel}: ${progress.fileName} (${progress.percent}%)`;
+}

@@ -6,15 +6,14 @@ const source = readFileSync("apps/web/src/proxy.ts", "utf8");
 // Backend/resource authorization remains the security boundary.
 const requiredProtectedRoutes = [
   "/feed(.*)",
-  "/issues(.*)",
   "/map(.*)",
   "/moderation(.*)",
   "/admin(.*)",
   "/onboarding(.*)",
-  "/profile(.*)",
-  "/profiles(.*)",
+  "/profile",
   "/request-issue(.*)",
   "/requests(.*)",
+  "/rooms(.*)",
   "/settings(.*)",
 ];
 
@@ -26,6 +25,14 @@ if (!source.includes("createRouteMatcher")) {
 
 if (!source.includes("auth.protect()")) {
   throw new Error("apps/web/src/proxy.ts must call auth.protect().");
+}
+
+if (!source.includes("isPublicMapAssetRoute")) {
+  throw new Error("apps/web/src/proxy.ts must keep /maps assets public.");
+}
+
+if (source.indexOf("isPublicMapAssetRoute") > source.indexOf("auth.protect()")) {
+  throw new Error("/maps assets must be checked before auth.protect().");
 }
 
 if (missing.length > 0) {

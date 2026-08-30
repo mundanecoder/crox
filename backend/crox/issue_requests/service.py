@@ -1,23 +1,36 @@
 from datetime import UTC, datetime
+from pathlib import PurePosixPath
+from uuid import uuid4
 
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
 from crox.audit_logs.repository import AuditLogRepository
 from crox.authz.context import ActorContext
+from crox.authz import checker
+from crox.authz.features import AuthzAction, AuthzFeature
 from crox.duplicates.bloom import (
     IssueDuplicateInput,
     build_issue_bloom_filter,
     is_possible_duplicate,
 )
-from crox.issue_requests.models import DuplicateCheckStatus, IssueRequestStatus
+from crox.issue_requests.models import (
+    DuplicateCheckStatus,
+    IssueRequestAttachmentStatus,
+    IssueRequestStatus,
+)
 from crox.issue_requests.repository import IssueRequestRepository
 from crox.issue_requests.schemas import (
     IssueRequestAssignment,
+    IssueRequestAttachmentCreate,
+    IssueRequestAttachmentReview,
+    IssueRequestAttachmentUploadCreate,
     IssueRequestCreate,
     IssueRequestReview,
+    IssueRequestUpdate,
 )
 from crox.issues.service import IssueService
+from crox.storage import StorageConfigurationError, StorageSigner
 from crox.users.models import PlatformRole
 from crox.users.repository import UserRepository
 
@@ -60,6 +73,8 @@ class IssueRequestService:
             latitude=payload.latitude,
             longitude=payload.longitude,
             evidence_note=payload.evidence_note,
+            show_creator_name=payload.show_creator_name,
+            requested_help_types=payload.requested_help_types,
             duplicate_check_status=duplicate_check_status,
             duplicate_filter_bits=duplicate_filter_bits,
             possible_duplicate_issue_request_id=possible_duplicate_issue_request_id,
@@ -67,6 +82,335 @@ class IssueRequestService:
 
     def list_for_actor(self, actor: ActorContext):
         return self._repository.list_by_creator(actor.user_id)
+
+    def delete_for_actor(self, *, issue_request_id: str, actor: ActorContext) -> None:
+        issue_request = self._repository.get_by_id(issue_request_id)
+        if issue_request is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Issue request not found.",
+            )
+
+        actor_role = PlatformRole(actor.platform_role)
+        is_owner = issue_request.creator_user_id == actor.user_id
+        is_admin = actor_role == PlatformRole.ADMIN
+        if not is_owner and not is_admin:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You cannot delete this issue request.",
+            )
+
+        if (
+            issue_request.status == IssueRequestStatus.APPROVED
+            or self._repository.has_linked_public_issue(issue_request.id)
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    "Approved public issue requests cannot be deleted from this "
+                    "request flow. Archive the public issue room first."
+                ),
+            )
+
+        creator_user_id = issue_request.creator_user_id
+        self._repository.delete_request(issue_request)
+        AuditLogRepository(self._repository.db).record(
+            event_type="issue_request.deleted",
+            actor_user_id=actor.user_id,
+            target_user_id=creator_user_id,
+            metadata_json={
+                "issue_request_id": issue_request_id,
+                "actor_platform_role": actor_role.value,
+            },
+        )
+
+    def update_for_actor(
+        self,
+        *,
+        issue_request_id: str,
+        actor: ActorContext,
+        payload: IssueRequestUpdate,
+    ):
+        issue_request = self._require_creator(
+            issue_request_id,
+            actor,
+            forbidden_detail="You cannot edit this issue request.",
+        )
+
+        duplicate_filter_bits = build_issue_bloom_filter(
+            IssueDuplicateInput(
+                title=payload.title,
+                description=payload.description,
+                topic=payload.topic,
+                scope=payload.scope,
+                location=payload.location,
+                latitude=payload.latitude,
+                longitude=payload.longitude,
+            )
+        )
+        possible_duplicate_issue_request_id = (
+            self._find_possible_duplicate_issue_request_id(
+                payload=payload,
+                duplicate_filter_bits=duplicate_filter_bits,
+                exclude_issue_request_id=issue_request.id,
+            )
+        )
+
+        duplicate_check_status = (
+            DuplicateCheckStatus.POSSIBLE_DUPLICATE
+            if possible_duplicate_issue_request_id
+            else DuplicateCheckStatus.CLEAR
+        )
+
+        if issue_request.status == IssueRequestStatus.APPROVED:
+            self._set_pending_update(
+                issue_request=issue_request,
+                payload=payload,
+                duplicate_filter_bits=duplicate_filter_bits,
+                duplicate_check_status=duplicate_check_status,
+                possible_duplicate_issue_request_id=possible_duplicate_issue_request_id,
+            )
+            return self._repository.save(issue_request)
+
+        self._apply_payload_to_issue_request(
+            issue_request=issue_request,
+            payload=payload,
+            duplicate_filter_bits=duplicate_filter_bits,
+            duplicate_check_status=duplicate_check_status,
+            possible_duplicate_issue_request_id=possible_duplicate_issue_request_id,
+        )
+        if issue_request.status == IssueRequestStatus.REJECTED:
+            issue_request.status = IssueRequestStatus.SUBMITTED
+            issue_request.reviewed_by_user_id = None
+            issue_request.review_reason = None
+            issue_request.reviewed_at = None
+            issue_request.assigned_reviewer_user_id = None
+
+        return self._repository.save(issue_request)
+
+    def get_visible_to_actor(self, issue_request_id: str, actor: ActorContext):
+        issue_request = self._repository.get_by_id(issue_request_id)
+        if issue_request is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Issue request not found.",
+            )
+
+        if issue_request.creator_user_id == actor.user_id:
+            return issue_request
+
+        can_view_queue = checker.can(
+            actor,
+            AuthzFeature.ISSUE_REQUEST,
+            AuthzAction.VIEW_QUEUE,
+            self._repository.db,
+        )
+        if can_view_queue and (
+            issue_request.status == IssueRequestStatus.SUBMITTED
+            or issue_request.pending_update_created_at is not None
+        ):
+            return issue_request
+
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You cannot view this issue request.",
+        )
+
+    def create_attachment_upload_url(
+        self,
+        *,
+        issue_request_id: str,
+        actor: ActorContext,
+        payload: IssueRequestAttachmentUploadCreate,
+        storage_signer: StorageSigner,
+    ):
+        issue_request = self._require_creator(issue_request_id, actor)
+        storage_key = self._build_storage_key(
+            issue_request_id=issue_request_id,
+            file_name=payload.file_name,
+        )
+        try:
+            presigned = storage_signer.create_upload_url(
+                storage_key=storage_key,
+                content_type=payload.content_type,
+                expires_in_seconds=900,
+            )
+        except StorageConfigurationError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=str(exc),
+            ) from exc
+        return presigned, storage_key
+
+    def create_attachment(
+        self,
+        *,
+        issue_request_id: str,
+        actor: ActorContext,
+        payload: IssueRequestAttachmentCreate,
+    ):
+        issue_request = self._require_creator(issue_request_id, actor)
+        expected_prefix = f"issue-requests/{issue_request_id}/"
+        if not payload.storage_key.startswith(expected_prefix):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Attachment storage key does not match this issue request.",
+            )
+        attachment = self._repository.create_attachment(
+            issue_request_id=issue_request_id,
+            uploader_user_id=actor.user_id,
+            attachment_type=self._attachment_type_for_content_type(
+                payload.content_type
+            ),
+            file_name=payload.file_name,
+            content_type=payload.content_type,
+            size_bytes=payload.size_bytes,
+            storage_key=payload.storage_key,
+        )
+        if issue_request.status == IssueRequestStatus.APPROVED:
+            self._ensure_pending_update_from_current(issue_request)
+            self._repository.save(issue_request)
+        return attachment
+
+    def upload_attachment(
+        self,
+        *,
+        issue_request_id: str,
+        actor: ActorContext,
+        file_name: str,
+        content_type: str,
+        body: bytes,
+        storage_signer: StorageSigner,
+    ):
+        issue_request = self._require_creator(issue_request_id, actor)
+        if not file_name.strip():
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="File name is required.",
+            )
+        if not content_type.strip():
+            content_type = "application/octet-stream"
+        if not body:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Attachment file is empty.",
+            )
+        if len(body) > 100 * 1024 * 1024:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail="Attachment file must be 100 MB or smaller.",
+            )
+
+        storage_key = self._build_storage_key(
+            issue_request_id=issue_request.id,
+            file_name=file_name,
+        )
+        try:
+            storage_signer.upload_object(
+                storage_key=storage_key,
+                content_type=content_type,
+                body=body,
+            )
+        except StorageConfigurationError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=str(exc),
+            ) from exc
+
+        attachment = self._repository.create_attachment(
+            issue_request_id=issue_request.id,
+            uploader_user_id=actor.user_id,
+            attachment_type=self._attachment_type_for_content_type(content_type),
+            file_name=file_name,
+            content_type=content_type,
+            size_bytes=len(body),
+            storage_key=storage_key,
+        )
+        if issue_request.status == IssueRequestStatus.APPROVED:
+            self._ensure_pending_update_from_current(issue_request)
+            self._repository.save(issue_request)
+        return attachment
+
+    def list_attachments_visible_to_actor(
+        self,
+        *,
+        issue_request_id: str,
+        actor: ActorContext,
+    ):
+        self.get_visible_to_actor(issue_request_id, actor)
+        return self._repository.list_attachments(issue_request_id)
+
+    def create_attachment_download_url(
+        self,
+        *,
+        issue_request_id: str,
+        attachment_id: str,
+        actor: ActorContext,
+        storage_signer: StorageSigner,
+    ):
+        self.get_visible_to_actor(issue_request_id, actor)
+        attachment = self._repository.get_attachment_by_id(attachment_id)
+        if attachment is None or attachment.issue_request_id != issue_request_id:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Attachment not found.",
+            )
+        try:
+            return storage_signer.create_download_url(
+                storage_key=attachment.storage_key,
+                expires_in_seconds=900,
+            )
+        except StorageConfigurationError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=str(exc),
+            ) from exc
+
+    def review_attachment(
+        self,
+        *,
+        issue_request_id: str,
+        attachment_id: str,
+        reviewer: ActorContext,
+        payload: IssueRequestAttachmentReview,
+    ):
+        issue_request = self._repository.get_by_id(issue_request_id)
+        if issue_request is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Issue request not found.",
+            )
+        attachment = self._repository.get_attachment_by_id(attachment_id)
+        if attachment is None or attachment.issue_request_id != issue_request_id:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Attachment not found.",
+            )
+
+        reviewed_at = datetime.now(UTC)
+        attachment.status = payload.status
+        attachment.reviewed_by_user_id = reviewer.user_id
+        attachment.review_reason = payload.review_reason.strip() or None
+        attachment.reviewed_at = reviewed_at
+        saved_attachment = self._repository.save_attachment(attachment)
+
+        if issue_request.status == IssueRequestStatus.APPROVED:
+            if (
+                issue_request.pending_update_created_at is not None
+                and not self._has_pending_field_changes(issue_request)
+                and not self._repository.has_submitted_attachments(issue_request.id)
+            ):
+                self._clear_pending_update(issue_request)
+                issue_request.review_reason = payload.review_reason.strip() or None
+                issue_request.reviewed_by_user_id = reviewer.user_id
+                issue_request.reviewed_at = reviewed_at
+                self._repository.save(issue_request)
+            if payload.status == IssueRequestAttachmentStatus.APPROVED:
+                IssueService(self._repository.db).sync_from_issue_request(
+                    issue_request=issue_request,
+                )
+
+        return saved_attachment
 
     def list_review_queue(
         self,
@@ -76,6 +420,9 @@ class IssueRequestService:
         actor: ActorContext | None = None,
         search: str | None = None,
         assigned_to: str = "all",
+        topic: str | None = None,
+        scope: str | None = None,
+        created_after: datetime | None = None,
         duplicate_check_status: DuplicateCheckStatus | None = None,
     ):
         assigned_to_user_id = actor.user_id if actor and assigned_to == "me" else None
@@ -85,6 +432,9 @@ class IssueRequestService:
             search=search,
             assigned_to_user_id=assigned_to_user_id,
             only_unassigned=assigned_to == "unassigned",
+            topic=topic,
+            scope=scope,
+            created_after=created_after,
             duplicate_check_status=duplicate_check_status,
         )
 
@@ -154,10 +504,73 @@ class IssueRequestService:
                 detail="Issue request not found.",
             )
 
+        if (
+            issue_request.status == IssueRequestStatus.APPROVED
+            and issue_request.pending_update_created_at is not None
+        ):
+            reviewed_at = datetime.now(UTC)
+            if payload.status == IssueRequestStatus.APPROVED:
+                self._apply_pending_update(issue_request)
+                issue_request.approved_help_types = _approved_help_types_for_review(
+                    requested_help_types=issue_request.requested_help_types,
+                    approved_help_types=payload.approved_help_types,
+                )
+                issue_request.review_reason = payload.review_reason.strip() or None
+                issue_request.reviewed_by_user_id = reviewer.user_id
+                issue_request.reviewed_at = reviewed_at
+                self._repository.review_submitted_attachments(
+                    issue_request_id=issue_request.id,
+                    status=IssueRequestAttachmentStatus.APPROVED,
+                    reviewer_user_id=reviewer.user_id,
+                    reviewed_at=reviewed_at,
+                    review_reason=issue_request.review_reason,
+                )
+                saved_request = self._repository.save(issue_request)
+                IssueService(self._repository.db).sync_from_issue_request(
+                    issue_request=saved_request,
+                )
+                return saved_request
+
+            self._repository.review_submitted_attachments(
+                issue_request_id=issue_request.id,
+                status=IssueRequestAttachmentStatus.REJECTED,
+                reviewer_user_id=reviewer.user_id,
+                reviewed_at=reviewed_at,
+                review_reason=payload.review_reason.strip() or None,
+            )
+            self._clear_pending_update(issue_request)
+            issue_request.review_reason = payload.review_reason.strip() or None
+            issue_request.reviewed_by_user_id = reviewer.user_id
+            issue_request.reviewed_at = reviewed_at
+            return self._repository.save(issue_request)
+
+        reviewed_at = datetime.now(UTC)
+        if (
+            issue_request.status != IssueRequestStatus.APPROVED
+            and payload.status == IssueRequestStatus.APPROVED
+        ):
+            self._require_minimum_image_evidence(issue_request.id)
+
         issue_request.status = IssueRequestStatus(payload.status)
         issue_request.reviewed_by_user_id = reviewer.user_id
         issue_request.review_reason = payload.review_reason.strip() or None
-        issue_request.reviewed_at = datetime.now(UTC)
+        issue_request.reviewed_at = reviewed_at
+        if issue_request.status == IssueRequestStatus.APPROVED:
+            issue_request.approved_help_types = _approved_help_types_for_review(
+                requested_help_types=issue_request.requested_help_types,
+                approved_help_types=payload.approved_help_types,
+            )
+        self._repository.review_submitted_attachments(
+            issue_request_id=issue_request.id,
+            status=(
+                IssueRequestAttachmentStatus.APPROVED
+                if issue_request.status == IssueRequestStatus.APPROVED
+                else IssueRequestAttachmentStatus.REJECTED
+            ),
+            reviewer_user_id=reviewer.user_id,
+            reviewed_at=reviewed_at,
+            review_reason=issue_request.review_reason,
+        )
         saved_request = self._repository.save(issue_request)
 
         if saved_request.status == IssueRequestStatus.APPROVED:
@@ -168,15 +581,165 @@ class IssueRequestService:
 
         return saved_request
 
+    def _apply_payload_to_issue_request(
+        self,
+        *,
+        issue_request,
+        payload: IssueRequestUpdate,
+        duplicate_filter_bits: str,
+        duplicate_check_status: DuplicateCheckStatus,
+        possible_duplicate_issue_request_id: str | None,
+    ) -> None:
+        issue_request.title = payload.title
+        issue_request.description = payload.description
+        issue_request.topic = payload.topic
+        issue_request.scope = payload.scope
+        issue_request.location = payload.location
+        issue_request.latitude = payload.latitude
+        issue_request.longitude = payload.longitude
+        issue_request.evidence_note = payload.evidence_note
+        issue_request.show_creator_name = payload.show_creator_name
+        issue_request.requested_help_types = payload.requested_help_types
+        issue_request.duplicate_filter_bits = duplicate_filter_bits
+        issue_request.duplicate_check_status = duplicate_check_status
+        issue_request.possible_duplicate_issue_request_id = (
+            possible_duplicate_issue_request_id
+        )
+
+    def _set_pending_update(
+        self,
+        *,
+        issue_request,
+        payload: IssueRequestUpdate,
+        duplicate_filter_bits: str,
+        duplicate_check_status: DuplicateCheckStatus,
+        possible_duplicate_issue_request_id: str | None,
+    ) -> None:
+        issue_request.pending_title = payload.title
+        issue_request.pending_description = payload.description
+        issue_request.pending_topic = payload.topic
+        issue_request.pending_scope = payload.scope
+        issue_request.pending_location = payload.location
+        issue_request.pending_latitude = payload.latitude
+        issue_request.pending_longitude = payload.longitude
+        issue_request.pending_evidence_note = payload.evidence_note
+        issue_request.pending_show_creator_name = payload.show_creator_name
+        issue_request.pending_requested_help_types = payload.requested_help_types
+        issue_request.pending_duplicate_filter_bits = duplicate_filter_bits
+        issue_request.pending_duplicate_check_status = duplicate_check_status
+        issue_request.pending_possible_duplicate_issue_request_id = (
+            possible_duplicate_issue_request_id
+        )
+        issue_request.pending_update_created_at = datetime.now(UTC)
+
+    def _ensure_pending_update_from_current(self, issue_request) -> None:
+        if issue_request.pending_update_created_at is not None:
+            return
+
+        issue_request.pending_title = issue_request.title
+        issue_request.pending_description = issue_request.description
+        issue_request.pending_topic = issue_request.topic
+        issue_request.pending_scope = issue_request.scope
+        issue_request.pending_location = issue_request.location
+        issue_request.pending_latitude = issue_request.latitude
+        issue_request.pending_longitude = issue_request.longitude
+        issue_request.pending_evidence_note = issue_request.evidence_note
+        issue_request.pending_show_creator_name = issue_request.show_creator_name
+        issue_request.pending_requested_help_types = list(
+            issue_request.requested_help_types or []
+        )
+        issue_request.pending_duplicate_filter_bits = issue_request.duplicate_filter_bits
+        issue_request.pending_duplicate_check_status = issue_request.duplicate_check_status
+        issue_request.pending_possible_duplicate_issue_request_id = (
+            issue_request.possible_duplicate_issue_request_id
+        )
+        issue_request.pending_update_created_at = datetime.now(UTC)
+
+    def _apply_pending_update(self, issue_request) -> None:
+        if issue_request.pending_title is None:
+            return
+
+        issue_request.title = issue_request.pending_title
+        issue_request.description = issue_request.pending_description or ""
+        issue_request.topic = issue_request.pending_topic or issue_request.topic
+        issue_request.scope = issue_request.pending_scope or issue_request.scope
+        issue_request.location = issue_request.pending_location or issue_request.location
+        issue_request.latitude = issue_request.pending_latitude
+        issue_request.longitude = issue_request.pending_longitude
+        issue_request.evidence_note = issue_request.pending_evidence_note or ""
+        issue_request.show_creator_name = (
+            issue_request.pending_show_creator_name
+            if issue_request.pending_show_creator_name is not None
+            else issue_request.show_creator_name
+        )
+        issue_request.requested_help_types = issue_request.pending_requested_help_types or []
+        issue_request.approved_help_types = issue_request.requested_help_types
+        issue_request.duplicate_filter_bits = issue_request.pending_duplicate_filter_bits
+        issue_request.duplicate_check_status = (
+            issue_request.pending_duplicate_check_status or DuplicateCheckStatus.CLEAR
+        )
+        issue_request.possible_duplicate_issue_request_id = (
+            issue_request.pending_possible_duplicate_issue_request_id
+        )
+        self._clear_pending_update(issue_request)
+
+    def _clear_pending_update(self, issue_request) -> None:
+        issue_request.pending_title = None
+        issue_request.pending_description = None
+        issue_request.pending_topic = None
+        issue_request.pending_scope = None
+        issue_request.pending_location = None
+        issue_request.pending_latitude = None
+        issue_request.pending_longitude = None
+        issue_request.pending_evidence_note = None
+        issue_request.pending_show_creator_name = None
+        issue_request.pending_requested_help_types = None
+        issue_request.pending_duplicate_filter_bits = None
+        issue_request.pending_duplicate_check_status = None
+        issue_request.pending_possible_duplicate_issue_request_id = None
+        issue_request.pending_update_created_at = None
+
+    def _has_pending_field_changes(self, issue_request) -> bool:
+        rows = [
+            (issue_request.title, issue_request.pending_title),
+            (issue_request.description, issue_request.pending_description),
+            (issue_request.topic, issue_request.pending_topic),
+            (issue_request.scope, issue_request.pending_scope),
+            (issue_request.location, issue_request.pending_location),
+            (issue_request.latitude, issue_request.pending_latitude),
+            (issue_request.longitude, issue_request.pending_longitude),
+            (issue_request.evidence_note, issue_request.pending_evidence_note),
+            (issue_request.show_creator_name, issue_request.pending_show_creator_name),
+            (
+                issue_request.requested_help_types,
+                issue_request.pending_requested_help_types,
+            ),
+            (
+                issue_request.duplicate_check_status,
+                issue_request.pending_duplicate_check_status,
+            ),
+            (
+                issue_request.duplicate_filter_bits,
+                issue_request.pending_duplicate_filter_bits,
+            ),
+            (
+                issue_request.possible_duplicate_issue_request_id,
+                issue_request.pending_possible_duplicate_issue_request_id,
+            ),
+        ]
+        return any(pending is not None and current != pending for current, pending in rows)
+
     def _find_possible_duplicate_issue_request_id(
         self,
         *,
         payload: IssueRequestCreate,
         duplicate_filter_bits: str,
+        exclude_issue_request_id: str | None = None,
     ) -> str | None:
         candidates = self._repository.list_duplicate_candidates(
             topic=payload.topic,
             scope=payload.scope,
+            exclude_issue_request_id=exclude_issue_request_id,
         )
         for candidate in candidates:
             if is_possible_duplicate(
@@ -185,3 +748,69 @@ class IssueRequestService:
             ):
                 return candidate.id
         return None
+
+    def _require_minimum_image_evidence(self, issue_request_id: str) -> None:
+        image_count = self._repository.count_reviewable_image_attachments(
+            issue_request_id
+        )
+        if image_count < 2:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    "At least two evidence images are required before approval. "
+                    f"This request has {image_count} reviewable image files."
+                ),
+            )
+
+    def _require_creator(
+        self,
+        issue_request_id: str,
+        actor: ActorContext,
+        forbidden_detail: str = "You cannot add evidence to this issue request.",
+    ):
+        issue_request = self._repository.get_by_id(issue_request_id)
+        if issue_request is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Issue request not found.",
+            )
+        if issue_request.creator_user_id != actor.user_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=forbidden_detail,
+            )
+        return issue_request
+
+    def _build_storage_key(self, *, issue_request_id: str, file_name: str) -> str:
+        suffix = PurePosixPath(file_name).name.strip() or "attachment"
+        return f"issue-requests/{issue_request_id}/{uuid4()}-{suffix}"
+
+    def _attachment_type_for_content_type(self, content_type: str):
+        from crox.issue_requests.models import IssueRequestAttachmentType
+
+        if content_type.startswith("image/"):
+            return IssueRequestAttachmentType.IMAGE
+        if content_type.startswith("video/"):
+            return IssueRequestAttachmentType.VIDEO
+        if content_type.startswith("audio/"):
+            return IssueRequestAttachmentType.AUDIO
+        if content_type in {
+            "application/pdf",
+            "text/plain",
+            "text/csv",
+            "application/msword",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        }:
+            return IssueRequestAttachmentType.DOCUMENT
+        return IssueRequestAttachmentType.OTHER
+
+
+def _approved_help_types_for_review(
+    *,
+    requested_help_types: list[str],
+    approved_help_types: list[str] | None,
+) -> list[str]:
+    if approved_help_types is None:
+        return list(requested_help_types or [])
+    requested = set(requested_help_types or [])
+    return [help_type for help_type in approved_help_types if help_type in requested]

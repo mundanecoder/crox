@@ -31,6 +31,9 @@ db-current:
 db-stamp-head:
     cd backend && uv run python -m crox.core.db_tools stamp-head
 
+storage-check:
+    cd backend && uv run python -m crox.core.storage_tools
+
 check-api:
     cd backend && uv run python -m compileall crox tests
     cd backend && uv run python -m unittest discover -s tests

@@ -1,28 +1,737 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy.orm import Session
 
 from crox.authz.context import ActorContext
-from crox.authz.dependencies import require_permission
+from crox.authz.dependencies import get_actor_context, require_permission
 from crox.authz.features import AuthzAction, AuthzFeature
+from crox.core.config import Settings
 from crox.core.database import get_db
-from crox.issues.schemas import IssueResponse
+from crox.core.rate_limit import RateLimiter
+from crox.issue_requests.models import IssueRequestAttachment
+from crox.issues.models import Issue
+from crox.issues.schemas import (
+    IssueActivityResponse,
+    IssueChallengeCreate,
+    IssueChallengePageResponse,
+    IssueChallengeResponse,
+    IssueChallengeReview,
+    IssueCommentCreate,
+    IssueCommentPageResponse,
+    IssueCommentResponse,
+    IssueCommentReview,
+    IssueEngagementResponse,
+    IssueEvidenceResponse,
+    IssueHelpApplicationCreate,
+    IssueHelpApplicationPageResponse,
+    IssueHelpApplicationResponse,
+    IssueHelpApplicationReview,
+    IssueHelpAssignmentCreate,
+    IssueHelpAssignmentResponse,
+    IssueResponse,
+)
 from crox.issues.service import IssueService
+from crox.storage import StorageConfigurationError, StorageSigner
+from crox.users.models import User
 
 router = APIRouter(prefix="/issues", tags=["issues"])
 
 
+def get_storage_signer(request: Request) -> StorageSigner:
+    return request.app.state.storage_signer
+
+
+def get_rate_limiter(request: Request) -> RateLimiter:
+    return request.app.state.rate_limiter
+
+
+def get_settings(request: Request) -> Settings:
+    return request.app.state.settings
+
+
 @router.get("", response_model=list[IssueResponse])
 def list_issues(
-    _: ActorContext = Depends(require_permission(AuthzFeature.ISSUE, AuthzAction.VIEW)),
     db: Session = Depends(get_db),
+    storage_signer: StorageSigner = Depends(get_storage_signer),
 ):
-    return IssueService(db).list_published()
+    issue_service = IssueService(db)
+    return [
+        issue_response(
+            issue=issue,
+            creator=issue_service.get_creator(issue),
+            evidence=issue_service.list_approved_evidence(issue),
+            comments=issue_service.list_visible_comments(issue),
+            comment_count=issue_service.count_visible_comments(issue),
+            challenge_count=issue_service.count_accepted_challenges(issue),
+            help_assignments=issue_service.list_active_help_assignments(issue),
+            activity=issue_service.list_public_activity(issue),
+            storage_signer=storage_signer,
+        )
+        for issue in issue_service.list_published()
+    ]
 
 
 @router.get("/{slug}", response_model=IssueResponse)
 def get_issue(
     slug: str,
-    _: ActorContext = Depends(require_permission(AuthzFeature.ISSUE, AuthzAction.VIEW)),
+    db: Session = Depends(get_db),
+    storage_signer: StorageSigner = Depends(get_storage_signer),
+):
+    issue_service = IssueService(db)
+    issue = issue_service.get_by_slug(slug)
+    return issue_response(
+        issue=issue,
+        creator=issue_service.get_creator(issue),
+        evidence=issue_service.list_approved_evidence(issue),
+        comments=issue_service.list_visible_comments(issue),
+        comment_count=issue_service.count_visible_comments(issue),
+        challenges=issue_service.list_accepted_challenges(issue),
+        challenge_count=issue_service.count_accepted_challenges(issue),
+        help_assignments=issue_service.list_active_help_assignments(issue),
+        activity=issue_service.list_public_activity(issue),
+        storage_signer=storage_signer,
+    )
+
+
+@router.get("/{slug}/challenges", response_model=list[IssueChallengeResponse])
+def list_issue_challenges(
+    slug: str,
+    db: Session = Depends(get_db),
+) -> list[IssueChallengeResponse]:
+    issue_service = IssueService(db)
+    issue = issue_service.get_by_slug(slug)
+    return [
+        challenge_response(challenge=challenge, issue=issue, challenger=challenger)
+        for challenge, challenger in issue_service.list_accepted_challenges(issue)
+    ]
+
+
+@router.post(
+    "/{slug}/challenges",
+    response_model=IssueChallengeResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_issue_challenge(
+    slug: str,
+    payload: IssueChallengeCreate,
+    actor: ActorContext = Depends(get_actor_context),
+    db: Session = Depends(get_db),
+) -> IssueChallengeResponse:
+    issue_service = IssueService(db)
+    challenge = issue_service.create_challenge_for_actor(
+        slug=slug,
+        actor=actor,
+        payload=payload,
+    )
+    issue = issue_service.get_by_slug(slug)
+    return challenge_response(
+        challenge=challenge,
+        issue=issue,
+        challenger_user_id=actor.user_id,
+        challenger_display_name="You",
+    )
+
+
+@router.get("/challenges/review-queue", response_model=IssueChallengePageResponse)
+def list_issue_challenge_review_queue(
+    actor: ActorContext = Depends(
+        require_permission(
+            AuthzFeature.ISSUE_REQUEST,
+            AuthzAction.REVIEW_ISSUE_REQUEST,
+        )
+    ),
+    db: Session = Depends(get_db),
+    limit: int = Query(default=25, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+) -> IssueChallengePageResponse:
+    del actor
+    items, total = IssueService(db).list_challenge_review_queue(
+        limit=limit,
+        offset=offset,
+    )
+    return IssueChallengePageResponse(
+        items=[
+            challenge_response(
+                challenge=challenge,
+                issue=issue,
+                challenger=challenger,
+            )
+            for challenge, issue, challenger in items
+        ],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.patch("/challenges/{challenge_id}/review", response_model=IssueChallengeResponse)
+def review_issue_challenge(
+    challenge_id: str,
+    payload: IssueChallengeReview,
+    actor: ActorContext = Depends(
+        require_permission(
+            AuthzFeature.ISSUE_REQUEST,
+            AuthzAction.REVIEW_ISSUE_REQUEST,
+        )
+    ),
+    db: Session = Depends(get_db),
+) -> IssueChallengeResponse:
+    challenge, issue, challenger = IssueService(db).review_challenge_for_actor(
+        challenge_id=challenge_id,
+        reviewer=actor,
+        payload=payload,
+    )
+    return challenge_response(challenge=challenge, issue=issue, challenger=challenger)
+
+
+@router.get(
+    "/help-applications/review-queue",
+    response_model=IssueHelpApplicationPageResponse,
+)
+def list_issue_help_application_review_queue(
+    actor: ActorContext = Depends(
+        require_permission(
+            AuthzFeature.ISSUE_REQUEST,
+            AuthzAction.REVIEW_ISSUE_REQUEST,
+        )
+    ),
+    db: Session = Depends(get_db),
+    limit: int = Query(default=25, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+) -> IssueHelpApplicationPageResponse:
+    del actor
+    items, total = IssueService(db).list_help_application_review_queue(
+        limit=limit,
+        offset=offset,
+    )
+    return IssueHelpApplicationPageResponse(
+        items=[
+            help_application_response(
+                application=application,
+                issue=issue,
+                applicant=applicant,
+            )
+            for application, issue, applicant in items
+        ],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.patch(
+    "/help-applications/{application_id}/review",
+    response_model=IssueHelpApplicationResponse,
+)
+def review_issue_help_application(
+    application_id: str,
+    payload: IssueHelpApplicationReview,
+    actor: ActorContext = Depends(
+        require_permission(
+            AuthzFeature.ISSUE_REQUEST,
+            AuthzAction.REVIEW_ISSUE_REQUEST,
+        )
+    ),
+    db: Session = Depends(get_db),
+) -> IssueHelpApplicationResponse:
+    application, issue, applicant = IssueService(db).review_help_application_for_actor(
+        application_id=application_id,
+        reviewer=actor,
+        payload=payload,
+    )
+    return help_application_response(
+        application=application,
+        issue=issue,
+        applicant=applicant,
+    )
+
+
+@router.get("/{slug}/comments", response_model=list[IssueCommentResponse])
+def list_issue_comments(
+    slug: str,
+    db: Session = Depends(get_db),
+) -> list[IssueCommentResponse]:
+    issue_service = IssueService(db)
+    issue = issue_service.get_by_slug(slug)
+    return [
+        comment_response(comment=comment, issue=issue, author=author)
+        for comment, author in issue_service.list_visible_comments(issue)
+        if comment.parent_comment_id is None
+    ]
+
+
+@router.post(
+    "/{slug}/comments",
+    response_model=IssueCommentResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_issue_comment(
+    slug: str,
+    payload: IssueCommentCreate,
+    actor: ActorContext = Depends(get_actor_context),
+    db: Session = Depends(get_db),
+    rate_limiter: RateLimiter = Depends(get_rate_limiter),
+    settings: Settings = Depends(get_settings),
+) -> IssueCommentResponse:
+    issue_service = IssueService(db, rate_limiter=rate_limiter, settings=settings)
+    comment = issue_service.create_comment_for_actor(
+        slug=slug,
+        actor=actor,
+        payload=payload,
+    )
+    issue = issue_service.get_by_slug(slug)
+    return comment_response(
+        comment=comment,
+        issue=issue,
+        author_user_id=actor.user_id,
+        author_display_name="You",
+        author_role=actor.platform_role,
+    )
+
+
+@router.post(
+    "/{slug}/help-applications",
+    response_model=IssueHelpApplicationResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_issue_help_application(
+    slug: str,
+    payload: IssueHelpApplicationCreate,
+    actor: ActorContext = Depends(get_actor_context),
+    db: Session = Depends(get_db),
+) -> IssueHelpApplicationResponse:
+    application, issue, applicant = IssueService(db).create_help_application_for_actor(
+        slug=slug,
+        actor=actor,
+        payload=payload,
+    )
+    return help_application_response(
+        application=application,
+        issue=issue,
+        applicant=applicant,
+    )
+
+
+@router.post(
+    "/{slug}/help-assignments",
+    response_model=IssueHelpAssignmentResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_issue_help_assignment(
+    slug: str,
+    payload: IssueHelpAssignmentCreate,
+    actor: ActorContext = Depends(
+        require_permission(
+            AuthzFeature.ISSUE_REQUEST,
+            AuthzAction.REVIEW_ISSUE_REQUEST,
+        )
+    ),
+    db: Session = Depends(get_db),
+) -> IssueHelpAssignmentResponse:
+    assignment, helper = IssueService(db).assign_help_for_actor(
+        slug=slug,
+        actor=actor,
+        payload=payload,
+    )
+    return help_assignment_response(assignment=assignment, helper=helper)
+
+
+@router.get("/comments/review-queue", response_model=IssueCommentPageResponse)
+def list_issue_comment_review_queue(
+    actor: ActorContext = Depends(
+        require_permission(
+            AuthzFeature.ISSUE_REQUEST,
+            AuthzAction.REVIEW_ISSUE_REQUEST,
+        )
+    ),
+    db: Session = Depends(get_db),
+    limit: int = Query(default=25, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+) -> IssueCommentPageResponse:
+    del actor
+    items, total = IssueService(db).list_comment_review_queue(
+        limit=limit,
+        offset=offset,
+    )
+    return IssueCommentPageResponse(
+        items=[
+            comment_response(comment=comment, issue=issue, author=author)
+            for comment, issue, author in items
+        ],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.patch("/comments/{comment_id}/review", response_model=IssueCommentResponse)
+def review_issue_comment(
+    comment_id: str,
+    payload: IssueCommentReview,
+    actor: ActorContext = Depends(
+        require_permission(
+            AuthzFeature.ISSUE_REQUEST,
+            AuthzAction.REVIEW_ISSUE_REQUEST,
+        )
+    ),
+    db: Session = Depends(get_db),
+) -> IssueCommentResponse:
+    comment, issue, author = IssueService(db).review_comment_for_actor(
+        comment_id=comment_id,
+        reviewer=actor,
+        payload=payload,
+    )
+    return comment_response(comment=comment, issue=issue, author=author)
+
+
+@router.post("/comments/{comment_id}/support", response_model=IssueCommentResponse)
+def support_issue_comment(
+    comment_id: str,
+    actor: ActorContext = Depends(get_actor_context),
+    db: Session = Depends(get_db),
+) -> IssueCommentResponse:
+    comment, issue, author = IssueService(db).support_comment_for_actor(
+        comment_id=comment_id,
+        actor=actor,
+    )
+    return comment_response(comment=comment, issue=issue, author=author)
+
+
+@router.delete("/comments/{comment_id}/support", response_model=IssueCommentResponse)
+def unsupport_issue_comment(
+    comment_id: str,
+    actor: ActorContext = Depends(get_actor_context),
+    db: Session = Depends(get_db),
+) -> IssueCommentResponse:
+    comment, issue, author = IssueService(db).unsupport_comment_for_actor(
+        comment_id=comment_id,
+        actor=actor,
+    )
+    return comment_response(comment=comment, issue=issue, author=author)
+
+
+@router.post("/evidence/{attachment_id}/support", response_model=IssueEvidenceResponse)
+def support_issue_evidence(
+    attachment_id: str,
+    actor: ActorContext = Depends(get_actor_context),
+    db: Session = Depends(get_db),
+    storage_signer: StorageSigner = Depends(get_storage_signer),
+) -> IssueEvidenceResponse:
+    attachment = IssueService(db).support_evidence_for_actor(
+        attachment_id=attachment_id,
+        actor=actor,
+    )
+    return evidence_response(attachment=attachment, storage_signer=storage_signer)
+
+
+@router.delete("/evidence/{attachment_id}/support", response_model=IssueEvidenceResponse)
+def unsupport_issue_evidence(
+    attachment_id: str,
+    actor: ActorContext = Depends(get_actor_context),
+    db: Session = Depends(get_db),
+    storage_signer: StorageSigner = Depends(get_storage_signer),
+) -> IssueEvidenceResponse:
+    attachment = IssueService(db).unsupport_evidence_for_actor(
+        attachment_id=attachment_id,
+        actor=actor,
+    )
+    return evidence_response(attachment=attachment, storage_signer=storage_signer)
+
+
+@router.get("/{slug}/engagement", response_model=IssueEngagementResponse)
+def get_issue_engagement(
+    slug: str,
+    actor: ActorContext = Depends(get_actor_context),
     db: Session = Depends(get_db),
 ):
-    return IssueService(db).get_by_slug(slug)
+    return IssueService(db).get_engagement_for_actor(slug=slug, actor=actor)
+
+
+@router.post("/{slug}/watch", response_model=IssueResponse)
+def watch_issue(
+    slug: str,
+    actor: ActorContext = Depends(get_actor_context),
+    db: Session = Depends(get_db),
+    storage_signer: StorageSigner = Depends(get_storage_signer),
+):
+    return issue_response(
+        issue=IssueService(db).watch_issue_for_actor(slug=slug, actor=actor),
+        comment_count=IssueService(db).count_visible_comments(
+            IssueService(db).get_by_slug(slug)
+        ),
+        storage_signer=storage_signer,
+    )
+
+
+@router.delete("/{slug}/watch", response_model=IssueResponse)
+def unwatch_issue(
+    slug: str,
+    actor: ActorContext = Depends(get_actor_context),
+    db: Session = Depends(get_db),
+    storage_signer: StorageSigner = Depends(get_storage_signer),
+):
+    return issue_response(
+        issue=IssueService(db).unwatch_issue_for_actor(slug=slug, actor=actor),
+        comment_count=IssueService(db).count_visible_comments(
+            IssueService(db).get_by_slug(slug)
+        ),
+        storage_signer=storage_signer,
+    )
+
+
+@router.post("/{slug}/affected", response_model=IssueResponse)
+def mark_issue_affected(
+    slug: str,
+    actor: ActorContext = Depends(get_actor_context),
+    db: Session = Depends(get_db),
+    storage_signer: StorageSigner = Depends(get_storage_signer),
+):
+    return issue_response(
+        issue=IssueService(db).mark_affected_for_actor(slug=slug, actor=actor),
+        comment_count=IssueService(db).count_visible_comments(
+            IssueService(db).get_by_slug(slug)
+        ),
+        storage_signer=storage_signer,
+    )
+
+
+@router.delete("/{slug}/affected", response_model=IssueResponse)
+def unmark_issue_affected(
+    slug: str,
+    actor: ActorContext = Depends(get_actor_context),
+    db: Session = Depends(get_db),
+    storage_signer: StorageSigner = Depends(get_storage_signer),
+):
+    return issue_response(
+        issue=IssueService(db).unmark_affected_for_actor(slug=slug, actor=actor),
+        comment_count=IssueService(db).count_visible_comments(
+            IssueService(db).get_by_slug(slug)
+        ),
+        storage_signer=storage_signer,
+    )
+
+
+def issue_response(
+    *,
+    issue: Issue,
+    creator: User | None = None,
+    evidence: list[IssueRequestAttachment] | None = None,
+    comments: list[tuple] | None = None,
+    comment_count: int = 0,
+    challenges: list[tuple] | None = None,
+    challenge_count: int = 0,
+    help_assignments: list[tuple] | None = None,
+    activity: list[dict[str, object]] | None = None,
+    storage_signer: StorageSigner,
+) -> IssueResponse:
+    response = IssueResponse.model_validate(issue)
+    response.creator_display_name = creator_display_name(
+        issue=issue,
+        creator=creator,
+    )
+    response.creator_handle = creator_handle(issue=issue, creator=creator)
+    response.creator_avatar_url = creator_avatar_url(issue=issue, creator=creator)
+    response.creator_profile_is_public = bool(issue.show_creator_name and creator)
+    response.evidence_files = [
+        evidence_response(attachment=attachment, storage_signer=storage_signer)
+        for attachment in evidence or []
+    ]
+    response.evidence_count = len(response.evidence_files)
+    response.comment_count = comment_count
+    response.comments = comment_tree_response(issue=issue, rows=comments or [])
+    response.challenge_count = challenge_count
+    response.challenges = [
+        challenge_response(challenge=challenge, issue=issue, challenger=challenger)
+        for challenge, challenger in challenges or []
+    ]
+    response.help_assignments = [
+        help_assignment_response(assignment=assignment, helper=helper)
+        for assignment, helper in help_assignments or []
+    ]
+    response.activity_items = [
+        IssueActivityResponse.model_validate(item) for item in activity or []
+    ]
+    if issue.primary_image_storage_key is None:
+        return response
+    try:
+        response.primary_image_url = storage_signer.create_download_url(
+            storage_key=issue.primary_image_storage_key,
+            expires_in_seconds=900,
+        )
+    except StorageConfigurationError:
+        response.primary_image_url = None
+    return response
+
+
+def creator_display_name(*, issue: Issue, creator: User | None) -> str:
+    if not issue.show_creator_name or creator is None:
+        return "Crox user"
+    return creator.display_name or creator.username or "Crox user"
+
+
+def creator_handle(*, issue: Issue, creator: User | None) -> str:
+    if not issue.show_creator_name or creator is None:
+        return "profile"
+    return creator.username or f"user-{creator.id[:8]}"
+
+
+def creator_avatar_url(*, issue: Issue, creator: User | None) -> str | None:
+    if not issue.show_creator_name or creator is None:
+        return None
+    return creator.avatar_url
+
+
+def challenge_response(
+    *,
+    challenge,
+    issue: Issue,
+    challenger=None,
+    challenger_user_id: str | None = None,
+    challenger_display_name: str | None = None,
+) -> IssueChallengeResponse:
+    user_id = challenger_user_id or getattr(
+        challenger,
+        "id",
+        challenge.challenger_user_id,
+    )
+    display_name = (
+        challenger_display_name
+        or getattr(challenger, "display_name", None)
+        or getattr(challenger, "email", None)
+        or "Crox user"
+    )
+    handle = getattr(challenger, "username", None) or f"user-{user_id[:8]}"
+    return IssueChallengeResponse(
+        id=challenge.id,
+        issue_id=issue.id,
+        issue_slug=issue.slug,
+        issue_title=issue.title,
+        challenger_user_id=user_id,
+        challenger_display_name=display_name,
+        challenger_handle=handle,
+        reason=challenge.reason,
+        details=challenge.details,
+        evidence_note=challenge.evidence_note,
+        status=challenge.status,
+        reviewed_by_user_id=challenge.reviewed_by_user_id,
+        review_reason=challenge.review_reason,
+        reviewed_at=challenge.reviewed_at,
+        created_at=challenge.created_at,
+        updated_at=challenge.updated_at,
+    )
+
+
+def help_application_response(
+    *,
+    application,
+    issue: Issue,
+    applicant: User,
+) -> IssueHelpApplicationResponse:
+    return IssueHelpApplicationResponse(
+        id=application.id,
+        issue_id=issue.id,
+        issue_slug=issue.slug,
+        issue_title=issue.title,
+        applicant_user_id=applicant.id,
+        applicant_display_name=applicant.display_name or applicant.email or "Crox user",
+        applicant_handle=applicant.username or f"user-{applicant.id[:8]}",
+        help_type=application.help_type,
+        note=application.note,
+        credential_note=application.credential_note,
+        status=application.status,
+        reviewed_by_user_id=application.reviewed_by_user_id,
+        review_reason=application.review_reason,
+        reviewed_at=application.reviewed_at,
+        created_at=application.created_at,
+        updated_at=application.updated_at,
+    )
+
+
+def help_assignment_response(
+    *,
+    assignment,
+    helper: User,
+) -> IssueHelpAssignmentResponse:
+    return IssueHelpAssignmentResponse(
+        help_type=assignment.help_type,
+        user_id=helper.id,
+        display_name=helper.display_name or helper.email or "Crox user",
+        handle=helper.username or f"user-{helper.id[:8]}",
+        status=assignment.status,
+    )
+
+
+def comment_tree_response(*, issue: Issue, rows: list[tuple]) -> list[IssueCommentResponse]:
+    responses = [
+        comment_response(comment=comment, issue=issue, author=author)
+        for comment, author in rows
+    ]
+    by_id = {comment.id: comment for comment in responses}
+    roots: list[IssueCommentResponse] = []
+    for comment in responses:
+        if comment.parent_comment_id and comment.parent_comment_id in by_id:
+            by_id[comment.parent_comment_id].replies.append(comment)
+        else:
+            roots.append(comment)
+    return roots
+
+
+def comment_response(
+    *,
+    comment,
+    issue: Issue,
+    author=None,
+    author_user_id: str | None = None,
+    author_display_name: str | None = None,
+    author_role: str | None = None,
+) -> IssueCommentResponse:
+    display_name = (
+        author_display_name
+        or getattr(author, "display_name", None)
+        or getattr(author, "email", None)
+        or "Crox user"
+    )
+    user_id = author_user_id or getattr(author, "id", comment.author_user_id)
+    role = author_role or str(getattr(author, "platform_role", "normal_user"))
+    handle = getattr(author, "username", None) or f"user-{user_id[:8]}"
+    return IssueCommentResponse(
+        id=comment.id,
+        issue_id=issue.id,
+        issue_slug=issue.slug,
+        issue_title=issue.title,
+        author_user_id=user_id,
+        author_display_name=display_name,
+        author_handle=handle,
+        author_avatar_url=getattr(author, "avatar_url", None),
+        author_role=role,
+        parent_comment_id=comment.parent_comment_id,
+        body=comment.body,
+        status=comment.status,
+        support_count=comment.support_count,
+        review_reason=comment.review_reason,
+        created_at=comment.created_at,
+        updated_at=comment.updated_at,
+    )
+
+
+def evidence_response(
+    *,
+    attachment: IssueRequestAttachment,
+    storage_signer: StorageSigner,
+) -> IssueEvidenceResponse:
+    try:
+        url = storage_signer.create_download_url(
+            storage_key=attachment.storage_key,
+            expires_in_seconds=900,
+        )
+    except StorageConfigurationError:
+        url = None
+    return IssueEvidenceResponse(
+        id=attachment.id,
+        attachment_type=attachment.attachment_type,
+        file_name=attachment.file_name,
+        content_type=attachment.content_type,
+        size_bytes=attachment.size_bytes,
+        support_count=attachment.support_count,
+        url=url,
+        created_at=attachment.created_at,
+    )

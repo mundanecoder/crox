@@ -9,13 +9,39 @@ HTTP_METHODS = frozenset({"get", "post", "put", "patch", "delete"})
 
 PUBLIC_ROUTES = frozenset(
     {
+        ("issues/router.py", "get_issue"),
+        ("issues/router.py", "list_issue_challenges"),
+        ("issues/router.py", "list_issue_comments"),
+        ("issues/router.py", "list_issues"),
         ("main.py", "health"),
+        ("news/router.py", "list_news"),
+        ("users/router.py", "get_public_profile"),
         ("webhooks/router.py", "handle_clerk_webhook"),
     }
 )
 
 AUTH_ONLY_ROUTES = frozenset(
     {
+        ("issue_requests/router.py", "create_issue_request_attachment"),
+        ("issue_requests/router.py", "create_issue_request_attachment_download_url"),
+        ("issue_requests/router.py", "create_issue_request_attachment_upload_url"),
+        ("issue_requests/router.py", "delete_issue_request"),
+        ("issues/router.py", "get_issue_engagement"),
+        ("issues/router.py", "create_issue_comment"),
+        ("issues/router.py", "create_issue_challenge"),
+        ("issues/router.py", "create_issue_help_application"),
+        ("issues/router.py", "support_issue_comment"),
+        ("issues/router.py", "support_issue_evidence"),
+        ("issue_requests/router.py", "get_issue_request"),
+        ("issue_requests/router.py", "list_issue_request_attachments"),
+        ("issues/router.py", "mark_issue_affected"),
+        ("issues/router.py", "unmark_issue_affected"),
+        ("issues/router.py", "unsupport_issue_comment"),
+        ("issues/router.py", "unsupport_issue_evidence"),
+        ("issues/router.py", "unwatch_issue"),
+        ("issue_requests/router.py", "update_issue_request"),
+        ("issues/router.py", "watch_issue"),
+        ("issue_requests/router.py", "upload_issue_request_attachment"),
         ("users/router.py", "complete_onboarding"),
         ("users/router.py", "get_me"),
     }
@@ -33,10 +59,17 @@ PERMISSION_ROUTES = frozenset(
         ("issue_requests/router.py", "list_issue_request_review_queue"),
         ("issue_requests/router.py", "list_issue_request_reviewers"),
         ("issue_requests/router.py", "list_my_issue_requests"),
+        ("issues/router.py", "list_issue_comment_review_queue"),
+        ("issues/router.py", "list_issue_challenge_review_queue"),
+        ("issues/router.py", "list_issue_help_application_review_queue"),
+        ("issues/router.py", "create_issue_help_assignment"),
+        ("issues/router.py", "review_issue_comment"),
+        ("issues/router.py", "review_issue_challenge"),
+        ("issues/router.py", "review_issue_help_application"),
         ("issue_requests/router.py", "review_issue_request"),
-        ("issues/router.py", "get_issue"),
-        ("issues/router.py", "list_issues"),
+        ("issue_requests/router.py", "review_issue_request_attachment"),
         ("moderation/router.py", "moderation_ping"),
+        ("news/router.py", "ingest_news"),
     }
 )
 

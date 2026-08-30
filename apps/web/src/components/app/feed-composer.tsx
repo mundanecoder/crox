@@ -1,35 +1,65 @@
 "use client";
 
-import { useAuth } from "@clerk/nextjs";
+import { useAuth, useUser } from "@clerk/nextjs";
 import { Icon } from "@iconify/react";
 import Link from "next/link";
-import { FormEvent, useState } from "react";
+import { type Dispatch, FormEvent, type SetStateAction, useState } from "react";
 
-import { IssueAttachmentControls } from "@/components/app/issue-attachment-controls";
+import {
+  IssueAttachmentControls,
+  type SelectedIssueAttachment,
+} from "@/components/app/issue-attachment-controls";
+import { IssueBylineChoice } from "@/components/app/issue-byline-choice";
 import {
   IssueLocationPicker,
   type IssueCoordinates,
 } from "@/components/app/issue-location-picker";
+import { IssueRequestPreviewCard } from "@/components/app/issue-request-preview-card";
+import { UserAvatar } from "@/components/app/user-avatar";
 import { Button } from "@/components/ui/button";
-import { createIssueRequest } from "@/lib/crox-issue-requests";
+import {
+  createIssueRequest,
+  uploadIssueRequestAttachment,
+  type IssueRequestAttachmentUploadProgress,
+} from "@/lib/crox-issue-requests";
+import {
+  issueScopeOptions,
+  issueTopicOptions,
+  normalizeCustomIssueTopic,
+} from "@/lib/issue-taxonomy";
+import { issueHelpOptions, toggleIssueHelpType } from "@/lib/issue-help";
 import { cn } from "@/lib/utils";
-
-const issueTypes = ["Floods", "Education", "Health", "Water", "Exams", "Governance", "Roads"];
-const scopes = ["Locality", "District", "State", "India-wide"];
 
 export function FeedComposer() {
   const { getToken } = useAuth();
-  const [selectedTopic, setSelectedTopic] = useState("Education");
+  const { user } = useUser();
+  const [selectedTopic, setSelectedTopic] = useState("education");
+  const [customTopic, setCustomTopic] = useState("");
   const [selectedScope, setSelectedScope] = useState("District");
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [location, setLocation] = useState("");
   const [coordinates, setCoordinates] = useState<IssueCoordinates | null>(null);
   const [evidenceNote, setEvidenceNote] = useState("");
+  const [showCreatorName, setShowCreatorName] = useState(false);
+  const [selectedHelpTypes, setSelectedHelpTypes] = useState<string[]>([]);
+  const [attachments, setAttachments] = useState<SelectedIssueAttachment[]>([]);
+  const [isExpanded, setIsExpanded] = useState(false);
   const [isMapOpen, setIsMapOpen] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submissionProgress, setSubmissionProgress] =
+    useState<IssueSubmissionProgress | null>(null);
+  const selectedTopicOption = issueTopicOptions.find(
+    (option) => option.value === selectedTopic,
+  );
+  const selectedScopeOption = issueScopeOptions.find(
+    (option) => option.label === selectedScope,
+  );
+  const imageEvidenceCount = attachments.filter((attachment) =>
+    attachment.file.type.startsWith("image/"),
+  ).length;
 
   async function submitRequest(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -57,28 +87,104 @@ export function FeedComposer() {
       return;
     }
 
+    const topicValue =
+      selectedTopic === "other"
+        ? normalizeCustomIssueTopic(customTopic)
+        : selectedTopic;
+
+    if (selectedTopic === "other" && topicValue.length < 2) {
+      setErrorMessage("Name the category for this issue.");
+      return;
+    }
+
+    if (imageEvidenceCount < 2) {
+      setErrorMessage("Add at least two issue photos before submitting.");
+      return;
+    }
+
+    const attachmentsToUpload = attachments;
     setIsSubmitting(true);
+    setSubmissionProgress({ phase: "creating" });
+    setAttachments((current) =>
+      current.map((attachment) => ({
+        ...attachment,
+        uploadError: undefined,
+        uploadPercent: 0,
+        uploadStatus: "queued",
+      })),
+    );
 
     try {
-      await createIssueRequest(
+      const createdRequest = await createIssueRequest(
         {
           title: title.trim(),
           description: description.trim(),
-          topic: selectedTopic.toLowerCase(),
+          topic: topicValue,
           scope: selectedScope,
           location: location.trim(),
           latitude: Number(coordinates.latitude.toFixed(6)),
           longitude: Number(coordinates.longitude.toFixed(6)),
           evidence_note: evidenceNote.trim(),
+          show_creator_name: showCreatorName,
+          requested_help_types: selectedHelpTypes,
         },
         getToken,
       );
+      if (attachmentsToUpload.length > 0) {
+        for (const [index, attachment] of attachmentsToUpload.entries()) {
+          setAttachmentUploadState(setAttachments, attachment.id, {
+            uploadPercent: 0,
+            uploadStatus: "uploading",
+          });
+          try {
+            await uploadIssueRequestAttachment(
+              createdRequest.id,
+              attachment.file,
+              getToken,
+              {
+                fileIndex: index + 1,
+                fileCount: attachmentsToUpload.length,
+                onProgress: (progress) => {
+                  setSubmissionProgress(progress);
+                  setAttachmentUploadState(setAttachments, attachment.id, {
+                    uploadPercent: progress.percent,
+                    uploadStatus:
+                      progress.phase === "saving" ? "saving" : "uploading",
+                  });
+                },
+              },
+            );
+            setAttachmentUploadState(setAttachments, attachment.id, {
+              uploadPercent: 100,
+              uploadStatus: "uploaded",
+            });
+          } catch (uploadError) {
+            setAttachmentUploadState(setAttachments, attachment.id, {
+              uploadError:
+                uploadError instanceof Error
+                  ? uploadError.message
+                  : "Upload failed.",
+              uploadStatus: "failed",
+            });
+            throw uploadError;
+          }
+        }
+      }
       setTitle("");
       setDescription("");
       setLocation("");
       setCoordinates(null);
       setEvidenceNote("");
-      setStatusMessage("Issue request submitted for review.");
+      setCustomTopic("");
+      setShowCreatorName(false);
+      setSelectedHelpTypes([]);
+      setAttachments([]);
+      setIsExpanded(false);
+      setStatusMessage(
+        attachmentsToUpload.length > 0
+          ? "Issue request and evidence files submitted for review."
+          : "Issue request submitted for review.",
+      );
     } catch (error) {
       setErrorMessage(
         error instanceof Error
@@ -87,74 +193,156 @@ export function FeedComposer() {
       );
     } finally {
       setIsSubmitting(false);
+      setSubmissionProgress(null);
     }
   }
 
   return (
     <section className="border-b border-border/35 bg-background px-4 py-4 dark:border-white/8">
+      {!isExpanded ? (
+        <div className="rounded-xl bg-muted/10 px-3 py-2.5 ring-1 ring-border/20 dark:ring-white/8 sm:px-4">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+              <UserAvatar
+                imageUrl={user?.imageUrl}
+                name={user?.fullName ?? user?.firstName ?? "Crox user"}
+                size="md"
+              />
+              <button
+                type="button"
+                onClick={() => setIsExpanded(true)}
+                className="min-h-10 min-w-0 flex-1 rounded-lg bg-background/70 px-3 text-left text-xs font-semibold text-muted-foreground ring-1 ring-border/20 transition hover:bg-background hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+              >
+                Report a public issue for moderator review
+              </button>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <Button
+                type="button"
+                size="sm"
+                className="h-8 rounded-lg bg-brand px-2.5 text-[11px] font-black text-primary-foreground hover:bg-brand/90"
+                onClick={() => setIsExpanded(true)}
+              >
+                <Icon icon="material-symbols:add-rounded" className="size-3.5" aria-hidden="true" />
+                Request
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-8 rounded-lg px-2.5 text-[11px] font-black text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                asChild
+              >
+                <Link href="/request-issue">Full page</Link>
+              </Button>
+            </div>
+          </div>
+          {statusMessage ? (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-brand/10 px-3 py-2 text-xs font-semibold text-brand">
+              <span>{statusMessage}</span>
+              <Link href="/requests" className="inline-flex items-center gap-1 rounded-lg px-2 py-1 hover:bg-brand/10">
+                Track it
+                <Icon icon="material-symbols:arrow-forward-rounded" className="size-3.5" aria-hidden="true" />
+              </Link>
+            </div>
+          ) : null}
+        </div>
+      ) : (
       <form
         onSubmit={submitRequest}
-        className="rounded-2xl bg-muted/14 p-3 ring-1 ring-border/25 dark:ring-white/8"
+        className="rounded-xl bg-muted/14 p-3 ring-1 ring-border/25 dark:ring-white/8 sm:p-4"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex min-w-0 items-center gap-2">
-            <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-brand text-primary-foreground">
-              <Icon icon="material-symbols:add-location-alt-rounded" className="size-4" aria-hidden="true" />
-            </span>
+            <UserAvatar
+              imageUrl={user?.imageUrl}
+              name={user?.fullName ?? user?.firstName ?? "Crox user"}
+              size="md"
+            />
             <div className="min-w-0">
               <p className="truncate text-sm font-semibold">Request a public issue</p>
               <p className="text-xs font-medium text-muted-foreground">
-                Add the basic facts here. Moderators can review it next.
+                Add the facts moderators need before it becomes a public room.
               </p>
             </div>
           </div>
           <Button
             type="submit"
             size="sm"
-            className="h-8 bg-brand px-3 text-[11px] text-primary-foreground hover:bg-brand/90"
+            className="h-9 bg-brand px-3 text-xs text-primary-foreground hover:bg-brand/90"
             disabled={isSubmitting}
           >
             <Icon icon="material-symbols:send-rounded" className="size-3.5" aria-hidden="true" />
-            {isSubmitting ? "Submitting" : "Submit"}
+            {submissionProgress
+              ? submissionProgressLabel(submissionProgress)
+              : isSubmitting
+                ? "Submitting"
+                : "Submit for review"}
           </Button>
         </div>
 
-        <div className="mt-3 grid gap-2">
-          <input
-            value={title}
-            onChange={(event) => setTitle(event.target.value)}
-            placeholder="Issue title"
-            className="h-11 w-full rounded-xl bg-background/78 px-3 text-sm font-semibold outline-none ring-1 ring-border/30 transition placeholder:text-muted-foreground focus:ring-brand"
-          />
-          <textarea
-            value={description}
-            onChange={(event) => setDescription(event.target.value)}
-            rows={3}
-            placeholder="What happened, who is affected, and what proof exists?"
-            className="w-full resize-none rounded-xl bg-background/78 px-3 py-2.5 text-sm leading-5 outline-none ring-1 ring-border/30 transition placeholder:text-muted-foreground focus:ring-brand"
-          />
+        {errorMessage ? (
+          <p className="mt-3 rounded-lg bg-destructive/10 px-3 py-2 text-xs font-semibold text-destructive">
+            {errorMessage}
+          </p>
+        ) : null}
+
+        <div className="mt-4 grid gap-3">
+          <label className="grid gap-1.5">
+            <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              Issue title
+            </span>
+            <input
+              value={title}
+              onChange={(event) => setTitle(event.target.value)}
+              placeholder="Example: Waterlogging outside Hatigaon market"
+              className="h-11 w-full rounded-lg bg-background/82 px-3 text-sm font-semibold outline-none ring-1 ring-border/30 transition placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-brand"
+            />
+          </label>
+          <label className="grid gap-1.5">
+            <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              Facts for review
+            </span>
+            <textarea
+              value={description}
+              onChange={(event) => setDescription(event.target.value)}
+              rows={3}
+              placeholder="What happened, who is affected, when it started, and what proof exists?"
+              className="w-full resize-none rounded-lg bg-background/82 px-3 py-2.5 text-sm leading-5 outline-none ring-1 ring-border/30 transition placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-brand"
+            />
+          </label>
         </div>
 
-        <div className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_9rem]">
-          <input
-            value={location}
-            onChange={(event) => setLocation(event.target.value)}
-            placeholder="Place name"
-            className="h-10 w-full rounded-xl bg-background/78 px-3 text-sm font-semibold outline-none ring-1 ring-border/30 transition placeholder:text-muted-foreground focus:ring-brand"
-          />
-          <button
-            type="button"
-            onClick={() => setIsMapOpen((current) => !current)}
-            className={cn(
-              "inline-flex h-10 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold ring-1 transition",
-              coordinates
-                ? "bg-brand/10 text-brand ring-brand/20"
-                : "bg-background/78 text-muted-foreground ring-border/30 hover:text-foreground",
-            )}
-          >
-            <Icon icon="material-symbols:location-on-rounded" className="size-3.5" aria-hidden="true" />
-            {coordinates ? "Pin set" : "Pick pin"}
-          </button>
+        <div className="mt-4 grid gap-3 sm:grid-cols-[minmax(0,1fr)_10rem]">
+          <label className="grid gap-1.5">
+            <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              Place
+            </span>
+            <input
+              value={location}
+              onChange={(event) => setLocation(event.target.value)}
+              placeholder="Neighbourhood, town, district"
+              className="h-10 w-full rounded-lg bg-background/82 px-3 text-sm font-semibold outline-none ring-1 ring-border/30 transition placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-brand"
+            />
+          </label>
+          <div className="grid gap-1.5">
+            <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              Map pin
+            </span>
+            <button
+              type="button"
+              onClick={() => setIsMapOpen((current) => !current)}
+              className={cn(
+                "inline-flex h-10 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-bold ring-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand",
+                coordinates
+                  ? "bg-brand/10 text-brand ring-brand/20"
+                  : "bg-background/82 text-muted-foreground ring-border/30 hover:text-foreground",
+              )}
+            >
+              <Icon icon="material-symbols:location-on-rounded" className="size-3.5" aria-hidden="true" />
+              {coordinates ? "Pin set" : "Pick pin"}
+            </button>
+          </div>
         </div>
 
         {isMapOpen ? (
@@ -166,51 +354,176 @@ export function FeedComposer() {
           />
         ) : null}
 
-        <div className="mt-3 flex gap-1.5 overflow-x-auto pb-1">
-          {issueTypes.map((topic) => (
-            <button
-              key={topic}
-              type="button"
-              onClick={() => setSelectedTopic(topic)}
-              className={cn(
-                "shrink-0 rounded-full px-3 py-1.5 text-[11px] font-bold ring-1 transition",
-                selectedTopic === topic
-                  ? "bg-brand text-primary-foreground ring-brand"
-                  : "bg-background/72 text-muted-foreground ring-border/20 hover:text-foreground dark:ring-white/8",
-              )}
-            >
-              {topic}
-            </button>
-          ))}
+        {coordinates ? (
+          <p className="mt-2 text-xs font-medium text-muted-foreground">
+            Pin: {coordinates.latitude.toFixed(5)}, {coordinates.longitude.toFixed(5)}
+          </p>
+        ) : null}
+
+        <div className="mt-4 grid gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              Category
+            </span>
+            <span className="text-[11px] font-medium text-muted-foreground">
+              Use Other if it does not fit.
+            </span>
+          </div>
+          <select
+            value={selectedTopic}
+            onChange={(event) => setSelectedTopic(event.target.value)}
+            className="h-10 w-full rounded-lg bg-background/82 px-3 text-xs font-semibold outline-none ring-1 ring-border/30 transition focus-visible:ring-2 focus-visible:ring-brand"
+          >
+            {issueTopicOptions.map((topic) => (
+              <option key={topic.value} value={topic.value}>
+                {topic.label}
+              </option>
+            ))}
+          </select>
+          <span className="text-[11px] leading-4 text-muted-foreground">
+            {selectedTopicOption?.hint}
+          </span>
         </div>
 
-        <div className="mt-3 grid gap-2 sm:grid-cols-[9rem_minmax(0,1fr)]">
+        {selectedTopic === "other" ? (
+          <label className="mt-3 grid gap-1.5">
+            <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              Category name
+            </span>
+            <input
+              value={customTopic}
+              onChange={(event) => setCustomTopic(event.target.value)}
+              placeholder="Example: electricity, housing, public transport"
+              className="h-10 w-full rounded-lg bg-background/82 px-3 text-sm font-semibold outline-none ring-1 ring-border/30 transition placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-brand"
+            />
+          </label>
+        ) : null}
+
+        <div className="mt-4 grid gap-2">
+          <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+            Scope
+          </span>
           <select
             value={selectedScope}
             onChange={(event) => setSelectedScope(event.target.value)}
-            className="h-10 rounded-xl bg-background/78 px-3 text-xs font-bold outline-none ring-1 ring-border/30 focus:ring-brand"
+            className="h-10 w-full rounded-lg bg-background/82 px-3 text-xs font-semibold outline-none ring-1 ring-border/30 transition focus-visible:ring-2 focus-visible:ring-brand"
           >
-            {scopes.map((scope) => (
-              <option key={scope}>{scope}</option>
+            {issueScopeOptions.map((scope) => (
+              <option key={scope.label} value={scope.label}>
+                {scope.label}
+              </option>
             ))}
           </select>
-          <input
-            value={evidenceNote}
-            onChange={(event) => setEvidenceNote(event.target.value)}
-            placeholder="Evidence note or source link"
-            className="h-10 w-full rounded-xl bg-background/78 px-3 text-sm font-semibold outline-none ring-1 ring-border/30 transition placeholder:text-muted-foreground focus:ring-brand"
+          <span className="text-[11px] leading-4 text-muted-foreground">
+            {selectedScopeOption?.hint}
+          </span>
+        </div>
+
+        <div className="mt-4 grid gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              Help needed
+            </span>
+            <span className="text-[11px] font-medium text-muted-foreground">
+              Reviewed before public.
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {issueHelpOptions.slice(0, 5).map((option) => {
+              const isSelected = selectedHelpTypes.includes(option.value);
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  onClick={() =>
+                    setSelectedHelpTypes((current) =>
+                      toggleIssueHelpType(current, option.value),
+                    )
+                  }
+                  className={cn(
+                    "rounded-lg px-2.5 py-1.5 text-xs font-bold ring-1 transition",
+                    isSelected
+                      ? "bg-brand text-primary-foreground ring-brand"
+                      : "bg-background/70 text-muted-foreground ring-border/25 hover:text-foreground",
+                  )}
+                >
+                  {option.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="mt-4 grid gap-1.5">
+          <label className="grid gap-1.5">
+            <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              Evidence note or source link
+            </span>
+            <input
+              value={evidenceNote}
+              onChange={(event) => setEvidenceNote(event.target.value)}
+              placeholder="Photo details, document name, news link, RTI, order, or public source"
+              className="h-10 w-full rounded-lg bg-background/82 px-3 text-sm font-semibold outline-none ring-1 ring-border/30 transition placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-brand"
+            />
+          </label>
+        </div>
+
+        <IssueAttachmentControls
+          compact
+          disabled={isSubmitting}
+          files={attachments}
+          onFilesChange={setAttachments}
+        />
+        {submissionProgress ? (
+          <p className="mt-2 rounded-lg bg-brand/10 px-3 py-2 text-xs font-semibold text-brand">
+            {submissionProgressDetail(submissionProgress)}
+          </p>
+        ) : null}
+        <p
+          className={cn(
+            "mt-2 text-xs font-semibold",
+            imageEvidenceCount >= 2 ? "text-brand" : "text-muted-foreground",
+          )}
+        >
+          {imageEvidenceCount}/2 required issue photos added.
+        </p>
+
+        <div className="mt-4">
+          <IssueBylineChoice
+            showCreatorName={showCreatorName}
+            userName={user?.fullName ?? user?.firstName ?? "your name"}
+            onChange={setShowCreatorName}
           />
         </div>
 
-        <IssueAttachmentControls compact />
+        <div className="mt-4 grid gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              Public preview
+            </span>
+            <span className="text-[11px] font-medium text-muted-foreground">
+              Shown only after moderator approval.
+            </span>
+          </div>
+          <IssueRequestPreviewCard
+            attachments={attachments}
+            creatorImageUrl={user?.imageUrl}
+            creatorName={user?.fullName ?? user?.firstName ?? "Crox user"}
+            description={description}
+            location={location}
+            scope={selectedScope}
+            showCreatorName={showCreatorName}
+            title={title}
+            topicLabel={
+              selectedTopic === "other"
+                ? customTopic.trim() || "Custom category"
+                : selectedTopicOption?.label ?? selectedTopic
+            }
+          />
+        </div>
 
-        {errorMessage ? (
-          <p className="mt-3 rounded-xl bg-destructive/10 px-3 py-2 text-xs font-semibold text-destructive">
-            {errorMessage}
-          </p>
-        ) : null}
         {statusMessage ? (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-brand/10 px-3 py-2 text-xs font-semibold text-brand">
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-brand/10 px-3 py-2 text-xs font-semibold text-brand">
             <span>{statusMessage}</span>
             <Link href="/requests" className="inline-flex items-center gap-1 rounded-lg px-2 py-1 hover:bg-brand/10">
               Track it
@@ -220,6 +533,16 @@ export function FeedComposer() {
         ) : null}
 
         <div className="mt-3 flex justify-end">
+          <button
+            type="button"
+            onClick={() => {
+              setIsExpanded(false);
+              setErrorMessage(null);
+            }}
+            className="mr-auto inline-flex items-center gap-1.5 text-xs font-bold text-muted-foreground transition hover:text-foreground"
+          >
+            Keep compact
+          </button>
           <Link
             href="/request-issue"
             className="inline-flex items-center gap-1.5 text-xs font-bold text-muted-foreground transition hover:text-brand"
@@ -229,6 +552,43 @@ export function FeedComposer() {
           </Link>
         </div>
       </form>
+      )}
     </section>
   );
+}
+
+type IssueSubmissionProgress =
+  | { phase: "creating" }
+  | IssueRequestAttachmentUploadProgress;
+
+function setAttachmentUploadState(
+  setAttachments: Dispatch<SetStateAction<SelectedIssueAttachment[]>>,
+  attachmentId: string,
+  updates: Partial<SelectedIssueAttachment>,
+) {
+  setAttachments((current) =>
+    current.map((attachment) =>
+      attachment.id === attachmentId ? { ...attachment, ...updates } : attachment,
+    ),
+  );
+}
+
+function submissionProgressLabel(progress: IssueSubmissionProgress) {
+  if (progress.phase === "creating") return "Creating request";
+  return `Uploading ${progress.fileIndex}/${progress.fileCount}`;
+}
+
+function submissionProgressDetail(progress: IssueSubmissionProgress) {
+  if (progress.phase === "creating") {
+    return "Creating the request before evidence files are attached.";
+  }
+
+  const phaseLabel =
+    progress.phase === "fallback"
+      ? "Uploading through backend fallback"
+      : progress.phase === "saving"
+        ? "Saving evidence record"
+        : "Uploading evidence";
+
+  return `${phaseLabel}: ${progress.fileName} (${progress.percent}%)`;
 }

@@ -6,9 +6,10 @@ import { useEffect, useMemo, useState } from "react";
 
 import { IndiaIssueMap } from "@/components/app/india-issue-map";
 import { IssueCard } from "@/components/app/issue-card";
+import { RoomCardSkeleton } from "@/components/app/loading-skeletons";
 import { Button } from "@/components/ui/button";
-import { issueRooms, mapRegions, type IssueRoom, type IssueStatus } from "@/lib/crox-data";
-import { listIssues, type Issue } from "@/lib/crox-issues";
+import { mapRegions } from "@/lib/crox-data";
+import { issueToRoom, listIssues, type Issue } from "@/lib/crox-issues";
 
 export function MapPageClient() {
   const { getToken } = useAuth();
@@ -41,15 +42,9 @@ export function MapPageClient() {
   }, []);
 
   const visibleIssues = useMemo(() => {
-    const dynamicRooms = publishedIssues
+    return publishedIssues
       .filter((issue) => issue.latitude !== null && issue.longitude !== null)
       .map(issueToRoom);
-    const dynamicSlugs = new Set(dynamicRooms.map((issue) => issue.slug));
-
-    return [
-      ...dynamicRooms,
-      ...issueRooms.filter((issue) => !dynamicSlugs.has(issue.slug)),
-    ];
   }, [publishedIssues]);
 
   return (
@@ -91,6 +86,12 @@ export function MapPageClient() {
             <h2 className="text-sm font-bold">Regional signal</h2>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
+            {mapRegions.length === 0 ? (
+              <div className="rounded-2xl bg-background/64 p-4 text-sm text-muted-foreground ring-1 ring-border/20 sm:col-span-2 dark:ring-white/8">
+                Regional signals will appear after issue rooms with location data are approved.
+              </div>
+            ) : null}
+
             {mapRegions.map((region) => (
               <div key={region.name} className="rounded-2xl bg-background/64 p-4 ring-1 ring-border/20 dark:ring-white/8">
                 <p className="text-sm font-bold">{region.name}</p>
@@ -113,70 +114,20 @@ export function MapPageClient() {
           {visibleIssues.map((issue) => (
             <IssueCard key={issue.slug} issue={issue} compact />
           ))}
+          {isLoading ? (
+            <div className="space-y-1">
+              {Array.from({ length: 3 }).map((_, index) => (
+                <RoomCardSkeleton key={index} />
+              ))}
+            </div>
+          ) : null}
+          {!isLoading && visibleIssues.length === 0 ? (
+            <div className="px-4 py-8 text-sm text-muted-foreground">
+              No approved issue rooms have map coordinates yet.
+            </div>
+          ) : null}
         </section>
       </div>
     </>
   );
-}
-
-function issueToRoom(issue: Issue): IssueRoom {
-  const status = mapIssueStatus(issue.status);
-
-  return {
-    slug: issue.slug,
-    title: issue.title,
-    topic: toTitleCase(issue.topic),
-    status,
-    scope: issue.scope,
-    location: issue.location,
-    coordinates:
-      issue.latitude !== null && issue.longitude !== null
-        ? `${issue.latitude.toFixed(5)}, ${issue.longitude.toFixed(5)}`
-        : "Location pending",
-    lngLat: [issue.longitude ?? 82.8, issue.latitude ?? 22.8],
-    summary: issue.description,
-    createdBy: "Crox user",
-    createdByHandle: "profile",
-    creatorRole: "Issue requester",
-    createdAt: formatDate(issue.created_at),
-    evidence: issue.evidence_note ? 1 : 0,
-    discussion: 0,
-    affected: "New",
-    supporters: "0",
-    needs: ["Evidence review", "Local verification", "Moderator updates"],
-    accountable: [],
-    progress: ["Issue approved", "Room opened", "Evidence review started"],
-    experts: [],
-    evidenceItems: issue.evidence_note
-      ? [
-          {
-            label: "Initial evidence note",
-            detail: issue.evidence_note,
-            status: "Under review",
-          },
-        ]
-      : [],
-  };
-}
-
-function mapIssueStatus(status: Issue["status"]): IssueStatus {
-  if (status === "resolved") return "Action planned";
-  if (status === "archived") return "Moderator review";
-  return "Evidence gathering";
-}
-
-function toTitleCase(value: string) {
-  return value
-    .split(/[\s_-]+/)
-    .filter(Boolean)
-    .map((part) => `${part.charAt(0).toUpperCase()}${part.slice(1)}`)
-    .join(" ");
-}
-
-function formatDate(value: string) {
-  return new Intl.DateTimeFormat("en-IN", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  }).format(new Date(value));
 }
