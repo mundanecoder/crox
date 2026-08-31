@@ -1,8 +1,14 @@
 type GetClerkToken = () => Promise<string | null>;
 
-const API_ORIGIN = process.env.NEXT_PUBLIC_CROX_API_URL ?? "http://127.0.0.1:8000";
+const API_ORIGIN =
+  process.env.NEXT_PUBLIC_CROX_API_URL ??
+  (process.env.NODE_ENV === "development" ? "http://127.0.0.1:8000" : "");
 
 export function croxApiUrl(path: string) {
+  if (!API_ORIGIN) {
+    throw new Error("NEXT_PUBLIC_CROX_API_URL is required outside development.");
+  }
+
   return new URL(path, API_ORIGIN).toString();
 }
 
