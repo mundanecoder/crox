@@ -142,48 +142,56 @@
   --brand: #115e59;
   --brand-foreground: #5eead4;
   --primary: #115e59;
+  --primary-foreground: oklch(0.985 0 0);
 }
 
 [data-brand="red"] {
   --brand: oklch(63.7% 0.237 25.331);
   --brand-foreground: oklch(70.4% 0.191 22.216);
   --primary: oklch(63.7% 0.237 25.331);
+  --primary-foreground: oklch(0.985 0 0);
 }
 
 [data-brand="violet"] {
   --brand: oklch(62.7% 0.265 303.9);
   --brand-foreground: oklch(71.4% 0.203 305.504);
   --primary: oklch(62.7% 0.265 303.9);
+  --primary-foreground: oklch(0.985 0 0);
 }
 
 [data-brand="zinc"] {
   --brand: oklch(55.2% 0.016 285.938);
   --brand-foreground: oklch(70.5% 0.015 286.067);
   --primary: oklch(55.2% 0.016 285.938);
+  --primary-foreground: oklch(0.985 0 0);
 }
 
 [data-brand="sky"] {
   --brand: oklch(68.5% 0.169 237.323);
   --brand-foreground: oklch(74.6% 0.16 232.661);
   --primary: oklch(68.5% 0.169 237.323);
+  --primary-foreground: oklch(0.985 0 0);
 }
 
 [data-brand="purple"] {
   --brand: oklch(62.7% 0.265 303.9);
   --brand-foreground: oklch(82.8% 0.189 84.429);
   --primary: oklch(62.7% 0.265 303.9);
+  --primary-foreground: oklch(0.985 0 0);
 }
 
 [data-brand="emerald"] {
   --brand: oklch(69.6% 0.17 162.48);
   --brand-foreground: oklch(76.5% 0.177 163.223);
   --primary: oklch(69.6% 0.17 162.48);
+  --primary-foreground: oklch(0.985 0 0);
 }
 
 [data-brand="cyan"] {
   --brand: oklch(71.5% 0.143 215.221);
   --brand-foreground: oklch(78.9% 0.154 211.53);
   --primary: oklch(71.5% 0.143 215.221);
+  --primary-foreground: oklch(0.985 0 0);
 }
 
 [data-radius="none"] {

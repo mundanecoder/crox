@@ -1,5 +1,6 @@
 import { ArrowRightIcon } from "lucide-react";
 import { Icon } from "@iconify/react";
+import Link from "next/link";
 
 import { siteConfig } from "@/config/site";
 
@@ -74,10 +75,10 @@ export default function CTA() {
 
         <div className="flex flex-col items-center gap-3 text-center">
           <Button size="lg" asChild>
-            <a href={siteConfig.getStartedUrl}>
+            <Link href={siteConfig.getStartedUrl}>
               Request early access
               <ArrowRightIcon className="size-4" aria-hidden="true" />
-            </a>
+            </Link>
           </Button>
           <p className="text-xs font-medium text-muted-foreground">
             Start with one real issue. Build pressure with facts.

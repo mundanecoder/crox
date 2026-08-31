@@ -1,7 +1,7 @@
 export const siteConfig = {
   name: "Crox",
   url: "/",
-  getStartedUrl: "#get-started",
+  getStartedUrl: "/sign-up",
   links: {
     github: "#",
   },
