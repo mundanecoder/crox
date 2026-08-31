@@ -53,9 +53,41 @@ export type Issue = {
   activity_items: PublicIssueActivity[];
   watcher_count: number;
   affected_count: number;
+  signal_window_ends_at: string | null;
   status: "open" | "resolved" | "archived";
   created_at: string;
   updated_at: string;
+};
+
+export type IssueSignalType =
+  | "accurate"
+  | "saw_locally"
+  | "wrong_location"
+  | "needs_more_evidence"
+  | "might_be_false"
+  | "duplicate"
+  | "sensitive_or_private";
+
+export type IssueSignal = {
+  id: string;
+  issue_id: string;
+  issue_slug: string;
+  signal_type: IssueSignalType;
+  message: string | null;
+  user_id: string;
+  user_display_name: string;
+  user_handle: string | null;
+  user_avatar_url: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type IssueSignalSummary = {
+  window_ends_at: string;
+  is_window_open: boolean;
+  my_signal: IssueSignal | null;
+  counts: Record<IssueSignalType, number>;
+  recent_signals: IssueSignal[];
 };
 
 export type PublicIssueActivity = {
@@ -282,6 +314,40 @@ export async function getIssueEngagement(slug: string, getToken: GetToken) {
   }
 
   return (await response.json()) as IssueEngagement;
+}
+
+export async function getIssueSignals(slug: string, getToken: GetToken) {
+  const response = await croxApiFetch(`/api/v1/issues/${slug}/signals`, {
+    getToken,
+  });
+
+  if (!response.ok) {
+    throw new Error(
+      await croxApiErrorMessage(response, "Community signals could not be loaded."),
+    );
+  }
+
+  return (await response.json()) as IssueSignalSummary;
+}
+
+export async function createIssueSignal(
+  slug: string,
+  payload: { signal_type: IssueSignalType; message?: string | null },
+  getToken: GetToken,
+) {
+  const response = await croxApiFetch(`/api/v1/issues/${slug}/signals`, {
+    method: "POST",
+    getToken,
+    body: JSON.stringify(payload),
+  });
+
+  if (!response.ok) {
+    throw new Error(
+      await croxApiErrorMessage(response, "Community signal could not be saved."),
+    );
+  }
+
+  return (await response.json()) as IssueSignal;
 }
 
 export async function createIssueComment(

@@ -48,6 +48,32 @@ class IssueHelpAssignmentStatus(StrEnum):
     REMOVED = "removed"
 
 
+class IssueSignalType(StrEnum):
+    ACCURATE = "accurate"
+    SAW_LOCALLY = "saw_locally"
+    WRONG_LOCATION = "wrong_location"
+    NEEDS_MORE_EVIDENCE = "needs_more_evidence"
+    MIGHT_BE_FALSE = "might_be_false"
+    DUPLICATE = "duplicate"
+    SENSITIVE_OR_PRIVATE = "sensitive_or_private"
+
+
+class IssueVideoUpdateStatus(StrEnum):
+    SUBMITTED = "submitted"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    HIDDEN = "hidden"
+
+
+class IssueVideoUpdateReportReason(StrEnum):
+    FALSE_OR_MISLEADING = "false_or_misleading"
+    WRONG_ISSUE = "wrong_issue"
+    SENSITIVE_OR_PRIVATE = "sensitive_or_private"
+    HARASSMENT_OR_ABUSE = "harassment_or_abuse"
+    SPAM = "spam"
+    OTHER = "other"
+
+
 class Issue(Base):
     __tablename__ = "issues"
 
@@ -83,6 +109,9 @@ class Issue(Base):
     )
     watcher_count: Mapped[int] = mapped_column(Integer, default=0)
     affected_count: Mapped[int] = mapped_column(Integer, default=0)
+    signal_window_ends_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
     status: Mapped[IssueStatus] = mapped_column(
         String(40), default=IssueStatus.OPEN.value, index=True
     )
@@ -129,6 +158,96 @@ class IssueRoomAffectedMarker(Base):
     user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id"), index=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True
+    )
+
+
+class IssueSignal(Base):
+    __tablename__ = "issue_signals"
+    __table_args__ = (
+        UniqueConstraint("issue_id", "user_id", name="uq_issue_signals_issue_user"),
+    )
+
+    id: Mapped[str] = mapped_column(
+        String, primary_key=True, default=lambda: str(uuid4())
+    )
+    issue_id: Mapped[str] = mapped_column(String, ForeignKey("issues.id"), index=True)
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id"), index=True)
+    signal_type: Mapped[IssueSignalType] = mapped_column(String(80), index=True)
+    message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+        onupdate=lambda: datetime.now(UTC),
+    )
+
+
+class IssueVideoUpdate(Base):
+    __tablename__ = "issue_video_updates"
+
+    id: Mapped[str] = mapped_column(
+        String, primary_key=True, default=lambda: str(uuid4())
+    )
+    issue_id: Mapped[str] = mapped_column(String, ForeignKey("issues.id"), index=True)
+    creator_user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id"), index=True)
+    title: Mapped[str] = mapped_column(String(160))
+    caption: Mapped[str] = mapped_column(Text, default="")
+    video_storage_key: Mapped[str] = mapped_column(String(512), index=True)
+    video_file_name: Mapped[str] = mapped_column(String(255))
+    video_content_type: Mapped[str] = mapped_column(String(160))
+    video_size_bytes: Mapped[int] = mapped_column(Integer)
+    video_width: Mapped[int] = mapped_column(Integer)
+    video_height: Mapped[int] = mapped_column(Integer)
+    status: Mapped[IssueVideoUpdateStatus] = mapped_column(
+        String(40), default=IssueVideoUpdateStatus.SUBMITTED.value, index=True
+    )
+    reviewed_by_user_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("users.id"), nullable=True, index=True
+    )
+    review_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+        onupdate=lambda: datetime.now(UTC),
+    )
+
+
+class IssueVideoUpdateReport(Base):
+    __tablename__ = "issue_video_update_reports"
+    __table_args__ = (
+        UniqueConstraint(
+            "video_update_id",
+            "reporter_user_id",
+            name="uq_issue_video_update_reports_update_reporter",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(
+        String, primary_key=True, default=lambda: str(uuid4())
+    )
+    video_update_id: Mapped[str] = mapped_column(
+        String, ForeignKey("issue_video_updates.id"), index=True
+    )
+    reporter_user_id: Mapped[str] = mapped_column(
+        String, ForeignKey("users.id"), index=True
+    )
+    reason: Mapped[IssueVideoUpdateReportReason] = mapped_column(String(80), index=True)
+    message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+        onupdate=lambda: datetime.now(UTC),
     )
 
 

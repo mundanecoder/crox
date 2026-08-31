@@ -8,7 +8,13 @@ from crox.core.config import Settings
 from crox.core.database import get_db
 from crox.core.rate_limit import RateLimiter
 from crox.issue_requests.models import IssueRequestAttachment
-from crox.issues.models import Issue, IssueStatus
+from crox.issues.models import (
+    Issue,
+    IssueSignal,
+    IssueStatus,
+    IssueVideoUpdate,
+    IssueVideoUpdateReport,
+)
 from crox.issues.schemas import (
     IssueActivityResponse,
     IssueChallengeCreate,
@@ -29,11 +35,20 @@ from crox.issues.schemas import (
     IssueHelpAssignmentResponse,
     IssuePageResponse,
     IssueResponse,
+    IssueSignalCreate,
+    IssueSignalResponse,
+    IssueSignalSummaryResponse,
     IssueStatusUpdate,
+    IssueVideoUpdateCreate,
+    IssueVideoUpdatePageResponse,
+    IssueVideoUpdateReportResponse,
+    IssueVideoUpdateResponse,
+    IssueVideoUpdateUploadCreate,
+    IssueVideoUpdateUploadResponse,
 )
 from crox.issues.service import IssueService
 from crox.storage import StorageConfigurationError, StorageSigner
-from crox.users.models import User
+from crox.users.models import ProfileVisibility, User
 
 router = APIRouter(prefix="/issues", tags=["issues"])
 
@@ -520,6 +535,131 @@ def get_issue_engagement(
     return IssueService(db).get_engagement_for_actor(slug=slug, actor=actor)
 
 
+@router.get("/{slug}/signals", response_model=IssueSignalSummaryResponse)
+def get_issue_signals(
+    slug: str,
+    actor: ActorContext = Depends(get_actor_context),
+    db: Session = Depends(get_db),
+) -> IssueSignalSummaryResponse:
+    summary = IssueService(db).get_signals_for_actor(slug=slug, actor=actor)
+    issue = summary["issue"]
+    return IssueSignalSummaryResponse(
+        window_ends_at=summary["window_ends_at"],
+        is_window_open=summary["is_window_open"],
+        my_signal=signal_response(
+            signal=summary["my_signal"],
+            issue=issue,
+            user_id=actor.user_id,
+            user_display_name="You",
+        )
+        if summary["my_signal"] is not None
+        else None,
+        counts=summary["counts"],
+        recent_signals=[
+            signal_response(signal=signal, issue=issue, user=user)
+            for signal, user in summary["recent_signals"]
+        ],
+    )
+
+
+@router.post(
+    "/{slug}/signals",
+    response_model=IssueSignalResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_issue_signal(
+    slug: str,
+    payload: IssueSignalCreate,
+    actor: ActorContext = Depends(get_actor_context),
+    db: Session = Depends(get_db),
+) -> IssueSignalResponse:
+    issue_service = IssueService(db)
+    signal = issue_service.create_signal_for_actor(
+        slug=slug,
+        actor=actor,
+        payload=payload,
+    )
+    issue = issue_service.get_by_slug(slug)
+    return signal_response(
+        signal=signal,
+        issue=issue,
+        user_id=actor.user_id,
+        user_display_name="You",
+    )
+
+
+@router.get("/{slug}/video-updates", response_model=list[IssueVideoUpdateResponse])
+def list_issue_video_updates(
+    slug: str,
+    db: Session = Depends(get_db),
+    storage_signer: StorageSigner = Depends(get_storage_signer),
+) -> list[IssueVideoUpdateResponse]:
+    issue, rows = IssueService(db).list_approved_video_updates_for_issue(slug=slug)
+    return [
+        video_update_response(
+            video_update=video_update,
+            issue=issue,
+            creator=creator,
+            storage_signer=storage_signer,
+        )
+        for video_update, creator in rows
+    ]
+
+
+@router.post(
+    "/{slug}/video-updates/upload-url",
+    response_model=IssueVideoUpdateUploadResponse,
+)
+def create_issue_video_update_upload_url(
+    slug: str,
+    payload: IssueVideoUpdateUploadCreate,
+    actor: ActorContext = Depends(get_actor_context),
+    db: Session = Depends(get_db),
+    storage_signer: StorageSigner = Depends(get_storage_signer),
+) -> IssueVideoUpdateUploadResponse:
+    presigned, storage_key = IssueService(db).create_video_update_upload_url(
+        slug=slug,
+        actor=actor,
+        payload=payload,
+        storage_signer=storage_signer,
+    )
+    return IssueVideoUpdateUploadResponse(
+        upload_url=presigned.upload_url,
+        method=presigned.method,
+        headers=presigned.headers,
+        storage_key=storage_key,
+        expires_in_seconds=presigned.expires_in_seconds,
+    )
+
+
+@router.post(
+    "/{slug}/video-updates",
+    response_model=IssueVideoUpdateResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_issue_video_update(
+    slug: str,
+    payload: IssueVideoUpdateCreate,
+    actor: ActorContext = Depends(get_actor_context),
+    db: Session = Depends(get_db),
+    storage_signer: StorageSigner = Depends(get_storage_signer),
+) -> IssueVideoUpdateResponse:
+    issue_service = IssueService(db)
+    video_update = issue_service.create_video_update_for_actor(
+        slug=slug,
+        actor=actor,
+        payload=payload,
+    )
+    issue = issue_service.get_by_slug(slug)
+    return video_update_response(
+        video_update=video_update,
+        issue=issue,
+        creator_user_id=actor.user_id,
+        creator_display_name="You",
+        storage_signer=storage_signer,
+    )
+
+
 @router.post("/{slug}/watch", response_model=IssueResponse)
 def watch_issue(
     slug: str,
@@ -784,6 +924,147 @@ def comment_response(
         review_reason=comment.review_reason,
         created_at=comment.created_at,
         updated_at=comment.updated_at,
+    )
+
+
+def signal_response(
+    *,
+    signal: IssueSignal,
+    issue: Issue,
+    user: User | None = None,
+    user_id: str | None = None,
+    user_display_name: str | None = None,
+) -> IssueSignalResponse:
+    signal_user_id = user_id or getattr(user, "id", signal.user_id)
+    user_is_public = (
+        user is not None
+        and getattr(user, "profile_visibility", ProfileVisibility.PUBLIC)
+        == ProfileVisibility.PUBLIC
+    )
+    handle = getattr(user, "username", None) or f"user-{signal_user_id[:8]}"
+    return IssueSignalResponse(
+        id=signal.id,
+        issue_id=issue.id,
+        issue_slug=issue.slug,
+        signal_type=signal.signal_type,
+        message=signal.message,
+        user_id=signal_user_id,
+        user_display_name=(
+            user_display_name
+            or (
+                user.display_name
+                or user.username
+                or "Crox user"
+                if user_is_public and user is not None
+                else "Crox user"
+            )
+        ),
+        user_handle=handle if user_is_public else None,
+        user_avatar_url=getattr(user, "avatar_url", None) if user_is_public else None,
+        created_at=signal.created_at,
+        updated_at=signal.updated_at,
+    )
+
+
+def video_update_response(
+    *,
+    video_update: IssueVideoUpdate,
+    issue: Issue,
+    creator: User | None = None,
+    creator_user_id: str | None = None,
+    creator_display_name: str | None = None,
+    storage_signer: StorageSigner,
+    report_count: int = 0,
+) -> IssueVideoUpdateResponse:
+    user_id = creator_user_id or getattr(
+        creator,
+        "id",
+        video_update.creator_user_id,
+    )
+    creator_is_public = (
+        creator is not None
+        and getattr(creator, "profile_visibility", ProfileVisibility.PUBLIC)
+        == ProfileVisibility.PUBLIC
+    )
+    try:
+        video_url = storage_signer.create_download_url(
+            storage_key=video_update.video_storage_key,
+            expires_in_seconds=900,
+        )
+    except StorageConfigurationError:
+        video_url = None
+    return IssueVideoUpdateResponse(
+        id=video_update.id,
+        issue_id=issue.id,
+        issue_slug=issue.slug,
+        issue_title=issue.title,
+        issue_location=issue.location,
+        issue_topic=issue.topic,
+        creator_user_id=user_id,
+        creator_display_name=(
+            creator_display_name
+            or (
+                creator.display_name
+                or creator.username
+                or "Crox user"
+                if creator_is_public and creator is not None
+                else "Crox user"
+            )
+        ),
+        creator_handle=(
+            (getattr(creator, "username", None) or f"user-{user_id[:8]}")
+            if creator_is_public
+            else None
+        ),
+        creator_avatar_url=(
+            getattr(creator, "avatar_url", None) if creator_is_public else None
+        ),
+        title=video_update.title,
+        caption=video_update.caption,
+        video_file_name=video_update.video_file_name,
+        video_content_type=video_update.video_content_type,
+        video_size_bytes=video_update.video_size_bytes,
+        video_width=video_update.video_width,
+        video_height=video_update.video_height,
+        video_url=video_url,
+        status=video_update.status,
+        review_reason=video_update.review_reason,
+        report_count=report_count,
+        created_at=video_update.created_at,
+        updated_at=video_update.updated_at,
+    )
+
+
+def video_update_report_response(
+    *,
+    report: IssueVideoUpdateReport,
+    video_update: IssueVideoUpdate,
+    issue: Issue,
+    reporter: User | None,
+) -> IssueVideoUpdateReportResponse:
+    reporter_is_public = (
+        reporter is not None
+        and getattr(reporter, "profile_visibility", ProfileVisibility.PUBLIC)
+        == ProfileVisibility.PUBLIC
+    )
+    return IssueVideoUpdateReportResponse(
+        id=report.id,
+        video_update_id=video_update.id,
+        issue_id=issue.id,
+        issue_slug=issue.slug,
+        issue_title=issue.title,
+        reporter_user_id=report.reporter_user_id,
+        reporter_display_name=(
+            reporter.display_name
+            or reporter.username
+            or "Crox user"
+            if reporter_is_public and reporter is not None
+            else "Crox user"
+        ),
+        reason=report.reason,
+        message=report.message,
+        created_at=report.created_at,
+        updated_at=report.updated_at,
     )
 
 

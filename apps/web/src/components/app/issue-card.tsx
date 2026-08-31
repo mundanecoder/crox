@@ -3,6 +3,7 @@ import {
   BadgeCheck,
   MapPin,
 } from "lucide-react";
+import { Icon } from "@iconify/react";
 import Link from "next/link";
 
 import { FeedIssueActions } from "@/components/app/feed-issue-actions";
@@ -15,7 +16,7 @@ import type { IssueRoom } from "@/lib/crox-data";
 import { topicIcons } from "@/lib/crox-data";
 
 export function IssueCard({ issue, compact = false }: { issue: IssueRoom; compact?: boolean }) {
-  const Icon = topicIcons[issue.topic] ?? BadgeCheck;
+  const TopicIcon = topicIcons[issue.topic] ?? BadgeCheck;
   const comments = issue.comments ?? [];
 
   return (
@@ -30,7 +31,7 @@ export function IssueCard({ issue, compact = false }: { issue: IssueRoom; compac
               className="rounded-full"
             />
           ) : (
-            <Icon className="size-4" aria-hidden="true" />
+            <TopicIcon className="size-4" aria-hidden="true" />
           )}
         </div>
 
@@ -67,6 +68,18 @@ export function IssueCard({ issue, compact = false }: { issue: IssueRoom; compac
                 <Link href={`/issues/${issue.slug}`}>
                   Open room
                   <ArrowRight className="size-3" aria-hidden="true" />
+                </Link>
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                className="h-8 rounded-full border-transparent bg-muted/50 px-2.5 text-[11px] font-black text-foreground shadow-none hover:bg-brand/10 hover:text-brand"
+                asChild
+              >
+                <Link href={`/video-updates?issue=${issue.slug}`}>
+                  <Icon icon="material-symbols:add-rounded" className="size-3.5" aria-hidden="true" />
+                  <span className="hidden sm:inline">Create content</span>
+                  <span className="sm:hidden">Create</span>
                 </Link>
               </Button>
             </div>

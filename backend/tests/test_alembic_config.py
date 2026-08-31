@@ -15,7 +15,7 @@ class AlembicConfigTest(unittest.TestCase):
         config = Config("alembic.ini")
         script = ScriptDirectory.from_config(config)
 
-        self.assertEqual(script.get_heads(), ["20260831_0027"])
+        self.assertEqual(script.get_heads(), ["20260901_0031"])
 
     def test_initial_migration_creates_auth_foundation_tables(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -38,6 +38,7 @@ class AlembicConfigTest(unittest.TestCase):
             self.assertIn("issues", tables)
             self.assertIn("role_permissions", tables)
             self.assertIn("issue_request_attachments", tables)
+            self.assertIn("issue_video_update_reports", tables)
             self.assertIn("alembic_version", tables)
 
             columns = {column["name"] for column in inspect(engine).get_columns("users")}
@@ -83,6 +84,7 @@ class AlembicConfigTest(unittest.TestCase):
             self.assertIn("primary_image_file_name", issue_columns)
             self.assertIn("primary_image_content_type", issue_columns)
             self.assertIn("show_creator_name", issue_columns)
+            self.assertIn("signal_window_ends_at", issue_columns)
 
             self.assertIn("issue_room_watches", tables)
             self.assertIn("issue_room_affected_markers", tables)
@@ -102,6 +104,20 @@ class AlembicConfigTest(unittest.TestCase):
             self.assertIn("issue_challenges", tables)
             self.assertIn("issue_help_applications", tables)
             self.assertIn("issue_help_assignments", tables)
+            self.assertIn("issue_signals", tables)
+            self.assertIn("issue_video_updates", tables)
+
+            video_update_columns = {
+                column["name"]
+                for column in inspect(engine).get_columns("issue_video_updates")
+            }
+            self.assertIn("issue_id", video_update_columns)
+            self.assertIn("creator_user_id", video_update_columns)
+            self.assertIn("title", video_update_columns)
+            self.assertIn("video_storage_key", video_update_columns)
+            self.assertIn("video_width", video_update_columns)
+            self.assertIn("video_height", video_update_columns)
+            self.assertIn("status", video_update_columns)
 
             attachment_columns = {
                 column["name"]

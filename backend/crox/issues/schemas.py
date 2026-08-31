@@ -9,7 +9,10 @@ from crox.issues.models import (
     IssueCommentStatus,
     IssueHelpApplicationStatus,
     IssueHelpAssignmentStatus,
+    IssueSignalType,
     IssueStatus,
+    IssueVideoUpdateReportReason,
+    IssueVideoUpdateStatus,
 )
 
 
@@ -140,6 +143,158 @@ class IssueActivityResponse(BaseModel):
     occurred_at: datetime
 
 
+class IssueSignalCreate(BaseModel):
+    signal_type: IssueSignalType
+    message: str | None = Field(default=None, max_length=500)
+
+    @field_validator("message")
+    @classmethod
+    def strip_optional_message(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        text = value.strip()
+        return text or None
+
+
+class IssueSignalResponse(BaseModel):
+    id: str
+    issue_id: str
+    issue_slug: str
+    signal_type: IssueSignalType
+    message: str | None
+    user_id: str
+    user_display_name: str
+    user_handle: str | None
+    user_avatar_url: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class IssueSignalSummaryResponse(BaseModel):
+    window_ends_at: datetime
+    is_window_open: bool
+    my_signal: IssueSignalResponse | None
+    counts: dict[IssueSignalType, int]
+    recent_signals: list[IssueSignalResponse]
+
+
+class IssueVideoUpdateUploadCreate(BaseModel):
+    file_name: str = Field(min_length=1, max_length=255)
+    content_type: str = Field(min_length=1, max_length=160)
+    size_bytes: int = Field(ge=1)
+
+
+class IssueVideoUpdateUploadResponse(BaseModel):
+    upload_url: str
+    method: str
+    headers: dict[str, str]
+    storage_key: str
+    expires_in_seconds: int
+
+
+class IssueVideoUpdateCreate(BaseModel):
+    title: str = Field(min_length=3, max_length=160)
+    caption: str = Field(default="", max_length=1200)
+    video_storage_key: str = Field(min_length=1, max_length=512)
+    video_file_name: str = Field(min_length=1, max_length=255)
+    video_content_type: str = Field(min_length=1, max_length=160)
+    video_size_bytes: int = Field(ge=1)
+    video_width: int = Field(ge=1)
+    video_height: int = Field(ge=1)
+
+    @field_validator("title", "caption", "video_storage_key", "video_file_name", "video_content_type")
+    @classmethod
+    def strip_video_update_text(cls, value: str) -> str:
+        return value.strip()
+
+
+class IssueVideoUpdateResponse(BaseModel):
+    id: str
+    issue_id: str
+    issue_slug: str
+    issue_title: str
+    issue_location: str
+    issue_topic: str
+    creator_user_id: str
+    creator_display_name: str
+    creator_handle: str | None
+    creator_avatar_url: str | None
+    title: str
+    caption: str
+    video_file_name: str
+    video_content_type: str
+    video_size_bytes: int
+    video_width: int
+    video_height: int
+    video_url: str | None
+    status: IssueVideoUpdateStatus
+    review_reason: str | None
+    report_count: int = 0
+    created_at: datetime
+    updated_at: datetime
+
+
+class IssueVideoUpdatePageResponse(BaseModel):
+    items: list[IssueVideoUpdateResponse]
+    total: int
+    limit: int
+    offset: int
+
+
+class IssueVideoUpdateReportCreate(BaseModel):
+    reason: IssueVideoUpdateReportReason
+    message: str = Field(default="", max_length=500)
+
+    @field_validator("message")
+    @classmethod
+    def strip_report_message(cls, value: str) -> str:
+        return value.strip()
+
+
+class IssueVideoUpdateReportResponse(BaseModel):
+    id: str
+    video_update_id: str
+    issue_id: str
+    issue_slug: str
+    issue_title: str
+    reporter_user_id: str
+    reporter_display_name: str
+    reason: IssueVideoUpdateReportReason
+    message: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class IssueVideoUpdateReview(BaseModel):
+    status: IssueVideoUpdateStatus
+    review_reason: str = Field(default="", max_length=1200)
+
+    @field_validator("review_reason")
+    @classmethod
+    def strip_review_reason(cls, value: str) -> str:
+        return value.strip()
+
+    @model_validator(mode="after")
+    def require_final_video_status(self) -> "IssueVideoUpdateReview":
+        if self.status == IssueVideoUpdateStatus.SUBMITTED:
+            raise ValueError("Video update review status must be approved, rejected, or hidden.")
+        if self.status in {
+            IssueVideoUpdateStatus.REJECTED,
+            IssueVideoUpdateStatus.HIDDEN,
+        } and not self.review_reason:
+            raise ValueError("A structured reason is required.")
+        return self
+
+
+class IssueVideoUpdateDelete(BaseModel):
+    reason: str = Field(min_length=5, max_length=1200)
+
+    @field_validator("reason")
+    @classmethod
+    def strip_delete_reason(cls, value: str) -> str:
+        return value.strip()
+
+
 class IssueHelpApplicationCreate(BaseModel):
     help_type: str
     note: str = Field(min_length=10, max_length=1200)
@@ -243,6 +398,7 @@ class IssueResponse(BaseModel):
     activity_items: list[IssueActivityResponse] = Field(default_factory=list)
     watcher_count: int
     affected_count: int
+    signal_window_ends_at: datetime | None
     status: IssueStatus
     created_at: datetime
     updated_at: datetime

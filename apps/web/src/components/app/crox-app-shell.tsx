@@ -22,6 +22,8 @@ import { cn } from "@/lib/utils";
 const baseNavItems = [
   { href: "/feed", label: "Feed", icon: "material-symbols:home-rounded" },
   { href: "/news", label: "News", icon: "material-symbols:newspaper-rounded" },
+  { href: "/creels", label: "Clips", icon: "material-symbols:movie-rounded" },
+  { href: "/video-updates", label: "Updates", icon: "material-symbols:smart-display-rounded" },
   { href: "/map", label: "Map", icon: "material-symbols:map-rounded" },
   { href: "/rooms", label: "Rooms", icon: "material-symbols:forum-rounded" },
   { href: "/requests", label: "Requests", icon: "material-symbols:assignment-rounded" },
@@ -65,7 +67,9 @@ export function CroxAppShell({
   const visibleRoleNavItems = roleNavItems.filter((item) =>
     can(croxUser, item.permission),
   );
-  const mobileNavItems = baseNavItems.slice(0, 5);
+  const mobileNavItems = baseNavItems.filter((item) =>
+    ["/feed", "/creels", "/map", "/rooms", "/requests"].includes(item.href),
+  );
 
   return (
     <main className="min-h-screen bg-background text-foreground">
@@ -163,8 +167,8 @@ export function CroxAppShell({
                 </SignInButton>
             }
           >
-              <CroxAccountMenu />
               <NotificationBell />
+              <CroxAccountMenu />
           </Show>
           </div>
           <div className="h-[calc(100vh-5.5rem)] overflow-y-auto">
@@ -220,7 +224,7 @@ function CroxAccountMenu() {
       </button>
 
       {isOpen ? (
-        <div className="absolute right-0 top-11 z-50 w-64 overflow-hidden rounded-xl bg-popover shadow-xl ring-1 ring-border/35 dark:ring-white/10">
+        <div className="absolute right-0 top-11 z-50 w-72 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl bg-popover/92 shadow-xl ring-1 ring-border/35 backdrop-blur-xl dark:bg-popover/88 dark:ring-white/10">
           <div className="border-b border-border/25 p-3 dark:border-white/8">
             <div className="flex items-center gap-3">
               <UserAvatar imageUrl={user?.imageUrl} name={displayName} size="md" />
@@ -347,10 +351,10 @@ function NotificationBell({ compact = false }: { compact?: boolean }) {
       {isOpen ? (
         <div
           className={cn(
-            "z-[80] w-[24rem] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-xl bg-popover/82 shadow-xl ring-1 ring-border/35 backdrop-blur-xl dark:bg-popover/76 dark:ring-white/10",
+            "fixed z-[999] w-[24rem] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-xl bg-popover/82 shadow-2xl shadow-black/30 ring-1 ring-border/35 backdrop-blur-xl dark:bg-popover/76 dark:ring-white/10",
             compact
               ? "fixed right-3 top-16"
-              : "absolute right-0 top-11 w-[17rem]",
+              : "right-4 top-14 sm:right-6 lg:right-[5.75rem]",
           )}
         >
           <div className="flex items-center justify-between gap-3 border-b border-border/25 px-3 py-2.5 dark:border-white/8">

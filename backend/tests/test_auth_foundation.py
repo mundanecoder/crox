@@ -29,6 +29,9 @@ from crox.issues.models import (
     IssueRoomAffectedMarker,
     IssueRoomWatch,
     IssueStatus,
+    IssueVideoUpdate,
+    IssueVideoUpdateReportReason,
+    IssueVideoUpdateStatus,
 )
 from crox.main import create_app
 from crox.notifications.models import Notification
@@ -3519,6 +3522,422 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
             {"visible-public-issue", "archived-public-issue"},
         )
 
+    async def test_user_can_prepare_and_publish_vertical_video_update(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            db.add(
+                Issue(
+                    creator_user_id=normal_user.id,
+                    slug="video-update-issue",
+                    title="Video update issue",
+                    description="Approved issue room that can receive video updates.",
+                    topic="roads",
+                    scope="District",
+                    location="Guwahati, Assam",
+                    evidence_note="",
+                    status=IssueStatus.OPEN,
+                )
+            )
+            db.commit()
+
+        upload_response = await self.client.post(
+            "/api/v1/issues/video-update-issue/video-updates/upload-url",
+            json={
+                "file_name": "road-update.mp4",
+                "content_type": "video/mp4",
+                "size_bytes": 1024,
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        self.assertEqual(upload_response.status_code, 200)
+        storage_key = upload_response.json()["storage_key"]
+        self.assertTrue(storage_key.startswith("issue-video-updates/"))
+
+        create_response = await self.client.post(
+            "/api/v1/issues/video-update-issue/video-updates",
+            json={
+                "title": "Water still standing after repair",
+                "caption": "Short update from the road edge.",
+                "video_storage_key": storage_key,
+                "video_file_name": "road-update.mp4",
+                "video_content_type": "video/mp4",
+                "video_size_bytes": 1024,
+                "video_width": 720,
+                "video_height": 1280,
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        public_response = await self.client.get("/api/v1/video-updates")
+
+        self.assertEqual(create_response.status_code, 201)
+        self.assertEqual(create_response.json()["status"], "approved")
+        self.assertEqual(public_response.status_code, 200)
+        self.assertEqual(public_response.json()["total"], 1)
+        self.assertEqual(
+            public_response.json()["items"][0]["title"],
+            "Water still standing after repair",
+        )
+
+    async def test_video_update_rejects_landscape_dimensions(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            issue = Issue(
+                creator_user_id=normal_user.id,
+                slug="landscape-video-issue",
+                title="Landscape video issue",
+                description="Approved issue room that rejects non-portrait videos.",
+                topic="roads",
+                scope="District",
+                location="Guwahati, Assam",
+                evidence_note="",
+                status=IssueStatus.OPEN,
+            )
+            db.add(issue)
+            db.commit()
+            issue_id = issue.id
+
+        response = await self.client.post(
+            "/api/v1/issues/landscape-video-issue/video-updates",
+            json={
+                "title": "Landscape update",
+                "caption": "",
+                "video_storage_key": f"issue-video-updates/{issue_id}/landscape.mp4",
+                "video_file_name": "landscape.mp4",
+                "video_content_type": "video/mp4",
+                "video_size_bytes": 1024,
+                "video_width": 1280,
+                "video_height": 720,
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            response.json()["detail"],
+            "Video updates must be vertical portrait videos.",
+        )
+
+    async def test_public_video_update_feed_only_lists_approved_updates(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            normal_user.username = "citizen-one"
+            issue = Issue(
+                creator_user_id=normal_user.id,
+                slug="approved-video-feed-issue",
+                title="Approved video feed issue",
+                description="Approved issue room with reviewed video updates.",
+                topic="roads",
+                scope="District",
+                location="Guwahati, Assam",
+                evidence_note="",
+                status=IssueStatus.OPEN,
+            )
+            db.add(issue)
+            db.flush()
+            db.add_all(
+                [
+                    IssueVideoUpdate(
+                        issue_id=issue.id,
+                        creator_user_id=normal_user.id,
+                        title="Approved field update",
+                        caption="This approved update should be public.",
+                        video_storage_key=f"issue-video-updates/{issue.id}/approved.mp4",
+                        video_file_name="approved.mp4",
+                        video_content_type="video/mp4",
+                        video_size_bytes=2048,
+                        video_width=720,
+                        video_height=1280,
+                        status=IssueVideoUpdateStatus.APPROVED,
+                    ),
+                    IssueVideoUpdate(
+                        issue_id=issue.id,
+                        creator_user_id=normal_user.id,
+                        title="Pending field update",
+                        caption="This pending update should stay hidden.",
+                        video_storage_key=f"issue-video-updates/{issue.id}/pending.mp4",
+                        video_file_name="pending.mp4",
+                        video_content_type="video/mp4",
+                        video_size_bytes=2048,
+                        video_width=720,
+                        video_height=1280,
+                        status=IssueVideoUpdateStatus.SUBMITTED,
+                    ),
+                ]
+            )
+            db.commit()
+
+        response = await self.client.get("/api/v1/video-updates")
+        issue_response = await self.client.get(
+            "/api/v1/issues/approved-video-feed-issue/video-updates"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["total"], 1)
+        self.assertEqual(response.json()["items"][0]["title"], "Approved field update")
+        self.assertEqual(response.json()["items"][0]["video_width"], 720)
+        self.assertEqual(issue_response.status_code, 200)
+        self.assertEqual(len(issue_response.json()), 1)
+
+    async def test_user_can_report_approved_video_update_once_with_reason(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            creator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_creator",
+                email="creator@example.com",
+                display_name="Creator",
+            )
+            reporter = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            issue = Issue(
+                creator_user_id=creator.id,
+                slug="reportable-video-issue",
+                title="Reportable video issue",
+                description="Approved issue room with a public video.",
+                topic="roads",
+                scope="District",
+                location="Guwahati, Assam",
+                evidence_note="",
+                status=IssueStatus.OPEN,
+            )
+            db.add(issue)
+            db.flush()
+            video_update = IssueVideoUpdate(
+                issue_id=issue.id,
+                creator_user_id=creator.id,
+                title="Public update",
+                caption="This update can receive a public report.",
+                video_storage_key=f"issue-video-updates/{issue.id}/public.mp4",
+                video_file_name="public.mp4",
+                video_content_type="video/mp4",
+                video_size_bytes=2048,
+                video_width=720,
+                video_height=1280,
+                status=IssueVideoUpdateStatus.APPROVED,
+            )
+            db.add(video_update)
+            db.commit()
+            video_update_id = video_update.id
+            reporter_id = reporter.id
+
+        response = await self.client.post(
+            f"/api/v1/video-updates/{video_update_id}/reports",
+            json={
+                "reason": IssueVideoUpdateReportReason.WRONG_ISSUE,
+                "message": "This appears to be from a different room.",
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        second_response = await self.client.post(
+            f"/api/v1/video-updates/{video_update_id}/reports",
+            json={
+                "reason": IssueVideoUpdateReportReason.FALSE_OR_MISLEADING,
+                "message": "The caption does not match what is in the clip.",
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(second_response.status_code, 201)
+        self.assertEqual(response.json()["id"], second_response.json()["id"])
+        self.assertEqual(second_response.json()["reporter_user_id"], reporter_id)
+        self.assertEqual(second_response.json()["reason"], "false_or_misleading")
+
+    async def test_moderator_can_hide_video_update_with_structured_reason(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            creator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            issue = Issue(
+                creator_user_id=creator.id,
+                slug="hide-video-issue",
+                title="Hide video issue",
+                description="Approved issue room with a video to hide.",
+                topic="roads",
+                scope="District",
+                location="Guwahati, Assam",
+                evidence_note="",
+                status=IssueStatus.OPEN,
+            )
+            db.add(issue)
+            db.flush()
+            video_update = IssueVideoUpdate(
+                issue_id=issue.id,
+                creator_user_id=creator.id,
+                title="Video to hide",
+                caption="This update should leave the public feed.",
+                video_storage_key=f"issue-video-updates/{issue.id}/hide.mp4",
+                video_file_name="hide.mp4",
+                video_content_type="video/mp4",
+                video_size_bytes=2048,
+                video_width=720,
+                video_height=1280,
+                status=IssueVideoUpdateStatus.APPROVED,
+            )
+            db.add(video_update)
+            db.commit()
+            video_update_id = video_update.id
+
+        response = await self.client.patch(
+            f"/api/v1/video-updates/moderation/{video_update_id}",
+            json={
+                "status": IssueVideoUpdateStatus.HIDDEN,
+                "review_reason": "Contains private information in the video.",
+            },
+            headers={"Authorization": "Bearer moderator"},
+        )
+        public_response = await self.client.get("/api/v1/video-updates")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "hidden")
+        self.assertEqual(
+            response.json()["review_reason"],
+            "Contains private information in the video.",
+        )
+        self.assertEqual(public_response.status_code, 200)
+        self.assertEqual(public_response.json()["items"], [])
+
+    async def test_video_update_hide_requires_reason(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            creator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            issue = Issue(
+                creator_user_id=creator.id,
+                slug="reason-required-video-issue",
+                title="Reason required video issue",
+                description="Approved issue room with a video review.",
+                topic="roads",
+                scope="District",
+                location="Guwahati, Assam",
+                evidence_note="",
+                status=IssueStatus.OPEN,
+            )
+            db.add(issue)
+            db.flush()
+            video_update = IssueVideoUpdate(
+                issue_id=issue.id,
+                creator_user_id=creator.id,
+                title="Video needs review",
+                caption="This update requires a reason when hidden.",
+                video_storage_key=f"issue-video-updates/{issue.id}/reason.mp4",
+                video_file_name="reason.mp4",
+                video_content_type="video/mp4",
+                video_size_bytes=2048,
+                video_width=720,
+                video_height=1280,
+                status=IssueVideoUpdateStatus.APPROVED,
+            )
+            db.add(video_update)
+            db.commit()
+            video_update_id = video_update.id
+
+        response = await self.client.patch(
+            f"/api/v1/video-updates/moderation/{video_update_id}",
+            json={"status": IssueVideoUpdateStatus.HIDDEN, "review_reason": ""},
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(response.status_code, 422)
+
+    async def test_moderator_can_delete_video_update_with_audit_reason(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            creator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            issue = Issue(
+                creator_user_id=creator.id,
+                slug="delete-video-issue",
+                title="Delete video issue",
+                description="Approved issue room with a video to delete.",
+                topic="roads",
+                scope="District",
+                location="Guwahati, Assam",
+                evidence_note="",
+                status=IssueStatus.OPEN,
+            )
+            db.add(issue)
+            db.flush()
+            video_update = IssueVideoUpdate(
+                issue_id=issue.id,
+                creator_user_id=creator.id,
+                title="Video to delete",
+                caption="This update should be deleted by moderation.",
+                video_storage_key=f"issue-video-updates/{issue.id}/delete.mp4",
+                video_file_name="delete.mp4",
+                video_content_type="video/mp4",
+                video_size_bytes=2048,
+                video_width=720,
+                video_height=1280,
+                status=IssueVideoUpdateStatus.APPROVED,
+            )
+            db.add(video_update)
+            db.commit()
+            video_update_id = video_update.id
+
+        response = await self.client.request(
+            "DELETE",
+            f"/api/v1/video-updates/moderation/{video_update_id}",
+            json={"reason": "Uploaded video exposes private personal information."},
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(response.status_code, 204)
+        with session_factory() as db:
+            self.assertIsNone(db.get(IssueVideoUpdate, video_update_id))
+            audit_log = db.scalar(
+                select(AuditLog).where(
+                    AuditLog.event_type == "issue_video_update.deleted"
+                )
+            )
+            self.assertIsNotNone(audit_log)
+            assert audit_log is not None
+            self.assertEqual(audit_log.metadata_json["reason"], "Uploaded video exposes private personal information.")
+
     async def test_moderator_can_archive_issue_from_public_view_with_reason(self) -> None:
         session_factory = self.app.state.db_session_factory
         with session_factory() as db:
@@ -4460,6 +4879,8 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
 
         for method, path in [
             ("GET", "/api/v1/issues/public-room/engagement"),
+            ("GET", "/api/v1/issues/public-room/signals"),
+            ("POST", "/api/v1/issues/public-room/signals"),
             ("POST", "/api/v1/issues/public-room/watch"),
             ("DELETE", "/api/v1/issues/public-room/watch"),
             ("POST", "/api/v1/issues/public-room/affected"),
@@ -4563,6 +4984,113 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(engagement_response.json()["is_affected"])
         self.assertEqual(unmark_response.status_code, 200)
         self.assertEqual(unmark_response.json()["affected_count"], 0)
+
+    async def test_user_can_add_and_update_issue_signal_during_window(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            normal_user.username = "citizen-one"
+            db.add(
+                Issue(
+                    creator_user_id=normal_user.id,
+                    slug="signal-room",
+                    title="Signal room",
+                    description="Users can add community signals.",
+                    topic="roads",
+                    scope="Locality",
+                    location="Hatigaon, Assam",
+                    evidence_note="",
+                    signal_window_ends_at=datetime.now(UTC) + timedelta(hours=1),
+                )
+            )
+            db.commit()
+
+        create_response = await self.client.post(
+            "/api/v1/issues/signal-room/signals",
+            json={
+                "signal_type": "saw_locally",
+                "message": "I passed this road this morning.",
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        update_response = await self.client.post(
+            "/api/v1/issues/signal-room/signals",
+            json={
+                "signal_type": "needs_more_evidence",
+                "message": "Needs a clearer photo of the exact road.",
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        summary_response = await self.client.get(
+            "/api/v1/issues/signal-room/signals",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(create_response.status_code, 201)
+        self.assertEqual(create_response.json()["signal_type"], "saw_locally")
+        self.assertEqual(update_response.status_code, 201)
+        self.assertEqual(update_response.json()["id"], create_response.json()["id"])
+        self.assertEqual(update_response.json()["signal_type"], "needs_more_evidence")
+        self.assertEqual(summary_response.status_code, 200)
+        body = summary_response.json()
+        self.assertTrue(body["is_window_open"])
+        self.assertEqual(body["counts"]["saw_locally"], 0)
+        self.assertEqual(body["counts"]["needs_more_evidence"], 1)
+        self.assertEqual(body["my_signal"]["signal_type"], "needs_more_evidence")
+        self.assertEqual(body["recent_signals"][0]["user_display_name"], "Crox Citizen")
+        self.assertEqual(body["recent_signals"][0]["user_handle"], "citizen-one")
+
+    async def test_issue_signal_window_blocks_signals_but_not_affected_marker(
+        self,
+    ) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            db.add(
+                Issue(
+                    creator_user_id=normal_user.id,
+                    slug="closed-signal-room",
+                    title="Closed signal room",
+                    description="Community signal window has ended.",
+                    topic="roads",
+                    scope="Locality",
+                    location="Hatigaon, Assam",
+                    evidence_note="",
+                    signal_window_ends_at=datetime.now(UTC) - timedelta(minutes=1),
+                )
+            )
+            db.commit()
+
+        signal_response = await self.client.post(
+            "/api/v1/issues/closed-signal-room/signals",
+            json={"signal_type": "might_be_false", "message": "Needs checking."},
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        affected_response = await self.client.post(
+            "/api/v1/issues/closed-signal-room/affected",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        summary_response = await self.client.get(
+            "/api/v1/issues/closed-signal-room/signals",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(signal_response.status_code, 403)
+        self.assertEqual(
+            signal_response.json()["detail"], "Community signal window has ended."
+        )
+        self.assertEqual(affected_response.status_code, 200)
+        self.assertEqual(affected_response.json()["affected_count"], 1)
+        self.assertEqual(summary_response.status_code, 200)
+        self.assertFalse(summary_response.json()["is_window_open"])
 
     async def test_rejecting_issue_request_requires_reason(self) -> None:
         session_factory = self.app.state.db_session_factory

@@ -19,6 +19,7 @@ PUBLIC_PATHS = {
     "/favicon.ico",
     "/api/v1/issues",
     "/api/v1/news",
+    "/api/v1/video-updates",
     "/api/v1/webhooks/clerk",
 }
 
@@ -165,6 +166,9 @@ def _is_public_issue_path(path: str, method: str) -> bool:
         return bool(issue_slug) and "/" not in issue_slug
     if slug.endswith("/challenges"):
         issue_slug = slug.removesuffix("/challenges")
+        return bool(issue_slug) and "/" not in issue_slug
+    if slug.endswith("/video-updates"):
+        issue_slug = slug.removesuffix("/video-updates")
         return bool(issue_slug) and "/" not in issue_slug
     return False
 
