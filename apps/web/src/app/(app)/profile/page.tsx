@@ -172,6 +172,19 @@ export default function ProfilePage() {
             value={croxUser?.onboarding_completed_at ? "Onboarded" : "Setup pending"}
           />
         </div>
+
+        <div className="mt-3 grid gap-2 sm:grid-cols-2">
+          <ProfileFact
+            icon="material-symbols:group-rounded"
+            label="Followers"
+            value={String(croxUser?.follower_count ?? 0)}
+          />
+          <ProfileFact
+            icon="material-symbols:person-add-rounded"
+            label="Following"
+            value={String(croxUser?.following_count ?? 0)}
+          />
+        </div>
       </header>
 
       <section className="grid grid-cols-3 border-b border-border/35 text-center text-sm font-bold dark:border-white/8">

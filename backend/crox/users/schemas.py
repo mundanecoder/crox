@@ -32,6 +32,8 @@ class CurrentUserResponse(BaseModel):
     onboarding_completed_at: datetime | None
     platform_role: PlatformRole
     permissions: list[str] = Field(default_factory=list)
+    follower_count: int = 0
+    following_count: int = 0
     created_at: datetime
     updated_at: datetime
 
