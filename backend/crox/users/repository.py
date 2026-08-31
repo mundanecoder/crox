@@ -151,9 +151,9 @@ class UserRepository:
             is not None
         )
 
-    def follow(self, *, follower: User, followed: User) -> None:
+    def follow(self, *, follower: User, followed: User) -> bool:
         if self.is_following(follower=follower, followed=followed):
-            return
+            return False
         self._db.add(
             ProfileFollow(
                 follower_user_id=follower.id,
@@ -161,6 +161,7 @@ class UserRepository:
             )
         )
         self._db.flush()
+        return True
 
     def unfollow(self, *, follower: User, followed: User) -> None:
         self._db.execute(

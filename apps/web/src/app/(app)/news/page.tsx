@@ -342,7 +342,7 @@ export default function NewsPage() {
               ) : null}
             </div>
 
-            <div className="flex min-w-0 max-w-full items-center gap-2 overflow-hidden">
+            <div className="flex min-w-0 max-w-full items-center gap-2 overflow-hidden px-0.5">
               <Button
                 type="button"
                 size="sm"
@@ -355,7 +355,7 @@ export default function NewsPage() {
               </Button>
               <div
                 ref={topicRailRef}
-                className="flex w-0 min-w-0 flex-1 gap-2 overflow-x-auto px-0.5 pb-1 [scrollbar-width:thin]"
+                className="flex w-0 min-w-0 flex-1 scroll-px-3 gap-2 overflow-x-auto px-2 pb-1 [scrollbar-width:thin]"
               >
                 {topicChips.map((topic) => (
                   <button

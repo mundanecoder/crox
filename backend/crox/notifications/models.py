@@ -12,6 +12,7 @@ class NotificationType(StrEnum):
     ISSUE_REQUEST_SUBMITTED = "issue_request_submitted"
     ISSUE_REQUEST_APPROVED = "issue_request_approved"
     ISSUE_REQUEST_REJECTED = "issue_request_rejected"
+    PROFILE_FOLLOWED = "profile_followed"
     PROFILE_CONTACT_REQUESTED = "profile_contact_requested"
 
 

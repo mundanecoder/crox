@@ -568,29 +568,33 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         session_factory = self.app.state.db_session_factory
         with session_factory() as db:
             target = UserRepository(db).create_clerk_user(
-                clerk_user_id="target_user",
-                email="target@example.com",
-                display_name="Target User",
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
             )
-            target.username = "target-user"
+            target.username = "citizen-one"
             db.add(target)
             db.commit()
 
         follow_response = await self.client.post(
-            "/api/v1/users/profiles/target-user/follow",
-            headers={"Authorization": "Bearer valid-user"},
+            "/api/v1/users/profiles/citizen-one/follow",
+            headers={"Authorization": "Bearer other-user"},
         )
         repeat_response = await self.client.post(
-            "/api/v1/users/profiles/target-user/follow",
-            headers={"Authorization": "Bearer valid-user"},
+            "/api/v1/users/profiles/citizen-one/follow",
+            headers={"Authorization": "Bearer other-user"},
         )
         relationship_response = await self.client.get(
-            "/api/v1/users/profiles/target-user/relationship",
+            "/api/v1/users/profiles/citizen-one/relationship",
+            headers={"Authorization": "Bearer other-user"},
+        )
+        notifications_response = await self.client.get(
+            "/api/v1/notifications",
             headers={"Authorization": "Bearer valid-user"},
         )
         unfollow_response = await self.client.delete(
-            "/api/v1/users/profiles/target-user/follow",
-            headers={"Authorization": "Bearer valid-user"},
+            "/api/v1/users/profiles/citizen-one/follow",
+            headers={"Authorization": "Bearer other-user"},
         )
 
         self.assertEqual(follow_response.status_code, 200)
@@ -600,6 +604,12 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(repeat_response.json()["follower_count"], 1)
         self.assertEqual(relationship_response.status_code, 200)
         self.assertTrue(relationship_response.json()["is_following"])
+        self.assertEqual(notifications_response.status_code, 200)
+        self.assertEqual(notifications_response.json()["unread_count"], 1)
+        self.assertEqual(
+            notifications_response.json()["items"][0]["notification_type"],
+            "profile_followed",
+        )
         self.assertEqual(unfollow_response.status_code, 200)
         self.assertFalse(unfollow_response.json()["is_following"])
         self.assertEqual(unfollow_response.json()["follower_count"], 0)
