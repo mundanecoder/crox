@@ -7,12 +7,14 @@ const isProtectedRoute = createRouteMatcher([
   "/map(.*)",
   "/moderation(.*)",
   "/admin(.*)",
+  "/creels(.*)",
   "/onboarding(.*)",
   "/profile",
   "/request-issue(.*)",
   "/requests(.*)",
   "/rooms(.*)",
   "/settings(.*)",
+  "/video-updates(.*)",
 ]);
 
 const isPublicMapAssetRoute = createRouteMatcher(["/maps(.*)"]);

@@ -1,9 +1,12 @@
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from pathlib import PurePosixPath
+from uuid import uuid4
 
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
+from crox.audit_logs.repository import AuditLogRepository
 from crox.authz.context import ActorContext
 from crox.core.config import Settings
 from crox.core.rate_limit import NoopRateLimiter, RateLimiter
@@ -14,7 +17,11 @@ from crox.issues.models import (
     IssueComment,
     IssueCommentStatus,
     IssueHelpApplicationStatus,
+    IssueSignal,
+    IssueSignalType,
     IssueStatus,
+    IssueVideoUpdate,
+    IssueVideoUpdateStatus,
 )
 from crox.issues.repository import IssueRepository
 from crox.issues.schemas import (
@@ -25,8 +32,24 @@ from crox.issues.schemas import (
     IssueHelpApplicationCreate,
     IssueHelpApplicationReview,
     IssueHelpAssignmentCreate,
+    IssueSignalCreate,
     IssueStatusUpdate,
+    IssueVideoUpdateCreate,
+    IssueVideoUpdateDelete,
+    IssueVideoUpdateReportCreate,
+    IssueVideoUpdateReview,
+    IssueVideoUpdateUploadCreate,
 )
+from crox.storage import StorageConfigurationError, StorageSigner
+from crox.users.models import ProfileVisibility, User
+
+
+ALLOWED_VIDEO_UPDATE_CONTENT_TYPES = {
+    "video/mp4",
+    "video/webm",
+    "video/quicktime",
+}
+MAX_VIDEO_UPDATE_SIZE_BYTES = 200 * 1024 * 1024
 
 
 class IssueService:
@@ -425,6 +448,219 @@ class IssueService:
             ),
         }
 
+    def get_signals_for_actor(
+        self, *, slug: str, actor: ActorContext | None = None
+    ) -> dict[str, object]:
+        issue = self._get_public_issue_by_slug(slug)
+        window_ends_at = self._signal_window_ends_at(issue)
+        signals = self._repository.list_signals(issue)
+        my_signal = (
+            self._repository.get_signal_for_user(issue=issue, user_id=actor.user_id)
+            if actor is not None
+            else None
+        )
+        return {
+            "issue": issue,
+            "window_ends_at": window_ends_at,
+            "is_window_open": self._is_signal_window_open(issue),
+            "my_signal": my_signal,
+            "counts": self._repository.count_signals_by_type(issue),
+            "recent_signals": signals[:20],
+        }
+
+    def create_signal_for_actor(
+        self, *, slug: str, actor: ActorContext, payload: IssueSignalCreate
+    ) -> IssueSignal:
+        issue = self._get_public_issue_by_slug(slug)
+        if not self._is_signal_window_open(issue):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Community signal window has ended.",
+            )
+        return self._repository.upsert_signal(
+            issue=issue,
+            user_id=actor.user_id,
+            signal_type=payload.signal_type,
+            message=payload.message,
+        )
+
+    def list_approved_video_updates(self, *, limit: int, offset: int):
+        return self._repository.list_approved_video_updates_page(
+            limit=limit,
+            offset=offset,
+        )
+
+    def list_approved_video_updates_for_issue(self, *, slug: str):
+        issue = self._get_public_issue_by_slug(slug)
+        return issue, self._repository.list_approved_video_updates_for_issue(issue)
+
+    def count_video_update_reports(self, video_update_id: str) -> int:
+        return self._repository.count_video_update_reports(video_update_id)
+
+    def list_video_update_moderation_queue(
+        self,
+        *,
+        limit: int,
+        offset: int,
+        status_filter: IssueVideoUpdateStatus | None,
+    ):
+        return self._repository.list_video_update_moderation_page(
+            limit=limit,
+            offset=offset,
+            status_filter=status_filter,
+        )
+
+    def create_video_update_upload_url(
+        self,
+        *,
+        slug: str,
+        actor: ActorContext,
+        payload: IssueVideoUpdateUploadCreate,
+        storage_signer: StorageSigner,
+    ):
+        issue = self._get_public_issue_by_slug(slug)
+        self._validate_video_update_file(
+            content_type=payload.content_type,
+            size_bytes=payload.size_bytes,
+        )
+        storage_key = self._build_video_update_storage_key(
+            issue_id=issue.id,
+            file_name=payload.file_name,
+        )
+        del actor
+        try:
+            presigned = storage_signer.create_upload_url(
+                storage_key=storage_key,
+                content_type=payload.content_type,
+                expires_in_seconds=900,
+            )
+        except StorageConfigurationError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=str(exc),
+            ) from exc
+        return presigned, storage_key
+
+    def create_video_update_for_actor(
+        self,
+        *,
+        slug: str,
+        actor: ActorContext,
+        payload: IssueVideoUpdateCreate,
+    ) -> IssueVideoUpdate:
+        issue = self._get_public_issue_by_slug(slug)
+        title = payload.title.strip()
+        caption = payload.caption.strip()
+        if not title:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Video update title is required.",
+            )
+        self._validate_video_update_file(
+            content_type=payload.video_content_type,
+            size_bytes=payload.video_size_bytes,
+        )
+        self._validate_video_update_dimensions(
+            width=payload.video_width,
+            height=payload.video_height,
+        )
+        expected_prefix = f"issue-video-updates/{issue.id}/"
+        if not payload.video_storage_key.startswith(expected_prefix):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Video upload does not belong to this issue.",
+            )
+        return self._repository.create_video_update(
+            issue=issue,
+            creator_user_id=actor.user_id,
+            title=title,
+            caption=caption,
+            video_storage_key=payload.video_storage_key,
+            video_file_name=payload.video_file_name,
+            video_content_type=payload.video_content_type,
+            video_size_bytes=payload.video_size_bytes,
+            video_width=payload.video_width,
+            video_height=payload.video_height,
+        )
+
+    def report_video_update_for_actor(
+        self,
+        *,
+        video_update_id: str,
+        actor: ActorContext,
+        payload: IssueVideoUpdateReportCreate,
+    ):
+        row = self._repository.get_video_update_with_issue(video_update_id)
+        if row is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Video update not found.",
+            )
+        video_update, issue, _creator = row
+        if video_update.status != IssueVideoUpdateStatus.APPROVED:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Video update not found.",
+            )
+        reporter = self._require_user(actor.user_id)
+        report = self._repository.upsert_video_update_report(
+            video_update_id=video_update.id,
+            reporter_user_id=actor.user_id,
+            reason=payload.reason,
+            message=payload.message or None,
+        )
+        return report, video_update, issue, reporter
+
+    def review_video_update_for_actor(
+        self,
+        *,
+        video_update_id: str,
+        reviewer: ActorContext,
+        payload: IssueVideoUpdateReview,
+    ):
+        row = self._repository.get_video_update_with_issue(video_update_id)
+        if row is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Video update not found.",
+            )
+        video_update, issue, creator = row
+        video_update.status = payload.status
+        video_update.review_reason = payload.review_reason or None
+        video_update.reviewed_by_user_id = reviewer.user_id
+        video_update.reviewed_at = datetime.now(UTC)
+        self._repository.save_video_update(video_update)
+        return video_update, issue, creator
+
+    def delete_video_update_for_actor(
+        self,
+        *,
+        video_update_id: str,
+        reviewer: ActorContext,
+        payload: IssueVideoUpdateDelete,
+    ) -> None:
+        row = self._repository.get_video_update_with_issue(video_update_id)
+        if row is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Video update not found.",
+            )
+        video_update, issue, creator = row
+        AuditLogRepository(self._repository.db).record(
+            event_type="issue_video_update.deleted",
+            actor_user_id=reviewer.user_id,
+            target_user_id=creator.id,
+            metadata_json={
+                "video_update_id": video_update.id,
+                "issue_id": issue.id,
+                "issue_slug": issue.slug,
+                "status": video_update.status,
+                "reason": payload.reason,
+                "video_storage_key": video_update.video_storage_key,
+            },
+        )
+        self._repository.delete_video_update(video_update)
+
     def watch_issue_for_actor(self, *, slug: str, actor: ActorContext) -> Issue:
         issue = self._get_public_issue_by_slug(slug)
         return self._repository.add_watch(issue=issue, user_id=actor.user_id)
@@ -443,6 +679,15 @@ class IssueService:
             issue=issue,
             user_id=actor.user_id,
         )
+
+    def _signal_window_ends_at(self, issue: Issue) -> datetime:
+        return issue.signal_window_ends_at or issue.created_at + timedelta(hours=24)
+
+    def _is_signal_window_open(self, issue: Issue) -> bool:
+        window_ends_at = self._signal_window_ends_at(issue)
+        if window_ends_at.tzinfo is None:
+            window_ends_at = window_ends_at.replace(tzinfo=UTC)
+        return datetime.now(UTC) < window_ends_at
 
     def _comment_depth(self, comment: IssueComment) -> int:
         depth = 1
@@ -513,6 +758,34 @@ class IssueService:
                 detail="User not found.",
             )
         return user
+
+    def _build_video_update_storage_key(self, *, issue_id: str, file_name: str) -> str:
+        safe_name = PurePosixPath(file_name).name or "video-update"
+        return f"issue-video-updates/{issue_id}/{uuid4()}-{safe_name}"
+
+    def _validate_video_update_file(self, *, content_type: str, size_bytes: int) -> None:
+        if content_type not in ALLOWED_VIDEO_UPDATE_CONTENT_TYPES:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Video updates must be MP4, WebM, or MOV files.",
+            )
+        if size_bytes > MAX_VIDEO_UPDATE_SIZE_BYTES:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Video updates must be 200 MB or smaller.",
+            )
+
+    def _validate_video_update_dimensions(self, *, width: int, height: int) -> None:
+        if width >= height:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Video updates must be vertical portrait videos.",
+            )
+        if height / width > 2.4:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Video update aspect ratio is too tall.",
+            )
 
 
 def slugify(value: str) -> str:
