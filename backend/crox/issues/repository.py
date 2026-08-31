@@ -1,3 +1,5 @@
+from datetime import UTC, datetime, timedelta
+
 from sqlalchemy import and_, delete, desc, func, or_, select
 from sqlalchemy.orm import Session
 
@@ -22,7 +24,13 @@ from crox.issues.models import (
     IssueHelpAssignmentStatus,
     IssueRoomAffectedMarker,
     IssueRoomWatch,
+    IssueSignal,
+    IssueSignalType,
     IssueStatus,
+    IssueVideoUpdate,
+    IssueVideoUpdateReport,
+    IssueVideoUpdateReportReason,
+    IssueVideoUpdateStatus,
 )
 from crox.users.models import User
 
@@ -32,6 +40,10 @@ IssueActivityItem = dict[str, object]
 class IssueRepository:
     def __init__(self, db: Session) -> None:
         self._db = db
+
+    @property
+    def db(self) -> Session:
+        return self._db
 
     def list_published(self) -> list[Issue]:
         return list(
@@ -666,6 +678,231 @@ class IssueRepository:
             is not None
         )
 
+    def get_signal_for_user(self, *, issue: Issue, user_id: str) -> IssueSignal | None:
+        return self._db.scalar(
+            select(IssueSignal).where(
+                IssueSignal.issue_id == issue.id,
+                IssueSignal.user_id == user_id,
+            )
+        )
+
+    def upsert_signal(
+        self,
+        *,
+        issue: Issue,
+        user_id: str,
+        signal_type: IssueSignalType,
+        message: str | None,
+    ) -> IssueSignal:
+        signal = self.get_signal_for_user(issue=issue, user_id=user_id)
+        if signal is None:
+            signal = IssueSignal(
+                issue_id=issue.id,
+                user_id=user_id,
+                signal_type=signal_type,
+                message=message,
+            )
+        else:
+            signal.signal_type = signal_type
+            signal.message = message
+
+        self._db.add(signal)
+        self._db.flush()
+        self._db.refresh(signal)
+        return signal
+
+    def list_signals(self, issue: Issue) -> list[tuple[IssueSignal, User]]:
+        return list(
+            self._db.execute(
+                select(IssueSignal, User)
+                .join(User, User.id == IssueSignal.user_id)
+                .where(IssueSignal.issue_id == issue.id)
+                .order_by(desc(IssueSignal.updated_at), desc(IssueSignal.created_at))
+            ).all()
+        )
+
+    def count_signals_by_type(self, issue: Issue) -> dict[IssueSignalType, int]:
+        counts = {signal_type: 0 for signal_type in IssueSignalType}
+        rows = self._db.execute(
+            select(IssueSignal.signal_type, func.count())
+            .where(IssueSignal.issue_id == issue.id)
+            .group_by(IssueSignal.signal_type)
+        )
+        for signal_type, count in rows:
+            counts[IssueSignalType(signal_type)] = count
+        return counts
+
+    def create_video_update(
+        self,
+        *,
+        issue: Issue,
+        creator_user_id: str,
+        title: str,
+        caption: str,
+        video_storage_key: str,
+        video_file_name: str,
+        video_content_type: str,
+        video_size_bytes: int,
+        video_width: int,
+        video_height: int,
+    ) -> IssueVideoUpdate:
+        video_update = IssueVideoUpdate(
+            issue_id=issue.id,
+            creator_user_id=creator_user_id,
+            title=title,
+            caption=caption,
+            video_storage_key=video_storage_key,
+            video_file_name=video_file_name,
+            video_content_type=video_content_type,
+            video_size_bytes=video_size_bytes,
+            video_width=video_width,
+            video_height=video_height,
+            status=IssueVideoUpdateStatus.APPROVED,
+        )
+        self._db.add(video_update)
+        self._db.flush()
+        self._db.refresh(video_update)
+        return video_update
+
+    def list_approved_video_updates_page(
+        self,
+        *,
+        limit: int,
+        offset: int,
+    ) -> tuple[list[tuple[IssueVideoUpdate, Issue, User]], int]:
+        filters = [IssueVideoUpdate.status == IssueVideoUpdateStatus.APPROVED]
+        total = (
+            self._db.scalar(
+                select(func.count())
+                .select_from(IssueVideoUpdate)
+                .join(Issue, Issue.id == IssueVideoUpdate.issue_id)
+                .where(*filters, self._public_issue_filter())
+            )
+            or 0
+        )
+        rows = list(
+            self._db.execute(
+                select(IssueVideoUpdate, Issue, User)
+                .join(Issue, Issue.id == IssueVideoUpdate.issue_id)
+                .join(User, User.id == IssueVideoUpdate.creator_user_id)
+                .where(*filters, self._public_issue_filter())
+                .order_by(desc(IssueVideoUpdate.created_at))
+                .limit(limit)
+                .offset(offset)
+            ).all()
+        )
+        return rows, total
+
+    def list_approved_video_updates_for_issue(
+        self,
+        issue: Issue,
+    ) -> list[tuple[IssueVideoUpdate, User]]:
+        return list(
+            self._db.execute(
+                select(IssueVideoUpdate, User)
+                .join(User, User.id == IssueVideoUpdate.creator_user_id)
+                .where(
+                    IssueVideoUpdate.issue_id == issue.id,
+                    IssueVideoUpdate.status == IssueVideoUpdateStatus.APPROVED,
+                )
+                .order_by(desc(IssueVideoUpdate.created_at))
+            ).all()
+        )
+
+    def get_video_update_with_issue(
+        self,
+        video_update_id: str,
+    ) -> tuple[IssueVideoUpdate, Issue, User] | None:
+        return self._db.execute(
+            select(IssueVideoUpdate, Issue, User)
+            .join(Issue, Issue.id == IssueVideoUpdate.issue_id)
+            .join(User, User.id == IssueVideoUpdate.creator_user_id)
+            .where(IssueVideoUpdate.id == video_update_id)
+        ).one_or_none()
+
+    def list_video_update_moderation_page(
+        self,
+        *,
+        limit: int,
+        offset: int,
+        status_filter: IssueVideoUpdateStatus | None,
+    ) -> tuple[list[tuple[IssueVideoUpdate, Issue, User]], int]:
+        filters = []
+        if status_filter is not None:
+            filters.append(IssueVideoUpdate.status == status_filter)
+
+        total = (
+            self._db.scalar(
+                select(func.count()).select_from(IssueVideoUpdate).where(*filters)
+            )
+            or 0
+        )
+        rows = list(
+            self._db.execute(
+                select(IssueVideoUpdate, Issue, User)
+                .join(Issue, Issue.id == IssueVideoUpdate.issue_id)
+                .join(User, User.id == IssueVideoUpdate.creator_user_id)
+                .where(*filters)
+                .order_by(desc(IssueVideoUpdate.created_at))
+                .limit(limit)
+                .offset(offset)
+            ).all()
+        )
+        return rows, total
+
+    def save_video_update(self, video_update: IssueVideoUpdate) -> IssueVideoUpdate:
+        self._db.flush()
+        self._db.refresh(video_update)
+        return video_update
+
+    def delete_video_update(self, video_update: IssueVideoUpdate) -> None:
+        self._db.execute(
+            delete(IssueVideoUpdateReport).where(
+                IssueVideoUpdateReport.video_update_id == video_update.id
+            )
+        )
+        self._db.delete(video_update)
+        self._db.flush()
+
+    def upsert_video_update_report(
+        self,
+        *,
+        video_update_id: str,
+        reporter_user_id: str,
+        reason: IssueVideoUpdateReportReason,
+        message: str | None,
+    ) -> IssueVideoUpdateReport:
+        report = self._db.scalar(
+            select(IssueVideoUpdateReport).where(
+                IssueVideoUpdateReport.video_update_id == video_update_id,
+                IssueVideoUpdateReport.reporter_user_id == reporter_user_id,
+            )
+        )
+        if report is None:
+            report = IssueVideoUpdateReport(
+                video_update_id=video_update_id,
+                reporter_user_id=reporter_user_id,
+                reason=reason,
+                message=message,
+            )
+            self._db.add(report)
+        else:
+            report.reason = reason
+            report.message = message
+        self._db.flush()
+        self._db.refresh(report)
+        return report
+
+    def count_video_update_reports(self, video_update_id: str) -> int:
+        return (
+            self._db.scalar(
+                select(func.count())
+                .select_from(IssueVideoUpdateReport)
+                .where(IssueVideoUpdateReport.video_update_id == video_update_id)
+            )
+            or 0
+        )
+
     def add_watch(self, *, issue: Issue, user_id: str) -> Issue:
         if self.has_watch(issue_id=issue.id, user_id=user_id):
             return issue
@@ -742,6 +979,7 @@ class IssueRepository:
             evidence_note=issue_request.evidence_note,
             show_creator_name=issue_request.show_creator_name,
             approved_help_types=issue_request.approved_help_types,
+            signal_window_ends_at=datetime.now(UTC) + timedelta(hours=24),
             status=IssueStatus.OPEN,
         )
         self._sync_primary_image(issue=issue, issue_request=issue_request)

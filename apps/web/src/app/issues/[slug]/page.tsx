@@ -1,5 +1,6 @@
 /* eslint-disable @next/next/no-img-element -- Public issue images use short-lived signed storage URLs. */
 import { notFound } from "next/navigation";
+import { Icon } from "@iconify/react";
 import {
   AlertTriangle,
   CalendarClock,
@@ -22,10 +23,12 @@ import { IssueActionBar } from "@/components/app/issue-action-bar";
 import { IssueChallengeComposer } from "@/components/app/issue-challenge-composer";
 import { IssueCommentComposer } from "@/components/app/issue-comment-composer";
 import { IssueHelpPanel } from "@/components/app/issue-help-panel";
+import { IssueSignalsPanel } from "@/components/app/issue-signals-panel";
 import { IssueSupportButton } from "@/components/app/issue-support-button";
 import { RoomInteractionPanel } from "@/components/app/room-interaction-panel";
 import { Button } from "@/components/ui/button";
 import { getIssueBySlug, issueToRoom } from "@/lib/crox-issues";
+import { listIssueVideoUpdates } from "@/lib/crox-video-updates";
 
 export default async function IssueRoomPage({
   params,
@@ -38,6 +41,7 @@ export default async function IssueRoomPage({
   if (!publicIssue) notFound();
 
   const issue = issueToRoom(publicIssue);
+  const videoUpdates = await listIssueVideoUpdates(slug).catch(() => []);
 
   return (
     <CroxAppShell rightRail={<IssueRoomRightRail issue={issue} />}>
@@ -84,6 +88,11 @@ export default async function IssueRoomPage({
         </section>
 
         <RoomInteractionPanel issue={publicIssue} />
+
+        <IssueSignalsPanel
+          slug={publicIssue.slug}
+          windowEndsAt={publicIssue.signal_window_ends_at}
+        />
 
         <section className="border-b border-border/35 px-4 py-5 dark:border-white/8 sm:px-6">
           <IssueChallengeComposer slug={issue.slug} />
@@ -350,6 +359,66 @@ export default async function IssueRoomPage({
           <IssueCommentComposer slug={issue.slug} />
 
           <IssueDiscussionThread comments={issue.comments ?? []} slug={issue.slug} />
+        </section>
+
+        <section id="clips" className="scroll-mt-20 border-b border-border/35 px-4 py-5 dark:border-white/8 sm:px-6">
+          <div className="mb-4 flex items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-[0.18em] text-brand">
+                Clips
+              </p>
+              <h2 className="mt-1 text-base font-bold">
+                Videos uploaded for this room.
+              </h2>
+            </div>
+            <Button size="sm" variant="secondary" className="rounded-lg" asChild>
+              <Link href={`/video-updates?issue=${issue.slug}`}>
+                <Icon icon="material-symbols:add-rounded" className="size-4" aria-hidden="true" />
+                Create
+              </Link>
+            </Button>
+          </div>
+
+          {!videoUpdates.length ? (
+            <div className="rounded-xl bg-muted/20 p-4 text-sm text-muted-foreground ring-1 ring-border/20 dark:ring-white/8">
+              No videos have been uploaded for this room yet.
+            </div>
+          ) : (
+            <div className="-mx-4 flex gap-3 overflow-x-auto px-4 pb-1 sm:-mx-6 sm:px-6">
+              {videoUpdates.map((update) => (
+                <article
+                  key={update.id}
+                  className="w-40 shrink-0 overflow-hidden rounded-2xl bg-black ring-1 ring-white/10"
+                >
+                  <div className="relative aspect-[9/16]">
+                    {update.video_url ? (
+                      <video
+                        src={update.video_url}
+                        controls
+                        playsInline
+                        preload="metadata"
+                        className="h-full w-full bg-black object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-full items-center justify-center px-4 text-center text-xs font-semibold text-white/70">
+                        Video unavailable
+                      </div>
+                    )}
+                    <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black via-black/60 to-transparent p-3 text-white">
+                      <h3 className="line-clamp-2 text-sm font-black leading-4">
+                        {update.title}
+                      </h3>
+                      {update.caption ? (
+                        <p className="mt-1 line-clamp-1 text-[11px] font-semibold text-white/70">
+                          {update.caption}
+                        </p>
+                      ) : null}
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
         </section>
 
         <div className="px-4 py-5 pb-24 sm:px-6">

@@ -12,6 +12,7 @@ import {
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
+import { Icon } from "@iconify/react";
 import Link from "next/link";
 
 import { FeedComposer } from "@/components/app/feed-composer";
@@ -20,6 +21,7 @@ import { IndiaIssueMap } from "@/components/app/india-issue-map";
 import { IssueCard } from "@/components/app/issue-card";
 import { Button } from "@/components/ui/button";
 import { issueToRoom, listPublicIssues } from "@/lib/crox-issues";
+import { listVideoUpdates } from "@/lib/crox-video-updates";
 
 const tabs = ["For you", "Assam", "India-wide", "Evidence", "Live"];
 
@@ -47,6 +49,9 @@ export default async function FeedPage() {
       ]),
     )
     .slice(0, 6);
+  const videoUpdates = await listVideoUpdates({ limit: 6 })
+    .then((page) => page.items)
+    .catch(() => []);
 
   return (
     <>
@@ -77,6 +82,79 @@ export default async function FeedPage() {
           ))}
         </div>
       </header>
+
+      <section className="border-b border-border/35 bg-background px-4 py-4 dark:border-white/8">
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-sm font-bold">
+            <Icon icon="material-symbols:movie-rounded" className="size-4 text-brand" aria-hidden="true" />
+            Clips
+          </div>
+          <Link
+            href="/creels"
+            className="text-xs font-bold text-muted-foreground transition hover:text-brand"
+          >
+            View all
+          </Link>
+        </div>
+
+        {videoUpdates.length === 0 ? (
+          <div className="rounded-xl bg-muted/15 px-4 py-3 text-sm font-semibold text-muted-foreground ring-1 ring-border/20 dark:ring-white/8">
+            Issue-linked videos appear here after users publish them.
+          </div>
+        ) : (
+          <div className="-mx-4 flex gap-3 overflow-x-auto px-4 pb-1">
+            {videoUpdates.map((update) => (
+              <article
+                key={`video-reel-${update.id}`}
+                className="group w-40 shrink-0 overflow-hidden rounded-2xl bg-black shadow-lg shadow-black/15 ring-1 ring-white/10 transition hover:-translate-y-0.5 hover:ring-brand/35"
+              >
+                <div className="relative aspect-[9/16] bg-muted/30">
+                  {update.video_url ? (
+                    <video
+                      src={update.video_url}
+                      controls
+                      muted
+                      playsInline
+                      preload="metadata"
+                      className="h-full w-full bg-black object-cover transition duration-500 group-hover:scale-[1.03]"
+                    />
+                  ) : (
+                    <div className="flex h-full items-center justify-center px-4 text-center text-xs font-semibold text-white/70">
+                      Video unavailable
+                    </div>
+                  )}
+
+                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black via-black/25 to-black/10" />
+
+                  <div className="pointer-events-none absolute left-2.5 top-2.5 rounded-full bg-black/45 px-2 py-1 text-[9px] font-black uppercase tracking-[0.12em] text-white backdrop-blur">
+                    {update.issue_topic}
+                  </div>
+
+                  <span className="pointer-events-none absolute right-2.5 top-2.5 flex size-8 items-center justify-center rounded-full bg-white/18 text-white shadow-lg shadow-black/20 backdrop-blur transition group-hover:bg-brand">
+                    <Icon icon="material-symbols:play-arrow-rounded" className="size-5" aria-hidden="true" />
+                  </span>
+
+                  <div className="pointer-events-none absolute inset-x-0 bottom-0 p-3 text-white">
+                    <h2 className="line-clamp-2 text-sm font-black leading-4">
+                      {update.title}
+                    </h2>
+                    <p className="mt-1 line-clamp-1 text-[11px] font-semibold text-white/70">
+                      {update.issue_location}
+                    </p>
+                    <Link
+                      href={`/issues/${update.issue_slug}`}
+                      className="pointer-events-auto mt-2 inline-flex h-7 items-center gap-1.5 rounded-full bg-brand px-2.5 text-[11px] font-black text-primary-foreground transition hover:bg-brand/90"
+                    >
+                      <Icon icon="material-symbols:forum-rounded" className="size-3.5" aria-hidden="true" />
+                      Open
+                    </Link>
+                  </div>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
 
       <FeedComposer />
 

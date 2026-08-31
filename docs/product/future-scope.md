@@ -93,6 +93,34 @@ Rules:
 - The short must link back to the full issue room.
 - Verified facts and community claims must be separated.
 
+## Issue-Linked Video Updates
+
+Implemented MVP slice:
+
+- Users can submit a vertical portrait video update against an approved public
+  issue room.
+- The public feed uses the product term "Clips", not reels/shorts.
+- User-created video updates are published immediately.
+- Backend stores file metadata, storage key, dimensions and review status in
+  `issue_video_updates`.
+- Public listing returns approved video updates; moderator-hidden/rejected videos
+  are excluded.
+- Approved video updates can be reported by signed-in users with a structured
+  reason and optional context for moderators.
+- Moderators/admins can approve, reject, hide or delete video updates with a
+  required reason for hidden/rejected/deleted decisions.
+- Deleted video updates write an audit event with the structured moderation
+  reason.
+- After submitting a video update, the creator is redirected to Feed and sees the
+  published post directly.
+
+Deferred:
+
+- Moderator review UI for video updates.
+- Article and photo-story content formats.
+- Creator tools such as trimming, captions, reels-style editing and AI summaries.
+- Engagement features such as shares, saves and video-specific support counts.
+
 ## News and Media Platform
 
 Crox can later expand into a news and media platform after the issue-room
@@ -622,6 +650,11 @@ Product rules:
 - Public profile follows are an MVP social signal for public profiles. A user
   can follow or unfollow another public profile, but private profiles do not
   accept follows until a later follow-request workflow exists.
+- Issue-room community signals are lightweight feedback during the first 24
+  hours after room approval. Signals can say an issue looks accurate, was seen
+  locally, needs more evidence, might be false, is a duplicate or contains
+  sensitive/private information. Signals are not takedown votes; formal reports
+  and moderator actions stay separate.
 - A user can hold multiple verified helper roles.
 - Role verification should be separate from issue-specific help assignment.
 - A normal user can still raise their hand for a help slot on a specific issue,

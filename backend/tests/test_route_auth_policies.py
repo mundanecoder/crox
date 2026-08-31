@@ -12,10 +12,12 @@ PUBLIC_ROUTES = frozenset(
         ("issues/router.py", "get_issue"),
         ("issues/router.py", "list_issue_challenges"),
         ("issues/router.py", "list_issue_comments"),
+        ("issues/router.py", "list_issue_video_updates"),
         ("issues/router.py", "list_issues"),
         ("main.py", "health"),
         ("news/router.py", "list_news"),
         ("users/router.py", "get_public_profile"),
+        ("video_updates/router.py", "list_video_updates"),
         ("webhooks/router.py", "handle_clerk_webhook"),
     }
 )
@@ -27,9 +29,13 @@ AUTH_ONLY_ROUTES = frozenset(
         ("issue_requests/router.py", "create_issue_request_attachment_upload_url"),
         ("issue_requests/router.py", "delete_issue_request"),
         ("issues/router.py", "get_issue_engagement"),
+        ("issues/router.py", "get_issue_signals"),
         ("issues/router.py", "create_issue_comment"),
         ("issues/router.py", "create_issue_challenge"),
         ("issues/router.py", "create_issue_help_application"),
+        ("issues/router.py", "create_issue_signal"),
+        ("issues/router.py", "create_issue_video_update"),
+        ("issues/router.py", "create_issue_video_update_upload_url"),
         ("issues/router.py", "support_issue_comment"),
         ("issues/router.py", "support_issue_evidence"),
         ("issue_requests/router.py", "get_issue_request"),
@@ -53,6 +59,7 @@ AUTH_ONLY_ROUTES = frozenset(
         ("users/router.py", "get_me"),
         ("users/router.py", "unfollow_profile"),
         ("users/router.py", "update_settings"),
+        ("video_updates/router.py", "report_video_update"),
     }
 )
 
@@ -81,6 +88,9 @@ PERMISSION_ROUTES = frozenset(
         ("issue_requests/router.py", "review_issue_request_attachment"),
         ("moderation/router.py", "moderation_ping"),
         ("news/router.py", "ingest_news"),
+        ("video_updates/router.py", "delete_video_update"),
+        ("video_updates/router.py", "list_video_update_review_queue"),
+        ("video_updates/router.py", "review_video_update"),
     }
 )
 
