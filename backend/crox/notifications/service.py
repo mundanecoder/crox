@@ -90,3 +90,15 @@ class NotificationService:
             href="/profile",
             metadata_json={"profile_contact_request_id": contact_request.id},
         )
+
+    def notify_profile_followed(self, *, followed_user: User, follower: User) -> None:
+        follower_name = follower.display_name or follower.username or "A Crox user"
+        follower_handle = follower.username or f"user-{follower.id[:8]}"
+        self._repository.create(
+            user_id=followed_user.id,
+            notification_type=NotificationType.PROFILE_FOLLOWED,
+            title="New follower",
+            body=f"{follower_name} followed your public profile.",
+            href=f"/profiles/{follower_handle}",
+            metadata_json={"follower_user_id": follower.id},
+        )

@@ -414,7 +414,7 @@ function NotificationBell({ compact = false }: { compact?: boolean }) {
                 </span>
                 <p className="mt-3 text-sm font-bold">No new notifications</p>
                 <p className="mt-1 text-xs leading-5 text-muted-foreground">
-                  Issue request updates and moderator decisions will appear here.
+                  Issue updates, profile follows, and contact requests will appear here.
                 </p>
               </div>
             ) : null}

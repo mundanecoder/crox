@@ -8,6 +8,7 @@ export type CroxNotification = {
     | "issue_request_submitted"
     | "issue_request_approved"
     | "issue_request_rejected"
+    | "profile_followed"
     | "profile_contact_requested";
   title: string;
   body: string;
