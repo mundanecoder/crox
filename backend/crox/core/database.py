@@ -37,6 +37,7 @@ def create_all_for_tests(engine: Engine) -> None:
     from crox.issue_requests import models as issue_request_models  # noqa: F401
     from crox.issues import models as issue_models  # noqa: F401
     from crox.news import models as news_models  # noqa: F401
+    from crox.notifications import models as notification_models  # noqa: F401
     from crox.users import models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)

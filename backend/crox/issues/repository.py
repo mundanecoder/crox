@@ -42,10 +42,57 @@ class IssueRepository:
             )
         )
 
+    def list_moderation_page(
+        self,
+        *,
+        limit: int,
+        offset: int,
+        search: str | None = None,
+        status_filter: IssueStatus | None = None,
+    ) -> tuple[list[Issue], int]:
+        filters = []
+        if status_filter is not None:
+            filters.append(Issue.status == status_filter)
+        if search:
+            pattern = f"%{search.strip()}%"
+            filters.append(
+                or_(
+                    Issue.title.ilike(pattern),
+                    Issue.description.ilike(pattern),
+                    Issue.topic.ilike(pattern),
+                    Issue.scope.ilike(pattern),
+                    Issue.location.ilike(pattern),
+                )
+            )
+
+        total = (
+            self._db.scalar(select(func.count()).select_from(Issue).where(*filters))
+            or 0
+        )
+        items = list(
+            self._db.scalars(
+                select(Issue)
+                .where(*filters)
+                .order_by(desc(Issue.updated_at), desc(Issue.created_at))
+                .limit(limit)
+                .offset(offset)
+            )
+        )
+        return items, total
+
     def get_by_slug(self, slug: str) -> Issue | None:
         return self._db.scalar(
             select(Issue).where(Issue.slug == slug, self._public_issue_filter())
         )
+
+    def get_any_by_slug(self, slug: str) -> Issue | None:
+        return self._db.scalar(select(Issue).where(Issue.slug == slug))
+
+    def save_issue(self, issue: Issue) -> Issue:
+        self._db.add(issue)
+        self._db.flush()
+        self._db.refresh(issue)
+        return issue
 
     def get_creator(self, issue: Issue) -> User | None:
         return self._db.get(User, issue.creator_user_id)

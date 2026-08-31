@@ -28,8 +28,10 @@ from crox.issues.models import (
     IssueHelpApplicationStatus,
     IssueRoomAffectedMarker,
     IssueRoomWatch,
+    IssueStatus,
 )
 from crox.main import create_app
+from crox.notifications.models import Notification
 from crox.storage import PresignedUpload
 from crox.users.models import PlatformRole
 from crox.users.repository import UserRepository
@@ -444,8 +446,346 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body["interest_topics"], ["roads", "water"])
         self.assertEqual(body["issue_count"], 1)
         self.assertEqual(body["comment_count"], 1)
-        self.assertNotIn("email", body)
+        self.assertIsNone(body["email"])
         self.assertEqual(self.verifier.calls, 0)
+
+    async def test_user_settings_can_hide_public_profile_fields(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            user.username = "citizen-one"
+            user.state = "Assam"
+            user.district = "Barpeta"
+            user.preferred_languages = ["English", "Assamese"]
+            user.interest_topics = ["roads", "water"]
+            user.participation_intent = "volunteer"
+            user.help_note = "I can report local updates."
+            db.add(user)
+            db.commit()
+
+        update_response = await self.client.put(
+            "/api/v1/users/me/settings",
+            json={
+                "username": "citizen-one",
+                "show_email_on_profile": True,
+                "show_location_on_profile": False,
+                "show_languages_on_profile": False,
+                "show_topics_on_profile": False,
+                "show_participation_intent_on_profile": False,
+                "show_help_note_on_profile": False,
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        public_response = await self.client.get("/api/v1/users/profiles/citizen-one")
+
+        self.assertEqual(update_response.status_code, 200)
+        self.assertTrue(update_response.json()["show_email_on_profile"])
+        self.assertEqual(public_response.status_code, 200)
+        body = public_response.json()
+        self.assertEqual(body["email"], "citizen@example.com")
+        self.assertIsNone(body["state"])
+        self.assertIsNone(body["district"])
+        self.assertEqual(body["preferred_languages"], [])
+        self.assertEqual(body["interest_topics"], [])
+        self.assertIsNone(body["participation_intent"])
+        self.assertIsNone(body["help_note"])
+
+    async def test_private_profile_hides_public_activity_and_details(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            user.username = "citizen-one"
+            user.state = "Assam"
+            user.district = "Barpeta"
+            user.preferred_languages = ["English", "Assamese"]
+            user.interest_topics = ["roads", "water"]
+            user.participation_intent = "volunteer"
+            user.help_note = "I can report local updates."
+            db.add(user)
+            db.flush()
+            issue = Issue(
+                creator_user_id=user.id,
+                slug="private-profile-issue",
+                title="Private profile issue",
+                description="Public activity should be hidden when profile is private.",
+                topic="roads",
+                scope="District",
+                location="Barpeta, Assam",
+                evidence_note="Public evidence note.",
+            )
+            db.add(issue)
+            db.flush()
+            db.add(
+                IssueComment(
+                    issue_id=issue.id,
+                    author_user_id=user.id,
+                    body="This public comment should not count on a private profile.",
+                    status=IssueCommentStatus.VISIBLE,
+                )
+            )
+            db.commit()
+
+        update_response = await self.client.put(
+            "/api/v1/users/me/settings",
+            json={
+                "username": "citizen-one",
+                "profile_visibility": "private",
+                "show_email_on_profile": True,
+                "show_location_on_profile": True,
+                "show_languages_on_profile": True,
+                "show_topics_on_profile": True,
+                "show_participation_intent_on_profile": True,
+                "show_help_note_on_profile": True,
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        public_response = await self.client.get("/api/v1/users/profiles/citizen-one")
+
+        self.assertEqual(update_response.status_code, 200)
+        self.assertEqual(update_response.json()["profile_visibility"], "private")
+        self.assertEqual(public_response.status_code, 200)
+        body = public_response.json()
+        self.assertEqual(body["profile_visibility"], "private")
+        self.assertIsNone(body["email"])
+        self.assertIsNone(body["state"])
+        self.assertIsNone(body["district"])
+        self.assertEqual(body["preferred_languages"], [])
+        self.assertEqual(body["interest_topics"], [])
+        self.assertIsNone(body["participation_intent"])
+        self.assertIsNone(body["help_note"])
+        self.assertEqual(body["issue_count"], 0)
+        self.assertEqual(body["comment_count"], 0)
+
+    async def test_user_can_follow_and_unfollow_public_profile(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            target = UserRepository(db).create_clerk_user(
+                clerk_user_id="target_user",
+                email="target@example.com",
+                display_name="Target User",
+            )
+            target.username = "target-user"
+            db.add(target)
+            db.commit()
+
+        follow_response = await self.client.post(
+            "/api/v1/users/profiles/target-user/follow",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        repeat_response = await self.client.post(
+            "/api/v1/users/profiles/target-user/follow",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        relationship_response = await self.client.get(
+            "/api/v1/users/profiles/target-user/relationship",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        unfollow_response = await self.client.delete(
+            "/api/v1/users/profiles/target-user/follow",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(follow_response.status_code, 200)
+        self.assertTrue(follow_response.json()["is_following"])
+        self.assertEqual(follow_response.json()["follower_count"], 1)
+        self.assertEqual(repeat_response.status_code, 200)
+        self.assertEqual(repeat_response.json()["follower_count"], 1)
+        self.assertEqual(relationship_response.status_code, 200)
+        self.assertTrue(relationship_response.json()["is_following"])
+        self.assertEqual(unfollow_response.status_code, 200)
+        self.assertFalse(unfollow_response.json()["is_following"])
+        self.assertEqual(unfollow_response.json()["follower_count"], 0)
+
+    async def test_user_cannot_follow_self_or_private_profile(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            viewer = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            viewer.username = "citizen-one"
+            private_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="private_user",
+                email="private@example.com",
+                display_name="Private User",
+            )
+            private_user.username = "private-user"
+            private_user.profile_visibility = "private"
+            db.add_all([viewer, private_user])
+            db.commit()
+
+        self_follow_response = await self.client.post(
+            "/api/v1/users/profiles/citizen-one/follow",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        private_follow_response = await self.client.post(
+            "/api/v1/users/profiles/private-user/follow",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(self_follow_response.status_code, 400)
+        self.assertEqual(private_follow_response.status_code, 403)
+        self.assertEqual(
+            private_follow_response.json()["detail"], "This profile is private."
+        )
+
+    async def test_user_can_request_contact_with_public_profile(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            recipient = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            recipient.username = "citizen-one"
+            requester = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_other",
+                email="other@example.com",
+                display_name="Other Citizen",
+            )
+            requester.username = "other-user"
+            db.add_all([recipient, requester])
+            db.commit()
+
+        create_response = await self.client.post(
+            "/api/v1/users/profiles/citizen-one/contact-requests",
+            json={"message": "I can help with local evidence collection."},
+            headers={"Authorization": "Bearer other-user"},
+        )
+        duplicate_response = await self.client.post(
+            "/api/v1/users/profiles/citizen-one/contact-requests",
+            json={"message": "Second request should reuse the pending request."},
+            headers={"Authorization": "Bearer other-user"},
+        )
+        inbox_response = await self.client.get(
+            "/api/v1/users/me/contact-requests",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        notifications_response = await self.client.get(
+            "/api/v1/notifications",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(create_response.status_code, 201)
+        self.assertEqual(create_response.json()["requester_handle"], "other-user")
+        self.assertEqual(create_response.json()["status"], "pending")
+        self.assertEqual(duplicate_response.status_code, 201)
+        self.assertEqual(duplicate_response.json()["id"], create_response.json()["id"])
+        self.assertEqual(inbox_response.status_code, 200)
+        self.assertEqual(inbox_response.json()["total"], 1)
+        self.assertEqual(inbox_response.json()["items"][0]["requester_handle"], "other-user")
+        self.assertEqual(notifications_response.status_code, 200)
+        self.assertEqual(notifications_response.json()["unread_count"], 1)
+        self.assertEqual(
+            notifications_response.json()["items"][0]["notification_type"],
+            "profile_contact_requested",
+        )
+
+    async def test_user_cannot_request_contact_with_self_or_private_profile(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            viewer = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            viewer.username = "citizen-one"
+            private_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="private_user",
+                email="private@example.com",
+                display_name="Private User",
+            )
+            private_user.username = "private-user"
+            private_user.profile_visibility = "private"
+            db.add_all([viewer, private_user])
+            db.commit()
+
+        self_request_response = await self.client.post(
+            "/api/v1/users/profiles/citizen-one/contact-requests",
+            json={"message": "Self contact request."},
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        private_request_response = await self.client.post(
+            "/api/v1/users/profiles/private-user/contact-requests",
+            json={"message": "Private profile request."},
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(self_request_response.status_code, 400)
+        self.assertEqual(private_request_response.status_code, 403)
+
+    async def test_username_can_only_change_once_every_30_days(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            user.username = "citizen-one"
+            user.username_updated_at = datetime.now(UTC)
+            db.add(user)
+            db.commit()
+
+        response = await self.client.put(
+            "/api/v1/users/me/settings",
+            json={
+                "username": "citizen-two",
+                "show_email_on_profile": False,
+                "show_location_on_profile": True,
+                "show_languages_on_profile": True,
+                "show_topics_on_profile": True,
+                "show_participation_intent_on_profile": True,
+                "show_help_note_on_profile": True,
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(
+            response.json()["detail"],
+            "Username can only be changed once every 30 days.",
+        )
+
+    async def test_username_can_change_after_30_days(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            user.username = "citizen-one"
+            user.username_updated_at = datetime.now(UTC) - timedelta(days=31)
+            db.add(user)
+            db.commit()
+
+        response = await self.client.put(
+            "/api/v1/users/me/settings",
+            json={
+                "username": "citizen-two",
+                "show_email_on_profile": False,
+                "show_location_on_profile": True,
+                "show_languages_on_profile": True,
+                "show_topics_on_profile": True,
+                "show_participation_intent_on_profile": True,
+                "show_help_note_on_profile": True,
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["username"], "citizen-two")
+        self.assertIsNotNone(response.json()["username_updated_at"])
 
     async def test_onboarding_requires_at_least_one_topic(self) -> None:
         response = await self.client.put(
@@ -3000,6 +3340,272 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), [])
+
+    async def test_creating_issue_request_creates_notification_for_owner(self) -> None:
+        await self.client.get(
+            "/api/v1/users/me",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        response = await self.client.post(
+            "/api/v1/issue-requests",
+            json={
+                "title": "Street light outage",
+                "description": "Street lights are not working near the school road.",
+                "topic": "roads",
+                "scope": "Ward",
+                "location": "Barpeta, Assam",
+                "latitude": 26.322,
+                "longitude": 91.012,
+                "evidence_note": "Photos can be added after submission.",
+                "show_creator_name": False,
+                "requested_help_types": [],
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        notifications_response = await self.client.get(
+            "/api/v1/notifications",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(notifications_response.status_code, 200)
+        body = notifications_response.json()
+        self.assertEqual(body["unread_count"], 1)
+        self.assertEqual(body["items"][0]["notification_type"], "issue_request_submitted")
+        self.assertEqual(body["items"][0]["href"], f"/requests/{response.json()['id']}")
+
+    async def test_issue_request_review_creates_decision_notification(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Water supply issue",
+                description="Water supply has been blocked for several days.",
+                topic="water",
+                scope="Ward",
+                location="Barpeta, Assam",
+                latitude=26.322,
+                longitude=91.012,
+                evidence_note="Local residents can provide photos.",
+            )
+            db.add(issue_request)
+            db.commit()
+            request_id = issue_request.id
+
+        response = await self.client.patch(
+            f"/api/v1/issue-requests/{request_id}/review",
+            json={
+                "status": "rejected",
+                "review_reason": "Needs clearer location evidence.",
+            },
+            headers={"Authorization": "Bearer moderator"},
+        )
+        notifications_response = await self.client.get(
+            "/api/v1/notifications",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        body = notifications_response.json()
+        self.assertEqual(body["unread_count"], 1)
+        self.assertEqual(body["items"][0]["notification_type"], "issue_request_rejected")
+        self.assertIn("Needs clearer location evidence.", body["items"][0]["body"])
+
+    async def test_user_can_mark_notification_read(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            notification = Notification(
+                user_id=normal_user.id,
+                notification_type="issue_request_submitted",
+                title="Issue request submitted",
+                body="Your issue request is waiting for review.",
+                href="/requests/abc",
+                metadata_json={},
+            )
+            db.add(notification)
+            db.commit()
+            notification_id = notification.id
+
+        response = await self.client.patch(
+            f"/api/v1/notifications/{notification_id}/read",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        notifications_response = await self.client.get(
+            "/api/v1/notifications",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNotNone(response.json()["read_at"])
+        self.assertEqual(notifications_response.json()["unread_count"], 0)
+
+    async def test_normal_user_cannot_list_moderation_issues(self) -> None:
+        response = await self.client.get(
+            "/api/v1/issues/moderation/all",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(response.status_code, 403)
+
+    async def test_moderator_can_list_all_moderation_issues(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            db.add_all(
+                [
+                    Issue(
+                        creator_user_id=normal_user.id,
+                        slug="visible-public-issue",
+                        title="Visible public issue",
+                        description="Moderators should see this open issue.",
+                        topic="roads",
+                        scope="District",
+                        location="Guwahati, Assam",
+                        evidence_note="",
+                        status=IssueStatus.OPEN,
+                    ),
+                    Issue(
+                        creator_user_id=normal_user.id,
+                        slug="archived-public-issue",
+                        title="Archived public issue",
+                        description="Moderators should still see this archived issue.",
+                        topic="water",
+                        scope="Ward",
+                        location="Barpeta, Assam",
+                        evidence_note="",
+                        status=IssueStatus.ARCHIVED,
+                    ),
+                ]
+            )
+            db.commit()
+
+        response = await self.client.get(
+            "/api/v1/issues/moderation/all",
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["total"], 2)
+        self.assertEqual(
+            {item["slug"] for item in body["items"]},
+            {"visible-public-issue", "archived-public-issue"},
+        )
+
+    async def test_moderator_can_archive_issue_from_public_view_with_reason(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            db.add(
+                Issue(
+                    creator_user_id=normal_user.id,
+                    slug="hide-this-public-issue",
+                    title="Hide this public issue",
+                    description="Moderators need to remove this from public view.",
+                    topic="roads",
+                    scope="District",
+                    location="Guwahati, Assam",
+                    evidence_note="",
+                    status=IssueStatus.OPEN,
+                )
+            )
+            db.commit()
+
+        response = await self.client.patch(
+            "/api/v1/issues/moderation/hide-this-public-issue/status",
+            json={
+                "status": "archived",
+                "reason": "Sensitive details need review before public display.",
+            },
+            headers={"Authorization": "Bearer moderator"},
+        )
+        public_response = await self.client.get(
+            "/api/v1/issues/hide-this-public-issue",
+        )
+        staff_response = await self.client.get(
+            "/api/v1/issues/moderation/all?status=archived",
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "archived")
+        self.assertEqual(public_response.status_code, 404)
+        self.assertEqual(staff_response.status_code, 200)
+        self.assertEqual(staff_response.json()["items"][0]["slug"], "hide-this-public-issue")
+
+    async def test_moderation_issue_status_change_requires_reason(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            db.add(
+                Issue(
+                    creator_user_id=normal_user.id,
+                    slug="needs-status-reason",
+                    title="Needs status reason",
+                    description="Status changes need accountability.",
+                    topic="roads",
+                    scope="District",
+                    location="Guwahati, Assam",
+                    evidence_note="",
+                    status=IssueStatus.OPEN,
+                )
+            )
+            db.commit()
+
+        response = await self.client.patch(
+            "/api/v1/issues/moderation/needs-status-reason/status",
+            json={"status": "archived", "reason": ""},
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(response.status_code, 422)
 
     async def test_approved_attachment_is_hidden_until_issue_request_is_approved(self) -> None:
         session_factory = self.app.state.db_session_factory

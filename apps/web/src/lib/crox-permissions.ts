@@ -1,4 +1,5 @@
 export type CroxPlatformRole = "normal_user" | "moderator" | "admin";
+export type CroxProfileVisibility = "public" | "private";
 
 export type CroxPermission =
   | "issue:view"
@@ -19,6 +20,7 @@ export type CroxUser = {
   display_name: string | null;
   avatar_url: string | null;
   username: string | null;
+  username_updated_at: string | null;
   state: string | null;
   district: string | null;
   age_group: string | null;
@@ -26,6 +28,13 @@ export type CroxUser = {
   interest_topics: string[];
   participation_intent: string | null;
   help_note: string | null;
+  profile_visibility: CroxProfileVisibility;
+  show_email_on_profile: boolean;
+  show_location_on_profile: boolean;
+  show_languages_on_profile: boolean;
+  show_topics_on_profile: boolean;
+  show_participation_intent_on_profile: boolean;
+  show_help_note_on_profile: boolean;
   onboarding_completed_at: string | null;
   platform_role: CroxPlatformRole;
   permissions?: CroxPermission[];
