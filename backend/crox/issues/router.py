@@ -8,7 +8,7 @@ from crox.core.config import Settings
 from crox.core.database import get_db
 from crox.core.rate_limit import RateLimiter
 from crox.issue_requests.models import IssueRequestAttachment
-from crox.issues.models import Issue
+from crox.issues.models import Issue, IssueStatus
 from crox.issues.schemas import (
     IssueActivityResponse,
     IssueChallengeCreate,
@@ -27,7 +27,9 @@ from crox.issues.schemas import (
     IssueHelpApplicationReview,
     IssueHelpAssignmentCreate,
     IssueHelpAssignmentResponse,
+    IssuePageResponse,
     IssueResponse,
+    IssueStatusUpdate,
 )
 from crox.issues.service import IssueService
 from crox.storage import StorageConfigurationError, StorageSigner
@@ -68,6 +70,78 @@ def list_issues(
         )
         for issue in issue_service.list_published()
     ]
+
+
+@router.get("/moderation/all", response_model=IssuePageResponse)
+def list_moderation_issues(
+    actor: ActorContext = Depends(
+        require_permission(
+            AuthzFeature.ISSUE_REQUEST,
+            AuthzAction.REVIEW_ISSUE_REQUEST,
+        )
+    ),
+    db: Session = Depends(get_db),
+    storage_signer: StorageSigner = Depends(get_storage_signer),
+    limit: int = Query(default=25, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    search: str | None = Query(default=None, min_length=1, max_length=120),
+    status_filter: IssueStatus | None = Query(default=None, alias="status"),
+) -> IssuePageResponse:
+    del actor
+    issue_service = IssueService(db)
+    issues, total = issue_service.list_moderation_issues(
+        limit=limit,
+        offset=offset,
+        search=search,
+        status_filter=status_filter,
+    )
+    return IssuePageResponse(
+        items=[
+            issue_response(
+                issue=issue,
+                creator=issue_service.get_creator(issue),
+                evidence=issue_service.list_approved_evidence(issue),
+                comment_count=issue_service.count_visible_comments(issue),
+                challenge_count=issue_service.count_accepted_challenges(issue),
+                help_assignments=issue_service.list_active_help_assignments(issue),
+                storage_signer=storage_signer,
+            )
+            for issue in issues
+        ],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.patch("/moderation/{slug}/status", response_model=IssueResponse)
+def update_moderation_issue_status(
+    slug: str,
+    payload: IssueStatusUpdate,
+    actor: ActorContext = Depends(
+        require_permission(
+            AuthzFeature.ISSUE_REQUEST,
+            AuthzAction.REVIEW_ISSUE_REQUEST,
+        )
+    ),
+    db: Session = Depends(get_db),
+    storage_signer: StorageSigner = Depends(get_storage_signer),
+) -> IssueResponse:
+    issue_service = IssueService(db)
+    issue = issue_service.update_issue_status_for_actor(
+        slug=slug,
+        actor=actor,
+        payload=payload,
+    )
+    return issue_response(
+        issue=issue,
+        creator=issue_service.get_creator(issue),
+        evidence=issue_service.list_approved_evidence(issue),
+        comment_count=issue_service.count_visible_comments(issue),
+        challenge_count=issue_service.count_accepted_challenges(issue),
+        help_assignments=issue_service.list_active_help_assignments(issue),
+        storage_signer=storage_signer,
+    )
 
 
 @router.get("/{slug}", response_model=IssueResponse)

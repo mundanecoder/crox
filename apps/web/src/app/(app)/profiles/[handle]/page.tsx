@@ -5,6 +5,7 @@ import {
   Languages,
   MapPin,
   MessageCircle,
+  Mail,
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
@@ -12,6 +13,7 @@ import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 
 import { IssueCard } from "@/components/app/issue-card";
+import { ProfileFollowButton } from "@/components/app/profile-follow-button";
 import { UserAvatar } from "@/components/app/user-avatar";
 import { getPublicUserProfile } from "@/lib/crox-users";
 import { issueToRoom, listPublicIssues } from "@/lib/crox-issues";
@@ -26,9 +28,10 @@ export default async function PublicProfilePage({
 
   if (!profile) notFound();
 
-  const issues = await listPublicIssues();
+  const isPrivate = profile.profile_visibility === "private";
+  const issues = isPrivate ? [] : await listPublicIssues();
   const createdRooms = issues
-    .filter((issue) => issue.creator_handle === profile.handle)
+    .filter((issue) => issue.creator_user_id === profile.id)
     .map(issueToRoom);
   const location = [profile.district, profile.state].filter(Boolean).join(", ");
 
@@ -58,17 +61,26 @@ export default async function PublicProfilePage({
             </div>
           </div>
 
-          <div className="hidden rounded-xl bg-muted/20 px-4 py-3 text-right ring-1 ring-border/20 sm:block dark:ring-white/8">
-            <p className="text-xl font-black">
-              {profile.issue_count + profile.comment_count}
-            </p>
-            <p className="text-[11px] font-bold text-muted-foreground">
-              public signals
-            </p>
+          <div className="flex shrink-0 flex-col items-end gap-3">
+            {!isPrivate ? (
+              <ProfileFollowButton
+                handle={profile.handle}
+                profileUserId={profile.id}
+                initialFollowerCount={profile.follower_count}
+              />
+            ) : null}
+            <div className="hidden rounded-xl bg-muted/20 px-4 py-3 text-right ring-1 ring-border/20 sm:block dark:ring-white/8">
+              <p className="text-xl font-black">
+                {profile.issue_count + profile.comment_count}
+              </p>
+              <p className="text-[11px] font-bold text-muted-foreground">
+                public signals
+              </p>
+            </div>
           </div>
         </div>
 
-        {profile.help_note ? (
+        {profile.help_note && !isPrivate ? (
           <p className="mt-4 px-2 text-sm leading-6 text-muted-foreground">
             {profile.help_note}
           </p>
@@ -85,67 +97,88 @@ export default async function PublicProfilePage({
               {location}
             </span>
           ) : null}
+          {profile.email ? (
+            <span className="inline-flex items-center gap-1.5">
+              <Mail className="size-3.5 text-brand" aria-hidden="true" />
+              {profile.email}
+            </span>
+          ) : null}
           <span className="inline-flex items-center gap-1.5">
             <CalendarDays className="size-3.5 text-brand" aria-hidden="true" />
             Joined {formatDate(profile.created_at)}
           </span>
         </div>
 
-        <div className="mt-5 grid grid-cols-2 overflow-hidden rounded-xl bg-muted/20 ring-1 ring-border/20 sm:grid-cols-4 dark:ring-white/8">
-          <ProfileStat label="rooms" value={profile.issue_count} />
-          <ProfileStat label="comments" value={profile.comment_count} />
-          <ProfileStat label="topics" value={profile.interest_topics.length} />
-          <ProfileStat label="languages" value={profile.preferred_languages.length} />
-        </div>
+        {!isPrivate ? (
+          <div className="mt-5 grid grid-cols-2 overflow-hidden rounded-xl bg-muted/20 ring-1 ring-border/20 sm:grid-cols-4 dark:ring-white/8">
+            <ProfileStat label="rooms" value={profile.issue_count} />
+            <ProfileStat label="comments" value={profile.comment_count} />
+            <ProfileStat label="followers" value={profile.follower_count} />
+            <ProfileStat label="following" value={profile.following_count} />
+          </div>
+        ) : null}
       </header>
 
-      <section className="grid gap-4 border-b border-border/35 px-4 py-5 md:grid-cols-2 dark:border-white/8">
-        <ProfilePanel
-          icon={<Sparkles className="size-3.5" aria-hidden="true" />}
-          title="Focus areas"
-          items={profile.interest_topics}
-          emptyText="No focus areas added yet."
-        />
-        <ProfilePanel
-          icon={<Languages className="size-3.5" aria-hidden="true" />}
-          title="Languages"
-          items={profile.preferred_languages}
-          emptyText="No public languages added yet."
-        />
-      </section>
-
-      <section className="border-b border-border/35 px-4 py-5 dark:border-white/8">
-        <div className="mb-4 flex items-center gap-2 text-sm font-bold">
-          <FileText className="size-4 text-brand" aria-hidden="true" />
-          Contribution summary
-        </div>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <SummaryCard
-            title="Issue rooms started"
-            detail="Approved public rooms opened by this profile."
-            value={profile.issue_count}
-          />
-          <SummaryCard
-            title="Discussion comments"
-            detail="Visible discussion updates and replies."
-            value={profile.comment_count}
-          />
-        </div>
-      </section>
-
-      <section className="pb-24">
-        <div className="flex items-center gap-2 border-b border-border/35 px-4 py-4 text-sm font-bold dark:border-white/8">
-          <MessageCircle className="size-4 text-brand" aria-hidden="true" />
-          Issue rooms started
-        </div>
-        {createdRooms.length ? (
-          createdRooms.map((issue) => <IssueCard key={issue.slug} issue={issue} />)
-        ) : (
-          <div className="px-4 py-8 text-sm text-muted-foreground">
-            This profile has not started a public issue room yet.
+      {isPrivate ? (
+        <section className="px-4 py-8">
+          <div className="rounded-xl bg-muted/18 p-5 ring-1 ring-border/20 dark:ring-white/8">
+            <p className="text-sm font-bold">This profile is private</p>
+            <p className="mt-2 max-w-lg text-sm leading-6 text-muted-foreground">
+              Public details and contribution history are hidden by this user.
+            </p>
           </div>
-        )}
-      </section>
+        </section>
+      ) : (
+        <>
+          <section className="grid gap-4 border-b border-border/35 px-4 py-5 md:grid-cols-2 dark:border-white/8">
+            <ProfilePanel
+              icon={<Sparkles className="size-3.5" aria-hidden="true" />}
+              title="Focus areas"
+              items={profile.interest_topics}
+              emptyText="No focus areas added yet."
+            />
+            <ProfilePanel
+              icon={<Languages className="size-3.5" aria-hidden="true" />}
+              title="Languages"
+              items={profile.preferred_languages}
+              emptyText="No public languages added yet."
+            />
+          </section>
+
+          <section className="border-b border-border/35 px-4 py-5 dark:border-white/8">
+            <div className="mb-4 flex items-center gap-2 text-sm font-bold">
+              <FileText className="size-4 text-brand" aria-hidden="true" />
+              Contribution summary
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <SummaryCard
+                title="Issue rooms started"
+                detail="Approved public rooms opened by this profile."
+                value={profile.issue_count}
+              />
+              <SummaryCard
+                title="Discussion comments"
+                detail="Visible discussion updates and replies."
+                value={profile.comment_count}
+              />
+            </div>
+          </section>
+
+          <section className="pb-24">
+            <div className="flex items-center gap-2 border-b border-border/35 px-4 py-4 text-sm font-bold dark:border-white/8">
+              <MessageCircle className="size-4 text-brand" aria-hidden="true" />
+              Issue rooms started
+            </div>
+            {createdRooms.length ? (
+              createdRooms.map((issue) => <IssueCard key={issue.slug} issue={issue} />)
+            ) : (
+              <div className="px-4 py-8 text-sm text-muted-foreground">
+                This profile has not started a public issue room yet.
+              </div>
+            )}
+          </section>
+        </>
+      )}
     </article>
   );
 }

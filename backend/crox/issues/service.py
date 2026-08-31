@@ -14,6 +14,7 @@ from crox.issues.models import (
     IssueComment,
     IssueCommentStatus,
     IssueHelpApplicationStatus,
+    IssueStatus,
 )
 from crox.issues.repository import IssueRepository
 from crox.issues.schemas import (
@@ -24,6 +25,7 @@ from crox.issues.schemas import (
     IssueHelpApplicationCreate,
     IssueHelpApplicationReview,
     IssueHelpAssignmentCreate,
+    IssueStatusUpdate,
 )
 
 
@@ -42,8 +44,46 @@ class IssueService:
     def list_published(self) -> list[Issue]:
         return self._repository.list_published()
 
+    def list_moderation_issues(
+        self,
+        *,
+        limit: int,
+        offset: int,
+        search: str | None,
+        status_filter: IssueStatus | None,
+    ):
+        return self._repository.list_moderation_page(
+            limit=limit,
+            offset=offset,
+            search=search,
+            status_filter=status_filter,
+        )
+
     def get_by_slug(self, slug: str) -> Issue:
         return self._get_public_issue_by_slug(slug)
+
+    def update_issue_status_for_actor(
+        self,
+        *,
+        slug: str,
+        actor: ActorContext,
+        payload: IssueStatusUpdate,
+    ) -> Issue:
+        issue = self._repository.get_any_by_slug(slug)
+        if issue is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Issue not found.",
+            )
+        reason = payload.reason.strip()
+        if not reason:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="A reason is required when changing issue visibility.",
+            )
+        del actor
+        issue.status = payload.status
+        return self._repository.save_issue(issue)
 
     def get_creator(self, issue: Issue):
         return self._repository.get_creator(issue)

@@ -163,6 +163,13 @@ export type IssueHelpApplicationPage = {
   offset: number;
 };
 
+export type IssuePage = {
+  items: Issue[];
+  total: number;
+  limit: number;
+  offset: number;
+};
+
 export type PublicIssueEvidence = Issue["evidence_files"][number];
 
 export type IssueEngagement = {
@@ -194,6 +201,61 @@ export async function listPublicIssues() {
   }
 
   return (await response.json()) as Issue[];
+}
+
+export async function listModerationIssues(
+  getToken: GetToken,
+  params: {
+    limit?: number;
+    offset?: number;
+    search?: string;
+    status?: Issue["status"] | "all";
+  } = {},
+) {
+  const searchParams = new URLSearchParams();
+  searchParams.set("limit", String(params.limit ?? 25));
+  searchParams.set("offset", String(params.offset ?? 0));
+  if (params.search?.trim()) {
+    searchParams.set("search", params.search.trim());
+  }
+  if (params.status && params.status !== "all") {
+    searchParams.set("status", params.status);
+  }
+
+  const response = await croxApiFetch(
+    `/api/v1/issues/moderation/all?${searchParams}`,
+    {
+      getToken,
+    },
+  );
+
+  if (!response.ok) {
+    throw new Error(
+      await croxApiErrorMessage(response, "Issue rooms could not be loaded."),
+    );
+  }
+
+  return (await response.json()) as IssuePage;
+}
+
+export async function updateModerationIssueStatus(
+  slug: string,
+  payload: { status: Extract<Issue["status"], "open" | "archived">; reason: string },
+  getToken: GetToken,
+) {
+  const response = await croxApiFetch(`/api/v1/issues/moderation/${slug}/status`, {
+    method: "PATCH",
+    getToken,
+    body: JSON.stringify(payload),
+  });
+
+  if (!response.ok) {
+    throw new Error(
+      await croxApiErrorMessage(response, "Issue visibility could not be changed."),
+    );
+  }
+
+  return (await response.json()) as Issue;
 }
 
 export async function getIssueBySlug(slug: string) {

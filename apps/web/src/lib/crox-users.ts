@@ -1,4 +1,5 @@
 import { croxApiErrorMessage, croxPublicApiFetch } from "@/lib/crox-api";
+import type { CroxProfileVisibility } from "@/lib/crox-permissions";
 
 export type PublicUserProfile = {
   id: string;
@@ -6,15 +7,19 @@ export type PublicUserProfile = {
   display_name: string;
   avatar_url: string | null;
   username: string | null;
+  email: string | null;
   state: string | null;
   district: string | null;
   preferred_languages: string[];
   interest_topics: string[];
   participation_intent: string | null;
   help_note: string | null;
+  profile_visibility: CroxProfileVisibility;
   platform_role: "normal_user" | "moderator" | "admin";
   issue_count: number;
   comment_count: number;
+  follower_count: number;
+  following_count: number;
   created_at: string;
   onboarding_completed_at: string | null;
 };

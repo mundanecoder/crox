@@ -1,15 +1,21 @@
 "use client";
 
-import { Show, SignInButton, useClerk, useUser } from "@clerk/nextjs";
+import { Show, SignInButton, useAuth, useClerk, useUser } from "@clerk/nextjs";
 import { Icon } from "@iconify/react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import type { ReactNode } from "react";
 
 import { UserAvatar } from "@/components/app/user-avatar";
 import { Button } from "@/components/ui/button";
 import { useCurrentCroxUser } from "@/hooks/current-crox-user-provider";
+import {
+  listNotifications,
+  markAllNotificationsRead,
+  markNotificationRead,
+  type CroxNotification,
+} from "@/lib/crox-notifications";
 import { can, type CroxPermission } from "@/lib/crox-permissions";
 import { cn } from "@/lib/utils";
 
@@ -138,17 +144,15 @@ export function CroxAppShell({
               <Button size="sm" variant="ghost" aria-label="Search">
                 <Icon icon="material-symbols:search-rounded" className="size-4" aria-hidden="true" />
               </Button>
-              <Button size="sm" variant="ghost" aria-label="Notifications">
-                <Icon icon="material-symbols:notifications-rounded" className="size-4" aria-hidden="true" />
-              </Button>
+              <NotificationBell compact />
             </div>
           </header>
 
           {children}
         </section>
 
-        <aside className="sticky top-0 hidden h-screen overflow-y-auto bg-background/72 px-5 py-5 backdrop-blur-xl xl:block">
-          <div className="mb-5 flex items-center justify-end">
+        <aside className="sticky top-0 hidden h-screen overflow-visible bg-background/72 px-5 py-5 backdrop-blur-xl xl:block">
+          <div className="relative z-[90] mb-5 flex items-center justify-end gap-2">
             <Show
               when="signed-in"
               fallback={
@@ -160,9 +164,12 @@ export function CroxAppShell({
             }
           >
               <CroxAccountMenu />
+              <NotificationBell />
           </Show>
           </div>
-          {rightRail}
+          <div className="h-[calc(100vh-5.5rem)] overflow-y-auto">
+            {rightRail}
+          </div>
         </aside>
 
         <nav className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-border/35 bg-background/92 px-2 py-2 backdrop-blur-xl lg:hidden dark:border-white/8">
@@ -259,4 +266,202 @@ function CroxAccountMenu() {
       ) : null}
     </div>
   );
+}
+
+function NotificationBell({ compact = false }: { compact?: boolean }) {
+  const { getToken, isLoaded, isSignedIn } = useAuth();
+  const [isOpen, setIsOpen] = useState(false);
+  const [items, setItems] = useState<CroxNotification[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const refreshNotifications = useCallback(async () => {
+    if (!isLoaded || !isSignedIn) return;
+    setIsLoading(true);
+    setError(null);
+    try {
+      const page = await listNotifications(getToken, { limit: 8 });
+      setItems(page.items);
+      setUnreadCount(page.unread_count);
+    } catch {
+      setError("Could not load notifications.");
+    } finally {
+      setIsLoading(false);
+    }
+  }, [getToken, isLoaded, isSignedIn]);
+
+  async function openMenu() {
+    const nextOpen = !isOpen;
+    setIsOpen(nextOpen);
+    if (nextOpen) {
+      void refreshNotifications();
+    }
+  }
+
+  async function readAll() {
+    setError(null);
+    try {
+      await markAllNotificationsRead(getToken);
+      await refreshNotifications();
+    } catch {
+      setError("Could not mark notifications read.");
+    }
+  }
+
+  async function readOne(notification: CroxNotification) {
+    if (notification.read_at) return;
+    try {
+      await markNotificationRead(notification.id, getToken);
+      setUnreadCount((current) => Math.max(0, current - 1));
+      setItems((current) =>
+        current.map((item) =>
+          item.id === notification.id
+            ? { ...item, read_at: new Date().toISOString() }
+            : item,
+        ),
+      );
+    } catch {
+      setError("Could not update notification.");
+    }
+  }
+
+  return (
+    <div className="relative">
+      <Button
+        type="button"
+        size="sm"
+        variant="ghost"
+        aria-label="Notifications"
+        onClick={() => void openMenu()}
+        className="relative cursor-pointer"
+      >
+        <Icon icon="material-symbols:notifications-outline-rounded" className="size-4" aria-hidden="true" />
+        {unreadCount > 0 ? (
+          <span className="absolute -right-0.5 -top-0.5 flex min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-black leading-4 text-destructive-foreground">
+            {unreadCount > 9 ? "9+" : unreadCount}
+          </span>
+        ) : null}
+      </Button>
+
+      {isOpen ? (
+        <div
+          className={cn(
+            "z-[80] w-[24rem] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-xl bg-popover/82 shadow-xl ring-1 ring-border/35 backdrop-blur-xl dark:bg-popover/76 dark:ring-white/10",
+            compact
+              ? "fixed right-3 top-16"
+              : "absolute right-0 top-11 w-[17rem]",
+          )}
+        >
+          <div className="flex items-center justify-between gap-3 border-b border-border/25 px-3 py-2.5 dark:border-white/8">
+            <div>
+              <p className="text-sm font-bold">Notifications</p>
+              <p className="text-xs text-muted-foreground">
+                {unreadCount} unread
+              </p>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={unreadCount === 0}
+              onClick={() => void readAll()}
+              className="h-8 cursor-pointer px-2 text-xs disabled:cursor-not-allowed"
+            >
+              Mark read
+            </Button>
+          </div>
+
+          <div className="max-h-96 overflow-y-auto p-2">
+            {!isLoaded ? (
+              <div className="flex items-center gap-2 px-2 py-5 text-sm font-semibold text-muted-foreground">
+                <Icon
+                  icon="material-symbols:progress-activity"
+                  className="size-4 animate-spin text-brand"
+                  aria-hidden="true"
+                />
+                Checking sign-in
+              </div>
+            ) : null}
+
+            {isLoaded && !isSignedIn ? (
+              <p className="px-3 py-6 text-center text-sm font-medium text-muted-foreground">
+                Sign in to see notifications.
+              </p>
+            ) : null}
+
+            {isLoading ? (
+              <div className="flex items-center gap-2 px-2 py-5 text-sm font-semibold text-muted-foreground">
+                <Icon
+                  icon="material-symbols:progress-activity"
+                  className="size-4 animate-spin text-brand"
+                  aria-hidden="true"
+                />
+                Loading notifications
+              </div>
+            ) : null}
+
+            {error ? (
+              <p className="rounded-lg bg-destructive/10 px-3 py-2 text-xs font-semibold text-destructive">
+                {error}
+              </p>
+            ) : null}
+
+            {isLoaded && isSignedIn && !isLoading && !error && items.length === 0 ? (
+              <div className="px-4 py-8 text-center">
+                <span className="mx-auto flex size-10 items-center justify-center rounded-lg bg-muted/35 text-muted-foreground">
+                  <Icon icon="material-symbols:notifications-off-rounded" className="size-5" aria-hidden="true" />
+                </span>
+                <p className="mt-3 text-sm font-bold">No new notifications</p>
+                <p className="mt-1 text-xs leading-5 text-muted-foreground">
+                  Issue request updates and moderator decisions will appear here.
+                </p>
+              </div>
+            ) : null}
+
+            {isLoaded && isSignedIn && !isLoading && !error
+              ? items.map((notification) => (
+                  <Link
+                    key={notification.id}
+                    href={notification.href ?? "/requests"}
+                    onClick={() => {
+                      setIsOpen(false);
+                      void readOne(notification);
+                    }}
+                    className="flex gap-3 rounded-lg px-3 py-2.5 text-left transition hover:bg-muted/45"
+                  >
+                    <span
+                      className={cn(
+                        "mt-1 size-2 shrink-0 rounded-full",
+                        notification.read_at ? "bg-muted" : "bg-brand",
+                      )}
+                    />
+                    <span className="min-w-0">
+                      <span className="block line-clamp-1 text-sm font-bold">
+                        {notification.title}
+                      </span>
+                      <span className="mt-0.5 block line-clamp-2 text-xs leading-5 text-muted-foreground">
+                        {notification.body}
+                      </span>
+                      <span className="mt-1 block text-[11px] font-semibold text-muted-foreground">
+                        {formatNotificationDate(notification.created_at)}
+                      </span>
+                    </span>
+                  </Link>
+                ))
+              : null}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function formatNotificationDate(value: string) {
+  return new Intl.DateTimeFormat("en-IN", {
+    day: "2-digit",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(value));
 }

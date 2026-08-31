@@ -1,13 +1,23 @@
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from crox.issues.models import Issue, IssueComment, IssueCommentStatus, IssueStatus
-from crox.users.models import PlatformRole, User
+from crox.users.models import (
+    PlatformRole,
+    ProfileContactRequest,
+    ProfileContactRequestStatus,
+    ProfileFollow,
+    User,
+)
 
 
 class UserRepository:
     def __init__(self, db: Session) -> None:
         self._db = db
+
+    @property
+    def db(self) -> Session:
+        return self._db
 
     def get_by_clerk_user_id(self, clerk_user_id: str) -> User | None:
         return self._db.scalar(
@@ -115,6 +125,100 @@ class UserRepository:
                 IssueComment.status == IssueCommentStatus.VISIBLE.value,
             )
         ) or 0
+
+    def count_followers(self, user: User) -> int:
+        return self._db.scalar(
+            select(func.count())
+            .select_from(ProfileFollow)
+            .where(ProfileFollow.followed_user_id == user.id)
+        ) or 0
+
+    def count_following(self, user: User) -> int:
+        return self._db.scalar(
+            select(func.count())
+            .select_from(ProfileFollow)
+            .where(ProfileFollow.follower_user_id == user.id)
+        ) or 0
+
+    def is_following(self, *, follower: User, followed: User) -> bool:
+        return (
+            self._db.scalar(
+                select(ProfileFollow.id).where(
+                    ProfileFollow.follower_user_id == follower.id,
+                    ProfileFollow.followed_user_id == followed.id,
+                )
+            )
+            is not None
+        )
+
+    def follow(self, *, follower: User, followed: User) -> None:
+        if self.is_following(follower=follower, followed=followed):
+            return
+        self._db.add(
+            ProfileFollow(
+                follower_user_id=follower.id,
+                followed_user_id=followed.id,
+            )
+        )
+        self._db.flush()
+
+    def unfollow(self, *, follower: User, followed: User) -> None:
+        self._db.execute(
+            delete(ProfileFollow).where(
+                ProfileFollow.follower_user_id == follower.id,
+                ProfileFollow.followed_user_id == followed.id,
+            )
+        )
+        self._db.flush()
+
+    def get_pending_contact_request(
+        self, *, requester: User, recipient: User
+    ) -> ProfileContactRequest | None:
+        return self._db.scalar(
+            select(ProfileContactRequest).where(
+                ProfileContactRequest.requester_user_id == requester.id,
+                ProfileContactRequest.recipient_user_id == recipient.id,
+                ProfileContactRequest.status == ProfileContactRequestStatus.PENDING.value,
+            )
+        )
+
+    def create_contact_request(
+        self, *, requester: User, recipient: User, message: str | None
+    ) -> ProfileContactRequest:
+        existing = self.get_pending_contact_request(
+            requester=requester, recipient=recipient
+        )
+        if existing is not None:
+            return existing
+
+        contact_request = ProfileContactRequest(
+            requester_user_id=requester.id,
+            recipient_user_id=recipient.id,
+            message=message,
+        )
+        self._db.add(contact_request)
+        self._db.flush()
+        self._db.refresh(contact_request)
+        return contact_request
+
+    def list_contact_requests_for_recipient(
+        self, *, recipient: User, limit: int, offset: int
+    ) -> tuple[list[tuple[ProfileContactRequest, User]], int]:
+        base_filter = ProfileContactRequest.recipient_user_id == recipient.id
+        total = self._db.scalar(
+            select(func.count()).select_from(ProfileContactRequest).where(base_filter)
+        ) or 0
+        rows = list(
+            self._db.execute(
+                select(ProfileContactRequest, User)
+                .join(User, User.id == ProfileContactRequest.requester_user_id)
+                .where(base_filter)
+                .order_by(ProfileContactRequest.created_at.desc())
+                .limit(limit)
+                .offset(offset)
+            ).all()
+        )
+        return rows, total
 
     def create_clerk_user(
         self,

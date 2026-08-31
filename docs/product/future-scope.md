@@ -3,6 +3,82 @@
 Future scope comes after the issue room model, moderation, evidence quality,
 role governance and trust mechanics work.
 
+## Profile Privacy and Username Controls
+
+Users need profile privacy controls before public profiles are promoted widely.
+
+Direction:
+
+- Username is always public and cannot be hidden.
+- Email visibility defaults to private and can be turned on from Settings.
+- State and district visibility is configurable from Settings.
+- Preferred languages visibility is configurable from Settings.
+- Help note visibility is configurable from Settings.
+- Participation intent visibility is configurable from Settings.
+- Interest topics visibility is configurable from Settings.
+- Created issue rooms visibility should apply only to approved public rooms.
+- Pending, rejected and draft issue requests must stay private to the owner and
+  authorized moderators/admins.
+- Username changes must be backend-enforced and allowed at most once every 30
+  days.
+
+Implemented MVP slice:
+
+- User profile privacy fields are stored on `users`.
+- `username_updated_at` enforces the 30-day username-change limit.
+- `/api/v1/users/me/settings` saves account and public-profile visibility
+  settings.
+- Public profile responses redact fields according to the saved visibility
+  settings.
+
+Implementation notes for later:
+
+- Add a username-change ledger if support/audit needs more than the latest
+  change timestamp.
+- Add richer settings for notifications, blocked users, evidence attribution,
+  data export and verified-role applications.
+
+## Notifications
+
+Implemented MVP slice:
+
+- Users receive an in-app notification when they submit an issue request.
+- Users receive an in-app notification when their issue request is approved or
+  rejected.
+- The app shell notification bell can load recent notifications, show unread
+  count after opening and mark notifications read.
+
+Remaining direction:
+
+- Add notification preference settings.
+- Add notifications for request assignment, evidence review, comments,
+  challenges, help offers and watched-room activity.
+- Add background delivery channels only after in-app notification rules are
+  stable.
+
+## Paid Invite-Only Discussion Rooms
+
+Private invite-only discussion rooms are future paid functionality. They should
+not be added to the MVP public issue flow yet.
+
+Direction:
+
+- Normal users cannot create private rooms by default.
+- Paid entitlement, not general platform role, should unlock private-room
+  creation.
+- Admins may need operational access for safety/audit workflows, but moderators
+  should not automatically enter private rooms without a report or escalation.
+- Private rooms should have explicit membership, invite and visibility records.
+- Public civic issue rooms must remain free.
+
+Open product decisions:
+
+- Whether private rooms must be linked to a public issue/request or can be
+  standalone.
+- Whether invites are by username, email, invite link or all three.
+- Whether private rooms can later become public.
+- How reports, safety review and evidence moderation work inside private rooms.
+
 ## AI Issue Shorts/Reels
 
 Highly supported and verified issue rooms can later become AI-generated short
@@ -539,6 +615,13 @@ Government or official contact application:
 Product rules:
 
 - Proof documents must be private by default.
+- Public profile privacy is an MVP account setting. Private profiles expose only
+  the stable public handle/display shell and hide contact fields, location,
+  profile notes, tags, contribution counts and issue-room lists from public
+  visitors.
+- Public profile follows are an MVP social signal for public profiles. A user
+  can follow or unfollow another public profile, but private profiles do not
+  accept follows until a later follow-request workflow exists.
 - A user can hold multiple verified helper roles.
 - Role verification should be separate from issue-specific help assignment.
 - A normal user can still raise their hand for a help slot on a specific issue,

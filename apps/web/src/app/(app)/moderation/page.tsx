@@ -27,9 +27,12 @@ import {
   listIssueChallengeReviewQueue,
   listIssueCommentReviewQueue,
   listIssueHelpApplicationReviewQueue,
+  listModerationIssues,
   reviewIssueChallenge,
   reviewIssueComment,
   reviewIssueHelpApplication,
+  updateModerationIssueStatus,
+  type Issue,
   type IssueHelpApplication,
   type PublicIssueChallenge,
   type PublicIssueComment,
@@ -39,6 +42,12 @@ import { issueHelpLabel, issueHelpOptions } from "@/lib/issue-help";
 import { issueScopeOptions, issueTopicOptions } from "@/lib/issue-taxonomy";
 
 const issueScopes = issueScopeOptions.map((scope) => scope.label);
+const issueStatusFilters = [
+  { value: "all", label: "All statuses" },
+  { value: "open", label: "Public" },
+  { value: "archived", label: "Hidden" },
+  { value: "resolved", label: "Resolved" },
+] as const;
 
 const ageFilters = [
   { value: "all", label: "All ages", days: null },
@@ -76,6 +85,12 @@ export default function ModerationPage() {
     limit: 25,
     offset: 0,
   });
+  const [issuePage, setIssuePage] = useState({
+    items: [] as Issue[],
+    total: 0,
+    limit: 25,
+    offset: 0,
+  });
   const [selectedRequestId, setSelectedRequestId] = useState<string | null>(null);
   const [queueSearch, setQueueSearch] = useState("");
   const [duplicateFilter, setDuplicateFilter] = useState<
@@ -94,15 +109,21 @@ export default function ModerationPage() {
   >({});
   const [commentReviewReasons, setCommentReviewReasons] = useState<Record<string, string>>({});
   const [challengeReviewReasons, setChallengeReviewReasons] = useState<Record<string, string>>({});
+  const [issueVisibilityReasons, setIssueVisibilityReasons] = useState<Record<string, string>>({});
+  const [issueSearch, setIssueSearch] = useState("");
+  const [issueStatusFilter, setIssueStatusFilter] =
+    useState<(typeof issueStatusFilters)[number]["value"]>("all");
   const [isLoadingQueue, setIsLoadingQueue] = useState(false);
   const [isLoadingComments, setIsLoadingComments] = useState(false);
   const [isLoadingChallenges, setIsLoadingChallenges] = useState(false);
   const [isLoadingHelpApplications, setIsLoadingHelpApplications] = useState(false);
+  const [isLoadingIssues, setIsLoadingIssues] = useState(false);
   const [isLoadingReviewers, setIsLoadingReviewers] = useState(false);
   const [actionId, setActionId] = useState<string | null>(null);
   const [commentActionId, setCommentActionId] = useState<string | null>(null);
   const [challengeActionId, setChallengeActionId] = useState<string | null>(null);
   const [helpApplicationActionId, setHelpApplicationActionId] = useState<string | null>(null);
+  const [issueActionSlug, setIssueActionSlug] = useState<string | null>(null);
   const [assignmentActionId, setAssignmentActionId] = useState<string | null>(null);
   const [deleteActionId, setDeleteActionId] = useState<string | null>(null);
   const [isReviewWorkspaceOpen, setIsReviewWorkspaceOpen] = useState(false);
@@ -114,6 +135,7 @@ export default function ModerationPage() {
   const comments = commentPage.items;
   const challenges = challengePage.items;
   const helpApplications = helpApplicationPage.items;
+  const moderationIssues = issuePage.items;
   const reviewerById = useMemo(() => {
     return new Map(reviewers.map((reviewer) => [reviewer.id, reviewer]));
   }, [reviewers]);
@@ -149,6 +171,10 @@ export default function ModerationPage() {
   const canGoPreviousHelpApplications = helpApplicationPage.offset > 0;
   const canGoNextHelpApplications =
     helpApplicationPage.offset + helpApplicationPage.limit < helpApplicationPage.total;
+  const issuePageStart = issuePage.total === 0 ? 0 : issuePage.offset + 1;
+  const issuePageEnd = Math.min(issuePage.total, issuePage.offset + moderationIssues.length);
+  const canGoPreviousIssues = issuePage.offset > 0;
+  const canGoNextIssues = issuePage.offset + issuePage.limit < issuePage.total;
 
   const refreshQueue = useCallback(async (nextOffset: number) => {
     if (!canReview) return;
@@ -249,6 +275,27 @@ export default function ModerationPage() {
     }
   }, [canReview, getToken, helpApplicationPage.limit]);
 
+  const refreshIssueRooms = useCallback(async (nextOffset: number) => {
+    if (!canReview) return;
+
+    setIsLoadingIssues(true);
+    setErrorMessage(null);
+
+    try {
+      const nextPage = await listModerationIssues(getToken, {
+        limit: issuePage.limit,
+        offset: nextOffset,
+        search: issueSearch,
+        status: issueStatusFilter,
+      });
+      setIssuePage(nextPage);
+    } catch {
+      setErrorMessage("Could not load public issue rooms.");
+    } finally {
+      setIsLoadingIssues(false);
+    }
+  }, [canReview, getToken, issuePage.limit, issueSearch, issueStatusFilter]);
+
   useEffect(() => {
     if (!canReview) return;
     const timeoutId = window.setTimeout(() => {
@@ -256,6 +303,7 @@ export default function ModerationPage() {
       void refreshCommentQueue(0);
       void refreshChallengeQueue(0);
       void refreshHelpApplicationQueue(0);
+      void refreshIssueRooms(0);
     }, 300);
 
     return () => window.clearTimeout(timeoutId);
@@ -264,6 +312,7 @@ export default function ModerationPage() {
     refreshChallengeQueue,
     refreshCommentQueue,
     refreshHelpApplicationQueue,
+    refreshIssueRooms,
     refreshQueue,
   ]);
 
@@ -493,6 +542,41 @@ export default function ModerationPage() {
       setErrorMessage("Could not save the help offer review decision.");
     } finally {
       setHelpApplicationActionId(null);
+    }
+  }
+
+  async function updateIssueVisibility(
+    issue: Issue,
+    nextStatus: "open" | "archived",
+  ) {
+    const reason = issueVisibilityReasons[issue.slug]?.trim() ?? "";
+    if (!reason) {
+      setErrorMessage("Add a reason before changing issue visibility.");
+      return;
+    }
+
+    setIssueActionSlug(issue.slug);
+    setErrorMessage(null);
+
+    try {
+      await updateModerationIssueStatus(
+        issue.slug,
+        {
+          status: nextStatus,
+          reason,
+        },
+        getToken,
+      );
+      setIssueVisibilityReasons((current) => {
+        const next = { ...current };
+        delete next[issue.slug];
+        return next;
+      });
+      await refreshIssueRooms(issuePage.offset);
+    } catch {
+      setErrorMessage("Could not change issue visibility.");
+    } finally {
+      setIssueActionSlug(null);
     }
   }
 
@@ -888,6 +972,45 @@ export default function ModerationPage() {
               </div>
             </section>
 
+            <PublicIssueRoomsSection
+              actionSlug={issueActionSlug}
+              issues={moderationIssues}
+              isLoading={isLoadingIssues}
+              pageEnd={issuePageEnd}
+              pageStart={issuePageStart}
+              pageTotal={issuePage.total}
+              pageLimit={issuePage.limit}
+              search={issueSearch}
+              statusFilter={issueStatusFilter}
+              reasonBySlug={issueVisibilityReasons}
+              canGoPrevious={canGoPreviousIssues}
+              canGoNext={canGoNextIssues}
+              onSearchChange={(value) => {
+                setIssuePage((current) => ({ ...current, offset: 0 }));
+                setIssueSearch(value);
+              }}
+              onStatusFilterChange={(value) => {
+                setIssuePage((current) => ({ ...current, offset: 0 }));
+                setIssueStatusFilter(value);
+              }}
+              onPageLimitChange={(value) =>
+                setIssuePage((current) => ({ ...current, limit: value, offset: 0 }))
+              }
+              onReasonChange={(slug, value) =>
+                setIssueVisibilityReasons((current) => ({
+                  ...current,
+                  [slug]: value,
+                }))
+              }
+              onChangeVisibility={(issue, status) =>
+                void updateIssueVisibility(issue, status)
+              }
+              onPrevious={() =>
+                void refreshIssueRooms(Math.max(0, issuePage.offset - issuePage.limit))
+              }
+              onNext={() => void refreshIssueRooms(issuePage.offset + issuePage.limit)}
+            />
+
             <section className="overflow-hidden rounded-xl bg-muted/18 ring-1 ring-border/20 dark:ring-white/8">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/25 px-4 py-3 dark:border-white/8">
                 <div>
@@ -1137,6 +1260,278 @@ export default function ModerationPage() {
         ) : null}
       </section>
     </>
+  );
+}
+
+function PublicIssueRoomsSection({
+  actionSlug,
+  canGoNext,
+  canGoPrevious,
+  issues,
+  isLoading,
+  pageEnd,
+  pageLimit,
+  pageStart,
+  pageTotal,
+  reasonBySlug,
+  search,
+  statusFilter,
+  onChangeVisibility,
+  onNext,
+  onPageLimitChange,
+  onPrevious,
+  onReasonChange,
+  onSearchChange,
+  onStatusFilterChange,
+}: {
+  actionSlug: string | null;
+  canGoNext: boolean;
+  canGoPrevious: boolean;
+  issues: Issue[];
+  isLoading: boolean;
+  pageEnd: number;
+  pageLimit: number;
+  pageStart: number;
+  pageTotal: number;
+  reasonBySlug: Record<string, string>;
+  search: string;
+  statusFilter: (typeof issueStatusFilters)[number]["value"];
+  onChangeVisibility: (issue: Issue, status: "open" | "archived") => void;
+  onNext: () => void;
+  onPageLimitChange: (value: number) => void;
+  onPrevious: () => void;
+  onReasonChange: (slug: string, value: string) => void;
+  onSearchChange: (value: string) => void;
+  onStatusFilterChange: (
+    value: (typeof issueStatusFilters)[number]["value"],
+  ) => void;
+}) {
+  return (
+    <section className="overflow-hidden rounded-xl bg-muted/18 ring-1 ring-border/20 dark:ring-white/8">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/25 px-4 py-3 dark:border-white/8">
+        <div>
+          <h2 className="text-sm font-bold">Public issue rooms</h2>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Staff can find any issue room, hide it from public surfaces, or restore it.
+          </p>
+        </div>
+        {isLoading ? (
+          <span className="inline-flex items-center gap-2 text-xs font-semibold text-muted-foreground">
+            <Icon
+              icon="material-symbols:progress-activity"
+              className="size-4 animate-spin text-brand"
+              aria-hidden="true"
+            />
+            Loading
+          </span>
+        ) : null}
+      </div>
+
+      <div className="grid gap-3 border-b border-border/25 p-3 dark:border-white/8 md:grid-cols-[minmax(16rem,1fr)_11rem_8rem]">
+        <label className="relative block">
+          <span className="sr-only">Search public issue rooms</span>
+          <Icon
+            icon="material-symbols:search-rounded"
+            className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+            aria-hidden="true"
+          />
+          <input
+            value={search}
+            onChange={(event) => onSearchChange(event.target.value)}
+            placeholder="Search title, place, topic, or facts"
+            className="h-10 w-full rounded-lg bg-background pl-9 pr-3 text-sm outline-none ring-1 ring-border/30 transition placeholder:text-muted-foreground/70 focus:ring-brand"
+          />
+        </label>
+        <label>
+          <span className="sr-only">Issue status filter</span>
+          <select
+            value={statusFilter}
+            onChange={(event) =>
+              onStatusFilterChange(
+                event.target.value as (typeof issueStatusFilters)[number]["value"],
+              )
+            }
+            className="h-10 w-full cursor-pointer rounded-lg bg-background px-3 text-xs font-bold outline-none ring-1 ring-border/30 transition focus:ring-brand"
+          >
+            {issueStatusFilters.map((filter) => (
+              <option key={filter.value} value={filter.value}>
+                {filter.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          <span className="sr-only">Issue page size</span>
+          <select
+            value={pageLimit}
+            onChange={(event) => onPageLimitChange(Number(event.target.value))}
+            className="h-10 w-full cursor-pointer rounded-lg bg-background px-3 text-xs font-bold outline-none ring-1 ring-border/30 transition focus:ring-brand"
+          >
+            {[25, 50, 100].map((size) => (
+              <option key={size} value={size}>
+                {size} / page
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[58rem] text-left">
+          <thead className="border-b border-border/25 text-[11px] font-bold uppercase tracking-[0.12em] text-muted-foreground dark:border-white/8">
+            <tr>
+              <th className="px-4 py-3">Issue</th>
+              <th className="px-4 py-3">Status</th>
+              <th className="px-4 py-3">Signals</th>
+              <th className="px-4 py-3">Reason</th>
+              <th className="px-4 py-3 text-right">Action</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border/20 dark:divide-white/8">
+            {isLoading ? <TableBodySkeleton columns={5} rows={4} /> : null}
+
+            {!isLoading && issues.length === 0 ? (
+              <tr>
+                <td
+                  colSpan={5}
+                  className="px-4 py-8 text-center text-sm font-medium text-muted-foreground"
+                >
+                  No issue rooms match this view.
+                </td>
+              </tr>
+            ) : null}
+
+            {!isLoading
+              ? issues.map((issue) => {
+                  const isActing = actionSlug === issue.slug;
+                  const nextStatus = issue.status === "archived" ? "open" : "archived";
+                  return (
+                    <tr key={issue.id} className="align-top">
+                      <td className="max-w-[22rem] px-4 py-3">
+                        <div className="flex min-w-0 items-start gap-2">
+                          <Icon
+                            icon="material-symbols:shield-outline-rounded"
+                            className="mt-0.5 size-4 shrink-0 text-brand"
+                            aria-hidden="true"
+                          />
+                          <div className="min-w-0">
+                            <Link
+                              href={`/issues/${issue.slug}`}
+                              className="line-clamp-2 text-sm font-bold leading-5 hover:text-brand"
+                            >
+                              {issue.title}
+                            </Link>
+                            <p className="mt-1 line-clamp-2 text-xs leading-5 text-muted-foreground">
+                              {issue.location} · {issue.topic}
+                            </p>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <IssueStatusBadge status={issue.status} />
+                      </td>
+                      <td className="px-4 py-3 text-xs font-semibold text-muted-foreground">
+                        <div className="grid gap-1">
+                          <span>{issue.evidence_count} evidence</span>
+                          <span>{issue.comment_count} comments</span>
+                          <span>{issue.watcher_count} watching</span>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <textarea
+                          value={reasonBySlug[issue.slug] ?? ""}
+                          onChange={(event) =>
+                            onReasonChange(issue.slug, event.target.value)
+                          }
+                          rows={2}
+                          placeholder={
+                            issue.status === "archived"
+                              ? "Reason for restoring public visibility"
+                              : "Reason for hiding from public view"
+                          }
+                          className="w-full min-w-64 resize-none rounded-lg bg-background px-3 py-2 text-xs leading-5 outline-none ring-1 ring-border/30 focus:ring-brand"
+                        />
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={issue.status === "archived" ? "default" : "secondary"}
+                          disabled={isActing}
+                          onClick={() => onChangeVisibility(issue, nextStatus)}
+                          className={`h-8 cursor-pointer whitespace-nowrap text-xs disabled:cursor-not-allowed ${
+                            issue.status === "archived"
+                              ? "bg-brand text-primary-foreground hover:bg-brand/90"
+                              : "text-destructive hover:bg-destructive/10 hover:text-destructive"
+                          }`}
+                        >
+                          <Icon
+                            icon={
+                              isActing
+                                ? "material-symbols:progress-activity"
+                                : issue.status === "archived"
+                                  ? "material-symbols:visibility-rounded"
+                                  : "material-symbols:visibility-off-rounded"
+                            }
+                            className={`size-4 ${isActing ? "animate-spin" : ""}`}
+                            aria-hidden="true"
+                          />
+                          {issue.status === "archived" ? "Restore" : "Hide"}
+                        </Button>
+                      </td>
+                    </tr>
+                  );
+                })
+              : null}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/25 px-4 py-3 text-xs text-muted-foreground dark:border-white/8">
+        <span className="font-medium">
+          Showing {pageStart}-{pageEnd} of {pageTotal}
+        </span>
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            disabled={!canGoPrevious || isLoading}
+            onClick={onPrevious}
+            className="cursor-pointer disabled:cursor-not-allowed"
+          >
+            <Icon icon="material-symbols:chevron-left-rounded" className="size-4" aria-hidden="true" />
+            Previous
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            disabled={!canGoNext || isLoading}
+            onClick={onNext}
+            className="cursor-pointer disabled:cursor-not-allowed"
+          >
+            Next
+            <Icon icon="material-symbols:chevron-right-rounded" className="size-4" aria-hidden="true" />
+          </Button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function IssueStatusBadge({ status }: { status: Issue["status"] }) {
+  const label = status === "archived" ? "Hidden" : status === "open" ? "Public" : "Resolved";
+  const className =
+    status === "archived"
+      ? "bg-destructive/10 text-destructive"
+      : status === "open"
+        ? "bg-brand/10 text-brand"
+        : "bg-muted text-muted-foreground";
+  return (
+    <span className={`inline-flex rounded-full px-2.5 py-1 text-[11px] font-bold ${className}`}>
+      {label}
+    </span>
   );
 }
 
