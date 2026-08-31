@@ -6,6 +6,7 @@ from crox.authz.repository import RolePermissionRepository
 from crox.authz.policy import serialize_permissions
 from crox.core.database import get_db
 from crox.users.models import PlatformRole, User
+from crox.users.repository import UserRepository
 from crox.users.schemas import (
     CurrentUserResponse,
     OnboardingUpdateRequest,
@@ -128,7 +129,10 @@ def list_my_profile_contact_requests(
 
 def current_user_response(user: User, db: Session) -> CurrentUserResponse:
     response = CurrentUserResponse.model_validate(user)
+    repository = UserRepository(db)
     response.permissions = serialize_permissions(
         RolePermissionRepository(db).list_by_role(PlatformRole(user.platform_role))
     )
+    response.follower_count = repository.count_followers(user)
+    response.following_count = repository.count_following(user)
     return response
