@@ -33,7 +33,7 @@ from crox.issues.models import (
 from crox.main import create_app
 from crox.notifications.models import Notification
 from crox.storage import PresignedUpload
-from crox.users.models import PlatformRole
+from crox.users.models import PlatformRole, ProfileFollow
 from crox.users.repository import UserRepository
 
 
@@ -313,6 +313,46 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first_response.status_code, 200)
         self.assertEqual(second_response.status_code, 200)
         self.assertEqual(first_response.json()["id"], second_response.json()["id"])
+
+    async def test_current_user_response_includes_follow_counts(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            current_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            follower = UserRepository(db).create_clerk_user(
+                clerk_user_id="follower_user",
+                email="follower@example.com",
+                display_name="Follower User",
+            )
+            followed = UserRepository(db).create_clerk_user(
+                clerk_user_id="followed_user",
+                email="followed@example.com",
+                display_name="Followed User",
+            )
+            db.add_all(
+                [
+                    ProfileFollow(
+                        follower_user_id=follower.id,
+                        followed_user_id=current_user.id,
+                    ),
+                    ProfileFollow(
+                        follower_user_id=current_user.id,
+                        followed_user_id=followed.id,
+                    ),
+                ]
+            )
+            db.commit()
+
+        response = await self.client.get(
+            "/api/v1/users/me", headers={"Authorization": "Bearer valid-user"}
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["follower_count"], 1)
+        self.assertEqual(response.json()["following_count"], 1)
 
     async def test_user_can_complete_and_fetch_onboarding(self) -> None:
         payload = {

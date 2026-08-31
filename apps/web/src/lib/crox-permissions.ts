@@ -38,6 +38,8 @@ export type CroxUser = {
   onboarding_completed_at: string | null;
   platform_role: CroxPlatformRole;
   permissions?: CroxPermission[];
+  follower_count: number;
+  following_count: number;
   created_at: string;
   updated_at: string;
 };
