@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException, status
 from sqlalchemy.exc import IntegrityError
@@ -6,9 +6,18 @@ from sqlalchemy.orm import Session
 
 from crox.auth.clerk import ClerkIdentity
 from crox.core.config import Settings
-from crox.users.models import PlatformRole, User
+from crox.notifications.service import NotificationService
+from crox.users.models import PlatformRole, ProfileVisibility, User
 from crox.users.repository import UserRepository
-from crox.users.schemas import OnboardingUpdateRequest, PublicUserProfileResponse
+from crox.users.schemas import (
+    OnboardingUpdateRequest,
+    ProfileContactRequestCreate,
+    ProfileContactRequestPageResponse,
+    ProfileContactRequestResponse,
+    ProfileRelationshipResponse,
+    PublicUserProfileResponse,
+    UserSettingsUpdateRequest,
+)
 
 
 class UserService:
@@ -145,6 +154,7 @@ class UserService:
             )
 
         user.username = username
+        user.username_updated_at = user.username_updated_at or datetime.now(UTC)
         user.state = payload.state
         user.district = payload.district
         user.age_group = payload.age_group
@@ -153,6 +163,37 @@ class UserService:
         user.participation_intent = payload.participation_intent
         user.help_note = payload.help_note
         user.onboarding_completed_at = datetime.now(UTC)
+        try:
+            return self._repository.save(user)
+        except IntegrityError as error:
+            self._repository.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Username is already taken.",
+            ) from error
+
+    def update_settings(self, user: User, payload: UserSettingsUpdateRequest) -> User:
+        next_username = payload.username.strip().lower() if payload.username else None
+        if next_username and next_username != user.username:
+            self._ensure_username_can_change(user)
+            existing_user = self._repository.get_by_username(next_username)
+            if existing_user and existing_user.id != user.id:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Username is already taken.",
+                )
+            user.username = next_username
+            user.username_updated_at = datetime.now(UTC)
+
+        user.show_email_on_profile = payload.show_email_on_profile
+        user.show_location_on_profile = payload.show_location_on_profile
+        user.show_languages_on_profile = payload.show_languages_on_profile
+        user.show_topics_on_profile = payload.show_topics_on_profile
+        user.show_participation_intent_on_profile = (
+            payload.show_participation_intent_on_profile
+        )
+        user.show_help_note_on_profile = payload.show_help_note_on_profile
+        user.profile_visibility = payload.profile_visibility
         try:
             return self._repository.save(user)
         except IntegrityError as error:
@@ -171,23 +212,150 @@ class UserService:
             )
 
         public_handle = user.username or f"user-{user.id[:8]}"
+        is_private = user.profile_visibility == ProfileVisibility.PRIVATE
         return PublicUserProfileResponse(
             id=user.id,
             handle=public_handle,
             display_name=user.display_name or public_handle,
             avatar_url=user.avatar_url,
             username=user.username,
-            state=user.state,
-            district=user.district,
-            preferred_languages=user.preferred_languages,
-            interest_topics=user.interest_topics,
-            participation_intent=user.participation_intent,
-            help_note=user.help_note,
+            email=user.email if user.show_email_on_profile and not is_private else None,
+            state=user.state if user.show_location_on_profile and not is_private else None,
+            district=(
+                user.district if user.show_location_on_profile and not is_private else None
+            ),
+            preferred_languages=(
+                user.preferred_languages
+                if user.show_languages_on_profile and not is_private
+                else []
+            ),
+            interest_topics=(
+                user.interest_topics if user.show_topics_on_profile and not is_private else []
+            ),
+            participation_intent=(
+                user.participation_intent
+                if user.show_participation_intent_on_profile and not is_private
+                else None
+            ),
+            help_note=user.help_note if user.show_help_note_on_profile and not is_private else None,
+            profile_visibility=user.profile_visibility,
             platform_role=user.platform_role,
-            issue_count=self._repository.count_public_issues_created_by(user),
-            comment_count=self._repository.count_visible_comments_by(user),
+            issue_count=0
+            if is_private
+            else self._repository.count_public_issues_created_by(user),
+            comment_count=0
+            if is_private
+            else self._repository.count_visible_comments_by(user),
+            follower_count=0 if is_private else self._repository.count_followers(user),
+            following_count=0 if is_private else self._repository.count_following(user),
             created_at=user.created_at,
             onboarding_completed_at=user.onboarding_completed_at,
+        )
+
+    def get_profile_relationship(
+        self, *, viewer: User, handle: str
+    ) -> ProfileRelationshipResponse:
+        profile = self._get_followable_profile(handle)
+        public_handle = profile.username or f"user-{profile.id[:8]}"
+        return ProfileRelationshipResponse(
+            handle=public_handle,
+            is_following=self._repository.is_following(
+                follower=viewer, followed=profile
+            ),
+            follower_count=self._repository.count_followers(profile),
+            following_count=self._repository.count_following(profile),
+        )
+
+    def follow_profile(
+        self, *, follower: User, handle: str
+    ) -> ProfileRelationshipResponse:
+        profile = self._get_followable_profile(handle)
+        if profile.id == follower.id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="You cannot follow your own profile.",
+            )
+        self._repository.follow(follower=follower, followed=profile)
+        return self.get_profile_relationship(viewer=follower, handle=handle)
+
+    def unfollow_profile(
+        self, *, follower: User, handle: str
+    ) -> ProfileRelationshipResponse:
+        profile = self._get_followable_profile(handle)
+        self._repository.unfollow(follower=follower, followed=profile)
+        return self.get_profile_relationship(viewer=follower, handle=handle)
+
+    def create_contact_request(
+        self, *, requester: User, handle: str, payload: ProfileContactRequestCreate
+    ) -> ProfileContactRequestResponse:
+        recipient = self._get_followable_profile(handle)
+        if recipient.id == requester.id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="You cannot request contact with your own profile.",
+            )
+
+        existing_request = self._repository.get_pending_contact_request(
+            requester=requester,
+            recipient=recipient,
+        )
+        contact_request = self._repository.create_contact_request(
+            requester=requester,
+            recipient=recipient,
+            message=payload.message,
+        )
+        if existing_request is None:
+            NotificationService(self._repository.db).notify_profile_contact_requested(
+                contact_request=contact_request,
+                requester=requester,
+            )
+        return self._contact_request_response(contact_request, requester)
+
+    def list_my_contact_requests(
+        self, *, recipient: User, limit: int, offset: int
+    ) -> ProfileContactRequestPageResponse:
+        rows, total = self._repository.list_contact_requests_for_recipient(
+            recipient=recipient, limit=limit, offset=offset
+        )
+        return ProfileContactRequestPageResponse(
+            items=[
+                self._contact_request_response(contact_request, requester)
+                for contact_request, requester in rows
+            ],
+            total=total,
+            limit=limit,
+            offset=offset,
+        )
+
+    def _get_followable_profile(self, handle: str) -> User:
+        profile = self._repository.get_by_public_handle(handle)
+        if profile is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Profile not found.",
+            )
+        if profile.profile_visibility == ProfileVisibility.PRIVATE:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This profile is private.",
+            )
+        return profile
+
+    def _contact_request_response(
+        self, contact_request, requester: User
+    ) -> ProfileContactRequestResponse:
+        requester_handle = requester.username or f"user-{requester.id[:8]}"
+        return ProfileContactRequestResponse(
+            id=contact_request.id,
+            requester_user_id=contact_request.requester_user_id,
+            recipient_user_id=contact_request.recipient_user_id,
+            requester_handle=requester_handle,
+            requester_display_name=requester.display_name or requester_handle,
+            requester_avatar_url=requester.avatar_url,
+            status=str(contact_request.status),
+            message=contact_request.message,
+            created_at=contact_request.created_at,
+            updated_at=contact_request.updated_at,
         )
 
     def upsert_clerk_webhook_user(
@@ -232,3 +400,17 @@ class UserService:
         user.onboarding_completed_at = None
         self._repository.save(user)
         return True
+
+    @staticmethod
+    def _ensure_username_can_change(user: User) -> None:
+        if user.username_updated_at is None:
+            return
+        username_updated_at = user.username_updated_at
+        if username_updated_at.tzinfo is None:
+            username_updated_at = username_updated_at.replace(tzinfo=UTC)
+        if username_updated_at <= datetime.now(UTC) - timedelta(days=30):
+            return
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Username can only be changed once every 30 days.",
+        )

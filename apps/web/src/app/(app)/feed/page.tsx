@@ -2,7 +2,6 @@
 import {
   AlertTriangle,
   ArrowRight,
-  Bell,
   CheckCircle2,
   Filter,
   FileText,
@@ -60,9 +59,6 @@ export default async function FeedPage() {
           <div className="flex items-center gap-2">
             <Button size="sm" variant="ghost" aria-label="Search issues">
               <Search className="size-4" aria-hidden="true" />
-            </Button>
-            <Button size="sm" variant="ghost" aria-label="Notifications">
-              <Bell className="size-4" aria-hidden="true" />
             </Button>
           </div>
         </div>

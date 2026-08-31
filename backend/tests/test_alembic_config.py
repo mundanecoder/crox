@@ -15,7 +15,7 @@ class AlembicConfigTest(unittest.TestCase):
         config = Config("alembic.ini")
         script = ScriptDirectory.from_config(config)
 
-        self.assertEqual(script.get_heads(), ["20260830_0022"])
+        self.assertEqual(script.get_heads(), ["20260831_0027"])
 
     def test_initial_migration_creates_auth_foundation_tables(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -44,6 +44,14 @@ class AlembicConfigTest(unittest.TestCase):
             self.assertIn("onboarding_completed_at", columns)
             self.assertIn("interest_topics", columns)
             self.assertIn("avatar_url", columns)
+            self.assertIn("username_updated_at", columns)
+            self.assertIn("show_email_on_profile", columns)
+            self.assertIn("show_location_on_profile", columns)
+            self.assertIn("show_languages_on_profile", columns)
+            self.assertIn("show_topics_on_profile", columns)
+            self.assertIn("show_participation_intent_on_profile", columns)
+            self.assertIn("show_help_note_on_profile", columns)
+            self.assertIn("profile_visibility", columns)
 
             issue_request_columns = {
                 column["name"] for column in inspect(engine).get_columns("issue_requests")
@@ -80,6 +88,9 @@ class AlembicConfigTest(unittest.TestCase):
             self.assertIn("issue_room_affected_markers", tables)
             self.assertIn("issue_comments", tables)
             self.assertIn("news_articles", tables)
+            self.assertIn("notifications", tables)
+            self.assertIn("profile_follows", tables)
+            self.assertIn("profile_contact_requests", tables)
 
             news_columns = {
                 column["name"] for column in inspect(engine).get_columns("news_articles")

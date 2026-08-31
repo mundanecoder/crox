@@ -103,6 +103,24 @@ class IssueCommentPageResponse(BaseModel):
     offset: int
 
 
+class IssuePageResponse(BaseModel):
+    items: list["IssueResponse"]
+    total: int
+    limit: int
+    offset: int
+
+
+class IssueStatusUpdate(BaseModel):
+    status: IssueStatus
+    reason: str = Field(min_length=5, max_length=1200)
+
+    @model_validator(mode="after")
+    def require_supported_status(self) -> "IssueStatusUpdate":
+        if self.status not in {IssueStatus.OPEN, IssueStatus.ARCHIVED}:
+            raise ValueError("Issue can only be opened or archived from moderation.")
+        return self
+
+
 class IssueEvidenceResponse(BaseModel):
     id: str
     attachment_type: IssueRequestAttachmentType

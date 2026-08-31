@@ -30,6 +30,7 @@ from crox.issue_requests.schemas import (
     IssueRequestUpdate,
 )
 from crox.issues.service import IssueService
+from crox.notifications.service import NotificationService
 from crox.storage import StorageConfigurationError, StorageSigner
 from crox.users.models import PlatformRole
 from crox.users.repository import UserRepository
@@ -63,7 +64,7 @@ class IssueRequestService:
             else DuplicateCheckStatus.CLEAR
         )
 
-        return self._repository.create(
+        issue_request = self._repository.create(
             creator_user_id=actor.user_id,
             title=payload.title,
             description=payload.description,
@@ -79,6 +80,10 @@ class IssueRequestService:
             duplicate_filter_bits=duplicate_filter_bits,
             possible_duplicate_issue_request_id=possible_duplicate_issue_request_id,
         )
+        NotificationService(self._repository.db).notify_issue_request_submitted(
+            issue_request=issue_request,
+        )
+        return issue_request
 
     def list_for_actor(self, actor: ActorContext):
         return self._repository.list_by_creator(actor.user_id)
@@ -529,6 +534,9 @@ class IssueRequestService:
                 IssueService(self._repository.db).sync_from_issue_request(
                     issue_request=saved_request,
                 )
+                NotificationService(self._repository.db).notify_issue_request_reviewed(
+                    issue_request=saved_request,
+                )
                 return saved_request
 
             self._repository.review_submitted_attachments(
@@ -542,7 +550,11 @@ class IssueRequestService:
             issue_request.review_reason = payload.review_reason.strip() or None
             issue_request.reviewed_by_user_id = reviewer.user_id
             issue_request.reviewed_at = reviewed_at
-            return self._repository.save(issue_request)
+            saved_request = self._repository.save(issue_request)
+            NotificationService(self._repository.db).notify_issue_request_reviewed(
+                issue_request=saved_request,
+            )
+            return saved_request
 
         reviewed_at = datetime.now(UTC)
         if (
@@ -579,6 +591,9 @@ class IssueRequestService:
                 reviewer=reviewer,
             )
 
+        NotificationService(self._repository.db).notify_issue_request_reviewed(
+            issue_request=saved_request,
+        )
         return saved_request
 
     def _apply_payload_to_issue_request(
