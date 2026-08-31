@@ -275,7 +275,12 @@ class UserService:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="You cannot follow your own profile.",
             )
-        self._repository.follow(follower=follower, followed=profile)
+        created = self._repository.follow(follower=follower, followed=profile)
+        if created:
+            NotificationService(self._repository.db).notify_profile_followed(
+                followed_user=profile,
+                follower=follower,
+            )
         return self.get_profile_relationship(viewer=follower, handle=handle)
 
     def unfollow_profile(
