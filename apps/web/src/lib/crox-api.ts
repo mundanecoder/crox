@@ -6,6 +6,10 @@ const API_ORIGIN =
   "http://127.0.0.1:8000";
 
 export function croxApiUrl(path: string) {
+  if (!API_ORIGIN) {
+    throw new Error("NEXT_PUBLIC_CROX_API_URL is required outside development.");
+  }
+
   return new URL(path, API_ORIGIN).toString();
 }
 

@@ -10,6 +10,7 @@ import {
   Settings,
   ShieldCheck,
   User,
+  X,
 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
@@ -25,10 +26,12 @@ export default function Navbar({
   onChangeTheme?: () => void;
 }) {
   const [isOptionsOpen, setIsOptionsOpen] = useState(false);
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
   function openThemeCustomizer() {
     onChangeTheme?.();
     setIsOptionsOpen(false);
+    setIsMobileMenuOpen(false);
   }
 
   return (
@@ -63,7 +66,7 @@ export default function Navbar({
             </Show>
           </div>
 
-          <div className="hidden items-center gap-3 sm:flex">
+          <div className="hidden items-center gap-3 md:flex">
             <Show when="signed-out">
               <SignInButton mode="redirect" forceRedirectUrl="/feed">
                 <button className="text-sm font-medium text-foreground/85 transition hover:text-foreground">
@@ -109,10 +112,92 @@ export default function Navbar({
             </div>
           </div>
 
-          <Button variant="ghost" size="sm" className="md:hidden" aria-label="Open menu">
-            <Menu className="size-5" aria-hidden="true" />
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="md:hidden"
+            aria-label={isMobileMenuOpen ? "Close menu" : "Open menu"}
+            aria-expanded={isMobileMenuOpen}
+            onClick={() => setIsMobileMenuOpen((value) => !value)}
+          >
+            {isMobileMenuOpen ? (
+              <X className="size-5" aria-hidden="true" />
+            ) : (
+              <Menu className="size-5" aria-hidden="true" />
+            )}
           </Button>
         </nav>
+
+        {isMobileMenuOpen ? (
+          <div className="absolute inset-x-0 top-[4.5rem] z-50 rounded-xl border border-border/60 bg-background/95 p-3 shadow-2xl backdrop-blur-xl md:hidden dark:border-white/10">
+            <div className="grid gap-1">
+              {siteConfig.nav.map((item) => (
+                <a
+                  key={item.href}
+                  href={item.href}
+                  onClick={() => setIsMobileMenuOpen(false)}
+                  className="rounded-lg px-3 py-2 text-sm font-semibold text-foreground/75 transition hover:bg-muted/65 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  {item.text}
+                </a>
+              ))}
+            </div>
+
+            <div className="mt-3 border-t border-border/45 pt-3 dark:border-white/8">
+              <Show
+                when="signed-out"
+                fallback={
+                  <div className="grid gap-2">
+                    <Button size="sm" className="h-10 justify-center" asChild>
+                      <Link href="/feed" onClick={() => setIsMobileMenuOpen(false)}>
+                        Open Feed
+                      </Link>
+                    </Button>
+                    <Button variant="secondary" size="sm" className="h-10 justify-center" asChild>
+                      <Link href="/profile" onClick={() => setIsMobileMenuOpen(false)}>
+                        Civic profile
+                      </Link>
+                    </Button>
+                  </div>
+                }
+              >
+                <div className="grid gap-2">
+                  <SignUpButton mode="redirect" forceRedirectUrl="/feed">
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="h-10 justify-center"
+                      onClick={() => setIsMobileMenuOpen(false)}
+                    >
+                      Get Started
+                    </Button>
+                  </SignUpButton>
+                  <SignInButton mode="redirect" forceRedirectUrl="/feed">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      className="h-10 justify-center"
+                      onClick={() => setIsMobileMenuOpen(false)}
+                    >
+                      Sign in
+                    </Button>
+                  </SignInButton>
+                </div>
+              </Show>
+
+              <button
+                type="button"
+                onClick={openThemeCustomizer}
+                className="mt-2 flex h-10 w-full items-center justify-center gap-2 rounded-lg text-xs font-semibold text-foreground/70 transition hover:bg-muted/65 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <Palette className="size-4 text-brand" aria-hidden="true" />
+                Change theme
+              </button>
+            </div>
+          </div>
+        ) : null}
       </div>
     </header>
   );
