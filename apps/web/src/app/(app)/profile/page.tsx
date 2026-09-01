@@ -15,7 +15,13 @@ import {
   type IssueRequestStatus,
 } from "@/lib/crox-issue-requests";
 import { listIssues, type Issue } from "@/lib/crox-issues";
+import {
+  getMyParticipationSummary,
+  type ParticipationSummary,
+} from "@/lib/crox-participation";
 import { cn } from "@/lib/utils";
+
+type ProfileTab = "activity" | "credits";
 
 const statusMeta = {
   submitted: {
@@ -46,6 +52,11 @@ export default function ProfilePage() {
   const [publishedIssues, setPublishedIssues] = useState<Issue[]>([]);
   const [isActivityLoading, setIsActivityLoading] = useState(true);
   const [activityError, setActivityError] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<ProfileTab>("activity");
+  const [participationSummary, setParticipationSummary] =
+    useState<ParticipationSummary | null>(null);
+  const [isCreditsLoading, setIsCreditsLoading] = useState(true);
+  const [creditsError, setCreditsError] = useState<string | null>(null);
   const isLoading = !isClerkLoaded || isCroxUserLoading;
   const displayName =
     clerkUser?.fullName ??
@@ -107,11 +118,27 @@ export default function ProfilePage() {
     }
   }
 
+  async function loadCredits({ showLoading = true }: { showLoading?: boolean } = {}) {
+    if (showLoading) setIsCreditsLoading(true);
+    setCreditsError(null);
+
+    try {
+      setParticipationSummary(await getMyParticipationSummary(getToken));
+    } catch (error) {
+      setCreditsError(
+        error instanceof Error ? error.message : "Your credits could not be loaded.",
+      );
+    } finally {
+      setIsCreditsLoading(false);
+    }
+  }
+
   useEffect(() => {
     if (isLoading) return;
 
     const timeoutId = window.setTimeout(() => {
       void loadProfileActivity({ showLoading: true });
+      void loadCredits({ showLoading: true });
     }, 0);
 
     return () => window.clearTimeout(timeoutId);
@@ -155,21 +182,11 @@ export default function ProfilePage() {
           </Button>
         </div>
 
-        <div className="mt-4 grid gap-2 sm:grid-cols-3">
-          <ProfileFact
-            icon="material-symbols:workspace-premium-rounded"
-            label="Role"
-            value={roleLabel(croxUser?.platform_role)}
-          />
+        <div className="mt-4">
           <ProfileFact
             icon="material-symbols:event-rounded"
             label="Joined"
             value={joinedAt}
-          />
-          <ProfileFact
-            icon="material-symbols:admin-panel-settings-rounded"
-            label="Status"
-            value={croxUser?.onboarding_completed_at ? "Onboarded" : "Setup pending"}
           />
         </div>
 
@@ -187,13 +204,46 @@ export default function ProfilePage() {
         </div>
       </header>
 
-      <section className="grid grid-cols-3 border-b border-border/35 text-center text-sm font-bold dark:border-white/8">
-        <button className="border-b-2 border-brand px-4 py-3 text-brand">Activity</button>
-        <button className="px-4 py-3 text-muted-foreground hover:text-foreground">Evidence</button>
-        <button className="px-4 py-3 text-muted-foreground hover:text-foreground">Credits</button>
+      <section
+        role="tablist"
+        aria-label="Profile details"
+        className="grid grid-cols-3 border-b border-border/35 text-center text-sm font-bold dark:border-white/8"
+      >
+        <ProfileTabButton
+          id="profile-activity-tab"
+          controls="profile-activity-panel"
+          isActive={activeTab === "activity"}
+          onClick={() => setActiveTab("activity")}
+        >
+          Activity
+        </ProfileTabButton>
+        <button
+          type="button"
+          role="tab"
+          aria-selected="false"
+          disabled
+          title="Evidence activity is coming soon"
+          className="cursor-not-allowed px-4 py-3 text-muted-foreground/55"
+        >
+          Evidence
+        </button>
+        <ProfileTabButton
+          id="profile-credits-tab"
+          controls="profile-credits-panel"
+          isActive={activeTab === "credits"}
+          onClick={() => setActiveTab("credits")}
+        >
+          Credits
+        </ProfileTabButton>
       </section>
 
-      <section className="space-y-4 px-4 py-5 pb-24">
+      {activeTab === "activity" ? (
+      <section
+        id="profile-activity-panel"
+        role="tabpanel"
+        aria-labelledby="profile-activity-tab"
+        className="space-y-4 px-4 py-5 pb-24"
+      >
         <div className="grid gap-2 sm:grid-cols-3">
           <ProfileFact
             icon="material-symbols:hourglass-top-rounded"
@@ -277,10 +327,206 @@ export default function ProfilePage() {
           ) : null}
         </div>
       </section>
+      ) : (
+        <CreditsPanel
+          summary={participationSummary}
+          isLoading={isCreditsLoading}
+          error={creditsError}
+          onRetry={() => void loadCredits()}
+        />
+      )}
     </>
   );
 }
 
+function ProfileTabButton({
+  id,
+  controls,
+  isActive,
+  onClick,
+  children,
+}: {
+  id: string;
+  controls: string;
+  isActive: boolean;
+  onClick: () => void;
+  children: string;
+}) {
+  return (
+    <button
+      id={id}
+      type="button"
+      role="tab"
+      aria-selected={isActive}
+      aria-controls={controls}
+      className={cn(
+        "border-b-2 px-4 py-3 transition-colors",
+        isActive
+          ? "border-brand text-brand"
+          : "border-transparent text-muted-foreground hover:text-foreground",
+      )}
+      onClick={onClick}
+    >
+      {children}
+    </button>
+  );
+}
+
+function CreditsPanel({
+  summary,
+  isLoading,
+  error,
+  onRetry,
+}: {
+  summary: ParticipationSummary | null;
+  isLoading: boolean;
+  error: string | null;
+  onRetry: () => void;
+}) {
+  const allowance = summary?.allowances.find(({ category }) => category === "comment");
+
+  return (
+    <section
+      id="profile-credits-panel"
+      role="tabpanel"
+      aria-labelledby="profile-credits-tab"
+      className="space-y-4 px-4 py-5 pb-24"
+    >
+      <div>
+        <h2 className="font-serif text-xl font-semibold">Comment credits</h2>
+        <p className="mt-1 text-sm leading-6 text-muted-foreground">
+          Each successful comment uses one credit. Your balance replenishes continuously.
+        </p>
+      </div>
+
+      {isLoading ? <CreditsSkeleton /> : null}
+
+      {!isLoading && error ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-destructive/5 p-4 ring-1 ring-destructive/20">
+          <div>
+            <p className="text-sm font-semibold text-destructive">Could not load credits</p>
+            <p className="mt-1 text-sm text-muted-foreground">{error}</p>
+          </div>
+          <Button type="button" size="sm" variant="secondary" onClick={onRetry}>
+            Retry
+          </Button>
+        </div>
+      ) : null}
+
+      {!isLoading && !error && summary && allowance ? (
+        <CreditAllowanceCard summary={summary} allowance={allowance} />
+      ) : null}
+
+      {!isLoading && !error && !allowance ? (
+        <div className="rounded-xl bg-muted/18 p-4 text-sm text-muted-foreground ring-1 ring-border/20 dark:ring-white/8">
+          No comment allowance is available for this account yet.
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+function CreditAllowanceCard({
+  summary,
+  allowance,
+}: {
+  summary: ParticipationSummary;
+  allowance: ParticipationSummary["allowances"][number];
+}) {
+  const creditUnit = allowance.action_cost_units || 1;
+  const capacity = allowance.base_capacity_units / creditUnit;
+  const available = Math.min(capacity, Math.max(0, allowance.available_credits));
+  const currentDeficit = Math.max(0, capacity - available);
+  const availablePercent = capacity > 0 ? (available / capacity) * 100 : 0;
+
+  return (
+    <div className="rounded-xl bg-muted/18 p-4 ring-1 ring-border/20 dark:ring-white/8">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p className="text-sm font-semibold text-muted-foreground">Available now</p>
+          <p className="mt-1 font-serif text-4xl font-semibold">
+            {formatCredits(available)}
+            <span className="ml-2 font-sans text-sm font-bold text-muted-foreground">
+              of {formatCredits(capacity)} credits
+            </span>
+          </p>
+        </div>
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-brand/10 px-3 py-1.5 text-xs font-bold text-brand ring-1 ring-brand/15">
+          <Icon icon="material-symbols:shield-person-rounded" className="size-4" aria-hidden="true" />
+          {trustLevelLabel(summary.trust_level)} allowance
+        </span>
+      </div>
+
+      <div
+        role="progressbar"
+        aria-label="Comment credits available"
+        aria-valuemin={0}
+        aria-valuemax={capacity}
+        aria-valuenow={available}
+        className="mt-4 h-2 overflow-hidden rounded-full bg-background ring-1 ring-border/20"
+      >
+        <div
+          className="h-full rounded-full bg-brand transition-[width]"
+          style={{ width: `${availablePercent}%` }}
+        />
+      </div>
+
+      <div className="mt-4 grid gap-2 sm:grid-cols-3">
+        <CreditMetric label="Credits left" value={formatCredits(available)} />
+        <CreditMetric label="Current deficit" value={formatCredits(currentDeficit)} />
+        <CreditMetric label="Capacity" value={formatCredits(capacity)} />
+      </div>
+
+      <div className="mt-4 flex items-start gap-3 rounded-lg bg-background/65 p-3 ring-1 ring-border/20 dark:ring-white/8">
+        <Icon icon="material-symbols:autorenew-rounded" className="mt-0.5 size-5 shrink-0 text-brand" aria-hidden="true" />
+        <p className="text-sm leading-6 text-muted-foreground">
+          The current deficit is capacity minus your live balance, not total credits used today.
+          Credits refill over 24 hours, up to your capacity.
+          {allowance.mode === "observe"
+            ? " During the current observation period, a zero balance does not block comments."
+            : ""}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function CreditMetric({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-lg bg-background/65 p-3 ring-1 ring-border/20 dark:ring-white/8">
+      <p className="text-xl font-black">{value}</p>
+      <p className="mt-1 text-xs font-semibold text-muted-foreground">{label}</p>
+    </div>
+  );
+}
+
+function CreditsSkeleton() {
+  return (
+    <div className="rounded-xl bg-muted/18 p-4 ring-1 ring-border/20 dark:ring-white/8">
+      <div className="flex items-start justify-between gap-3">
+        <div className="space-y-2">
+          <Skeleton className="h-4 w-24" />
+          <Skeleton className="h-10 w-48" />
+        </div>
+        <Skeleton className="h-7 w-32 rounded-full" />
+      </div>
+      <Skeleton className="mt-4 h-2 w-full rounded-full" />
+      <div className="mt-4 grid gap-2 sm:grid-cols-3">
+        {Array.from({ length: 3 }).map((_, index) => (
+          <Skeleton key={index} className="h-16 rounded-lg" />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function formatCredits(value: number) {
+  return new Intl.NumberFormat("en-IN", { maximumFractionDigits: 2 }).format(value);
+}
+
+function trustLevelLabel(level: ParticipationSummary["trust_level"]) {
+  return `${level.charAt(0).toUpperCase()}${level.slice(1)}`;
+}
 function ProfileFact({
   icon,
   label,
@@ -411,10 +657,4 @@ function formatDate(value: string) {
     month: "short",
     year: "numeric",
   }).format(new Date(value));
-}
-
-function roleLabel(role?: string) {
-  if (role === "admin") return "Admin";
-  if (role === "moderator") return "Moderator";
-  return "Normal user";
 }
