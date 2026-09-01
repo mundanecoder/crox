@@ -381,7 +381,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(summary.status_code, 200)
-        self.assertEqual(summary.json()["policy_version"], "uat-2026-09-v1")
+        self.assertEqual(summary.json()["policy_version"], "uat-2026-09-v2")
         self.assertEqual(summary.json()["allowances"][0]["label"], "Comment allowance")
         self.assertNotIn("reason_note", summary.text)
         self.assertEqual(history.status_code, 200)
@@ -4602,7 +4602,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first.json()["id"], retry.json()["id"])
         self.assertEqual(first.headers["crox-credits-mode"], "observe")
         self.assertEqual(first.headers["crox-credits-charged-units"], "1000")
-        self.assertEqual(first.headers["crox-credits-remaining-units"], "5000")
+        self.assertEqual(first.headers["crox-credits-remaining-units"], "23000")
         self.assertEqual(first.headers["idempotency-replayed"], "false")
         self.assertEqual(retry.headers["idempotency-replayed"], "true")
         self.assertEqual(
@@ -4648,7 +4648,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
             db.commit()
 
         responses = []
-        for index in range(7):
+        for index in range(25):
             responses.append(
                 await self.client.post(
                     "/api/v1/issues/observe-shortfall-issue/comments",
@@ -4665,16 +4665,16 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertTrue(all(response.status_code == 201 for response in responses))
-        self.assertEqual(responses[5].headers["crox-credits-remaining-units"], "0")
-        self.assertEqual(responses[6].headers["crox-credits-mode"], "observe")
-        self.assertEqual(responses[6].headers["crox-credits-charged-units"], "0")
-        self.assertEqual(responses[6].headers["crox-credits-remaining-units"], "0")
+        self.assertEqual(responses[23].headers["crox-credits-remaining-units"], "0")
+        self.assertEqual(responses[24].headers["crox-credits-mode"], "observe")
+        self.assertEqual(responses[24].headers["crox-credits-charged-units"], "0")
+        self.assertEqual(responses[24].headers["crox-credits-remaining-units"], "0")
         consume_entries = [
             entry
             for entry in history.json()["items"]
             if entry["entry_type"] == "consume"
         ]
-        self.assertEqual(len(consume_entries), 7)
+        self.assertEqual(len(consume_entries), 20)
         self.assertEqual(consume_entries[0]["amount_units"], 0)
         self.assertEqual(consume_entries[0]["balance_after_units"], 0)
 

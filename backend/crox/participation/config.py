@@ -2,7 +2,7 @@ from crox.participation.models import ActionCategory, AllowanceMode, TrustLevel
 from crox.participation.policy import AllowancePolicy
 
 
-CURRENT_POLICY_VERSION = "uat-2026-09-v1"
+CURRENT_POLICY_VERSION = "uat-2026-09-v2"
 
 COMMENT_POLICIES = {
     TrustLevel.NEW: AllowancePolicy(
@@ -10,8 +10,8 @@ COMMENT_POLICIES = {
         trust_level=TrustLevel.NEW,
         action_category=ActionCategory.COMMENT,
         mode=AllowanceMode.OBSERVE,
-        capacity_units=6_000,
-        refill_units=6_000,
+        capacity_units=24_000,
+        refill_units=24_000,
         refill_period_seconds=86_400,
         action_cost_units=1_000,
     ),
@@ -20,8 +20,8 @@ COMMENT_POLICIES = {
         trust_level=TrustLevel.STANDARD,
         action_category=ActionCategory.COMMENT,
         mode=AllowanceMode.OBSERVE,
-        capacity_units=12_000,
-        refill_units=12_000,
+        capacity_units=24_000,
+        refill_units=24_000,
         refill_period_seconds=86_400,
         action_cost_units=1_000,
     ),
