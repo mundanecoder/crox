@@ -14,6 +14,7 @@ from crox.issues.router import router as issues_router
 from crox.moderation.router import router as moderation_router
 from crox.news.router import router as news_router
 from crox.notifications.router import router as notifications_router
+from crox.participation.router import router as participation_router
 from crox.storage import StorageSigner, create_storage_signer
 from crox.users.router import router as users_router
 from crox.video_updates.router import router as video_updates_router
@@ -48,6 +49,14 @@ def create_app(
             allow_credentials=True,
             allow_methods=["*"],
             allow_headers=["*"],
+            expose_headers=[
+                "Crox-Credits-Mode",
+                "Crox-Credits-Charged-Units",
+                "Crox-Credits-Remaining-Units",
+                "Crox-Credits-Correlation-Id",
+                "Crox-Credits-Ledger-Entry-Id",
+                "Idempotency-Replayed",
+            ],
         )
 
     app.add_middleware(
@@ -67,6 +76,7 @@ def create_app(
     app.include_router(news_router, prefix="/api/v1")
     app.include_router(notifications_router, prefix="/api/v1")
     app.include_router(video_updates_router, prefix="/api/v1")
+    app.include_router(participation_router, prefix="/api/v1")
     app.include_router(admin_router, prefix="/api/v1")
     app.include_router(webhooks_router, prefix="/api/v1")
 

@@ -1,5 +1,7 @@
 import re
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from pathlib import PurePosixPath
 from uuid import uuid4
 
@@ -40,6 +42,11 @@ from crox.issues.schemas import (
     IssueVideoUpdateReview,
     IssueVideoUpdateUploadCreate,
 )
+from crox.participation.service import (
+    CommentAllowanceResult,
+    InsufficientCommentAllowance,
+    ParticipationService,
+)
 from crox.storage import StorageConfigurationError, StorageSigner
 from crox.users.models import ProfileVisibility, User
 
@@ -52,6 +59,14 @@ ALLOWED_VIDEO_UPDATE_CONTENT_TYPES = {
 MAX_VIDEO_UPDATE_SIZE_BYTES = 200 * 1024 * 1024
 
 
+@dataclass(frozen=True, slots=True)
+class CommentCreationResult:
+    comment: IssueComment
+    issue: Issue
+    allowance: CommentAllowanceResult
+    replayed: bool
+
+
 class IssueService:
     def __init__(
         self,
@@ -60,6 +75,7 @@ class IssueService:
         rate_limiter: RateLimiter | None = None,
         settings: Settings | None = None,
     ) -> None:
+        self._db = db
         self._repository = IssueRepository(db)
         self._rate_limiter = rate_limiter or NoopRateLimiter()
         self._settings = settings or Settings()
@@ -293,13 +309,56 @@ class IssueService:
         slug: str,
         actor: ActorContext,
         payload: IssueCommentCreate,
-    ) -> IssueComment:
-        issue = self._get_public_issue_by_slug(slug)
+        idempotency_key: str,
+    ) -> CommentCreationResult:
         body = payload.body.strip()
         if not body:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail="Comment cannot be empty.",
+            )
+        idempotency_key = idempotency_key.strip()
+        if not idempotency_key:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Idempotency-Key cannot be blank.",
+            )
+        self._repository.lock_user(actor.user_id)
+        existing = self._repository.get_comment_by_idempotency_key(
+            author_user_id=actor.user_id,
+            idempotency_key=idempotency_key,
+        )
+        if existing is not None:
+            issue = self._repository.get_issue_by_id(existing.issue_id)
+            if issue is None:
+                raise RuntimeError("idempotent comment issue is missing")
+            if issue.slug != slug:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Idempotency key was already used for a different comment request.",
+                )
+        else:
+            issue = self._get_public_issue_by_slug(slug)
+        fingerprint = _comment_request_fingerprint(
+            issue_id=issue.id,
+            body=body,
+            parent_comment_id=payload.parent_comment_id,
+        )
+        if existing is not None:
+            if existing.request_fingerprint != fingerprint:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Idempotency key was already used for a different comment request.",
+                )
+            allowance = ParticipationService(self._db).get_comment_action_result(
+                user_id=actor.user_id,
+                idempotency_key=idempotency_key,
+            )
+            return CommentCreationResult(
+                comment=existing,
+                issue=issue,
+                allowance=allowance,
+                replayed=True,
             )
         limit_result = self._rate_limiter.check(
             key=f"discussion-comments:{actor.user_id}",
@@ -331,11 +390,30 @@ class IssueService:
                     detail="Reply limit reached for this thread.",
                 )
 
-        return self._repository.create_comment(
+        comment = self._repository.create_comment(
             issue=issue,
             author_user_id=actor.user_id,
             body=body,
             parent_comment_id=parent_comment_id,
+            idempotency_key=idempotency_key,
+            request_fingerprint=fingerprint,
+        )
+        try:
+            allowance = ParticipationService(self._db).record_comment_action(
+                user_id=actor.user_id,
+                comment_id=comment.id,
+                idempotency_key=idempotency_key,
+            )
+        except InsufficientCommentAllowance as error:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Comment allowance exhausted. Try again after it replenishes.",
+            ) from error
+        return CommentCreationResult(
+            comment=comment,
+            issue=issue,
+            allowance=allowance,
+            replayed=False,
         )
 
     def review_comment_for_actor(
@@ -797,3 +875,10 @@ def _retry_after_header(retry_after_seconds: int | None) -> dict[str, str] | Non
     if retry_after_seconds is None:
         return None
     return {"Retry-After": str(retry_after_seconds)}
+
+
+def _comment_request_fingerprint(
+    *, issue_id: str, body: str, parent_comment_id: str | None
+) -> str:
+    canonical = f"{issue_id}\0{body}\0{parent_comment_id or ''}"
+    return sha256(canonical.encode()).hexdigest()

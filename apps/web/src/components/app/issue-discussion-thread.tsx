@@ -7,10 +7,13 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 
+import { Article19CommentGate } from "@/components/app/article-19-comment-gate";
 import { IssueSupportButton } from "@/components/app/issue-support-button";
 import { UserAvatar } from "@/components/app/user-avatar";
+import { useCurrentCroxUser } from "@/hooks/current-crox-user-provider";
 import type { IssueComment } from "@/lib/crox-data";
 import { createIssueComment } from "@/lib/crox-issues";
+import { acknowledgeArticle19CommentRules } from "@/lib/crox-users";
 import { cn } from "@/lib/utils";
 
 export function IssueDiscussionThread({
@@ -79,12 +82,16 @@ function DiscussionComment({
   maxDepth: number;
 }) {
   const { getToken, isSignedIn } = useAuth();
+  const { user: croxUser, refresh } = useCurrentCroxUser();
   const router = useRouter();
   const [areRepliesOpen, setAreRepliesOpen] = useState(true);
   const [isReplying, setIsReplying] = useState(false);
   const [replyBody, setReplyBody] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isGateOpen, setIsGateOpen] = useState(false);
+  const [isAcknowledging, setIsAcknowledging] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [gateErrorMessage, setGateErrorMessage] = useState<string | null>(null);
   const replies = depth < maxDepth ? comment.replies ?? [] : [];
   const canReply = depth < maxDepth;
 
@@ -97,6 +104,16 @@ function DiscussionComment({
       return;
     }
 
+    if (!croxUser?.article_19_comment_acknowledged_at) {
+      setGateErrorMessage(null);
+      setIsGateOpen(true);
+      return;
+    }
+
+    await postReply();
+  }
+
+  async function postReply() {
     setIsSubmitting(true);
     try {
       await createIssueComment(
@@ -117,14 +134,34 @@ function DiscussionComment({
     }
   }
 
+  async function confirmArticle19AndSubmit() {
+    setGateErrorMessage(null);
+    setIsAcknowledging(true);
+    try {
+      await acknowledgeArticle19CommentRules(getToken);
+      await refresh();
+      setIsGateOpen(false);
+      await postReply();
+    } catch (error) {
+      setGateErrorMessage(
+        error instanceof Error
+          ? error.message
+          : "Comment acknowledgement could not be saved.",
+      );
+    } finally {
+      setIsAcknowledging(false);
+    }
+  }
+
   return (
-    <div
-      className={cn(
-        "relative flex gap-3 py-3",
-        compact && "py-2",
-      )}
-    >
-      <div className="relative flex shrink-0 flex-col items-center">
+    <>
+      <div
+        className={cn(
+          "relative flex gap-3 py-3",
+          compact && "py-2",
+        )}
+      >
+        <div className="relative flex shrink-0 flex-col items-center">
         <Link
           href={`/profiles/${comment.authorHandle}`}
           className={cn(
@@ -139,9 +176,9 @@ function DiscussionComment({
             className={cn(depth > 1 && "size-7 rounded-full text-[10px]")}
           />
         </Link>
-      </div>
+        </div>
 
-      <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
           <Link
             href={`/profiles/${comment.authorHandle}`}
@@ -231,7 +268,7 @@ function DiscussionComment({
               </button>
               <button
                 type="submit"
-                disabled={isSubmitting}
+                disabled={isSubmitting || isAcknowledging}
                 className="inline-flex h-8 items-center gap-1.5 rounded-full bg-brand px-3 text-xs font-black text-primary-foreground transition hover:bg-brand/90 disabled:opacity-60"
               >
                 <MessageCircle className="size-3.5" aria-hidden="true" />
@@ -312,7 +349,15 @@ function DiscussionComment({
             </button>
           </div>
         ) : null}
+        </div>
       </div>
-    </div>
+      <Article19CommentGate
+        open={isGateOpen}
+        isSaving={isAcknowledging}
+        errorMessage={gateErrorMessage}
+        onCancel={() => setIsGateOpen(false)}
+        onConfirm={() => void confirmArticle19AndSubmit()}
+      />
+    </>
   );
 }

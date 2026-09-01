@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi import APIRouter, Depends, Header, Query, Request, Response, status
 from sqlalchemy.orm import Session
 
 from crox.authz.context import ActorContext
@@ -356,21 +356,33 @@ def list_issue_comments(
 def create_issue_comment(
     slug: str,
     payload: IssueCommentCreate,
+    response: Response,
+    idempotency_key: str = Header(
+        min_length=1,
+        max_length=100,
+        alias="Idempotency-Key",
+    ),
     actor: ActorContext = Depends(get_actor_context),
     db: Session = Depends(get_db),
     rate_limiter: RateLimiter = Depends(get_rate_limiter),
     settings: Settings = Depends(get_settings),
 ) -> IssueCommentResponse:
     issue_service = IssueService(db, rate_limiter=rate_limiter, settings=settings)
-    comment = issue_service.create_comment_for_actor(
+    result = issue_service.create_comment_for_actor(
         slug=slug,
         actor=actor,
         payload=payload,
+        idempotency_key=idempotency_key,
     )
-    issue = issue_service.get_by_slug(slug)
+    response.headers["Crox-Credits-Mode"] = result.allowance.mode.value
+    response.headers["Crox-Credits-Charged-Units"] = str(result.allowance.charged_units)
+    response.headers["Crox-Credits-Remaining-Units"] = str(result.allowance.remaining_units)
+    response.headers["Crox-Credits-Correlation-Id"] = result.allowance.correlation_id
+    response.headers["Crox-Credits-Ledger-Entry-Id"] = result.allowance.ledger_entry_id
+    response.headers["Idempotency-Replayed"] = str(result.replayed).lower()
     return comment_response(
-        comment=comment,
-        issue=issue,
+        comment=result.comment,
+        issue=result.issue,
         author_user_id=actor.user_id,
         author_display_name="You",
         author_role=actor.platform_role,

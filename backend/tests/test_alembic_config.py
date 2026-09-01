@@ -15,7 +15,7 @@ class AlembicConfigTest(unittest.TestCase):
         config = Config("alembic.ini")
         script = ScriptDirectory.from_config(config)
 
-        self.assertEqual(script.get_heads(), ["20260901_0031"])
+        self.assertEqual(script.get_heads(), ["20260901_0034"])
 
     def test_initial_migration_creates_auth_foundation_tables(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -53,6 +53,7 @@ class AlembicConfigTest(unittest.TestCase):
             self.assertIn("show_participation_intent_on_profile", columns)
             self.assertIn("show_help_note_on_profile", columns)
             self.assertIn("profile_visibility", columns)
+            self.assertIn("article_19_comment_acknowledged_at", columns)
 
             issue_request_columns = {
                 column["name"] for column in inspect(engine).get_columns("issue_requests")
@@ -93,6 +94,11 @@ class AlembicConfigTest(unittest.TestCase):
             self.assertIn("notifications", tables)
             self.assertIn("profile_follows", tables)
             self.assertIn("profile_contact_requests", tables)
+            self.assertIn("participation_policy_versions", tables)
+            self.assertIn("participation_allowance_policies", tables)
+            self.assertIn("participation_profiles", tables)
+            self.assertIn("participation_accounts", tables)
+            self.assertIn("participation_ledger_entries", tables)
 
             news_columns = {
                 column["name"] for column in inspect(engine).get_columns("news_articles")
@@ -143,6 +149,8 @@ class AlembicConfigTest(unittest.TestCase):
             self.assertIn("status", comment_columns)
             self.assertIn("support_count", comment_columns)
             self.assertIn("reviewed_by_user_id", comment_columns)
+            self.assertIn("idempotency_key", comment_columns)
+            self.assertIn("request_fingerprint", comment_columns)
 
             challenge_columns = {
                 column["name"]
