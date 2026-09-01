@@ -60,6 +60,9 @@ class User(Base):
     onboarding_completed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    article_19_comment_acknowledged_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     platform_role: Mapped[PlatformRole] = mapped_column(
         String, default=PlatformRole.NORMAL_USER.value
     )

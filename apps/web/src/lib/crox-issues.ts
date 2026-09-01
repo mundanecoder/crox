@@ -350,24 +350,40 @@ export async function createIssueSignal(
   return (await response.json()) as IssueSignal;
 }
 
+const pendingCommentIdempotencyKeys = new Map<string, string>();
+
 export async function createIssueComment(
   slug: string,
   payload: { body: string; parent_comment_id?: string | null },
   getToken: GetToken,
 ) {
+  const requestIdentity = JSON.stringify([
+    slug,
+    payload.body.trim(),
+    payload.parent_comment_id ?? null,
+  ]);
+  const idempotencyKey =
+    pendingCommentIdempotencyKeys.get(requestIdentity) ?? crypto.randomUUID();
+  pendingCommentIdempotencyKeys.set(requestIdentity, idempotencyKey);
   const response = await croxApiFetch(`/api/v1/issues/${slug}/comments`, {
     method: "POST",
     getToken,
+    headers: { "Idempotency-Key": idempotencyKey },
     body: JSON.stringify(payload),
   });
 
   if (!response.ok) {
+    if (response.status >= 400 && response.status < 500) {
+      pendingCommentIdempotencyKeys.delete(requestIdentity);
+    }
     throw new Error(
       await croxApiErrorMessage(response, "Comment could not be submitted."),
     );
   }
 
-  return (await response.json()) as PublicIssueComment;
+  const comment = (await response.json()) as PublicIssueComment;
+  pendingCommentIdempotencyKeys.delete(requestIdentity);
+  return comment;
 }
 
 export async function createIssueChallenge(

@@ -1,5 +1,11 @@
-import { croxApiErrorMessage, croxPublicApiFetch } from "@/lib/crox-api";
-import type { CroxProfileVisibility } from "@/lib/crox-permissions";
+import {
+  croxApiErrorMessage,
+  croxApiFetch,
+  croxPublicApiFetch,
+} from "@/lib/crox-api";
+import type { CroxProfileVisibility, CroxUser } from "@/lib/crox-permissions";
+
+type GetToken = () => Promise<string | null>;
 
 export type PublicUserProfile = {
   id: string;
@@ -40,4 +46,25 @@ export async function getPublicUserProfile(handle: string) {
   }
 
   return (await response.json()) as PublicUserProfile;
+}
+
+export async function acknowledgeArticle19CommentRules(getToken: GetToken) {
+  const response = await croxApiFetch(
+    "/api/v1/users/me/article-19-comment-acknowledgement",
+    {
+      method: "PUT",
+      getToken,
+    },
+  );
+
+  if (!response.ok) {
+    throw new Error(
+      await croxApiErrorMessage(
+        response,
+        "Comment acknowledgement could not be saved.",
+      ),
+    );
+  }
+
+  return (await response.json()) as CroxUser;
 }

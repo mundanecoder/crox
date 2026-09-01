@@ -30,6 +30,7 @@ class CurrentUserResponse(BaseModel):
     show_participation_intent_on_profile: bool
     show_help_note_on_profile: bool
     onboarding_completed_at: datetime | None
+    article_19_comment_acknowledged_at: datetime | None
     platform_role: PlatformRole
     permissions: list[str] = Field(default_factory=list)
     follower_count: int = 0

@@ -277,6 +277,13 @@ class IssueEvidenceSupport(Base):
 
 class IssueComment(Base):
     __tablename__ = "issue_comments"
+    __table_args__ = (
+        UniqueConstraint(
+            "author_user_id",
+            "idempotency_key",
+            name="uq_issue_comments_author_idempotency",
+        ),
+    )
 
     id: Mapped[str] = mapped_column(
         String, primary_key=True, default=lambda: str(uuid4())
@@ -287,6 +294,12 @@ class IssueComment(Base):
         String, ForeignKey("issue_comments.id"), nullable=True, index=True
     )
     body: Mapped[str] = mapped_column(Text)
+    idempotency_key: Mapped[str] = mapped_column(
+        String(100), default=lambda: f"legacy-{uuid4()}"
+    )
+    request_fingerprint: Mapped[str] = mapped_column(
+        String(64), default=lambda: uuid4().hex
+    )
     status: Mapped[IssueCommentStatus] = mapped_column(
         String(40), default=IssueCommentStatus.PENDING_REVIEW.value, index=True
     )

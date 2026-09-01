@@ -203,6 +203,12 @@ class UserService:
                 detail="Username is already taken.",
             ) from error
 
+    def acknowledge_article_19_comment_rules(self, user: User) -> User:
+        if user.article_19_comment_acknowledged_at is None:
+            user.article_19_comment_acknowledged_at = datetime.now(UTC)
+            return self._repository.save(user)
+        return user
+
     def get_public_profile(self, handle: str) -> PublicUserProfileResponse:
         user = self._repository.get_by_public_handle(handle)
         if user is None:

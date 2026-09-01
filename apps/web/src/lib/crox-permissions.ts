@@ -36,6 +36,7 @@ export type CroxUser = {
   show_participation_intent_on_profile: boolean;
   show_help_note_on_profile: boolean;
   onboarding_completed_at: string | null;
+  article_19_comment_acknowledged_at: string | null;
   platform_role: CroxPlatformRole;
   permissions?: CroxPermission[];
   follower_count: number;

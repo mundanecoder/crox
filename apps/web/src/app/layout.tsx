@@ -1,6 +1,7 @@
 import { ClerkProvider } from "@clerk/nextjs";
 import type { Metadata } from "next";
 import { Geist, Newsreader } from "next/font/google";
+import type { ReactNode } from "react";
 import { CroxUserProvider } from "@/hooks/current-crox-user-provider";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./globals.css";
@@ -44,7 +45,7 @@ const themeInitScript = `
 })();
 `;
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html
       lang="en"

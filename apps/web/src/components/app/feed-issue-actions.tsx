@@ -5,14 +5,17 @@ import { AlertTriangle, FileText, Heart, MessageCircle, Users } from "lucide-rea
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 
-import { UserAvatar } from "@/components/app/user-avatar";
+import { Article19CommentGate } from "@/components/app/article-19-comment-gate";
 import { DiscussionInfoButton } from "@/components/app/discussion-info-button";
+import { UserAvatar } from "@/components/app/user-avatar";
+import { useCurrentCroxUser } from "@/hooks/current-crox-user-provider";
 import {
   createIssueComment,
   getIssueEngagement,
   setIssueAffected,
   setIssueWatching,
 } from "@/lib/crox-issues";
+import { acknowledgeArticle19CommentRules } from "@/lib/crox-users";
 import { cn } from "@/lib/utils";
 
 type FeedIssueActionsProps = {
@@ -39,6 +42,7 @@ export function FeedIssueActions({
   challengeCount,
 }: FeedIssueActionsProps) {
   const { getToken, isLoaded, isSignedIn } = useAuth();
+  const { user: croxUser, refresh } = useCurrentCroxUser();
   const { user } = useUser();
   const router = useRouter();
   const [counts, setCounts] = useState({
@@ -54,8 +58,11 @@ export function FeedIssueActions({
   const [isCommentOpen, setIsCommentOpen] = useState(false);
   const [commentBody, setCommentBody] = useState("");
   const [isSubmittingComment, setIsSubmittingComment] = useState(false);
+  const [isGateOpen, setIsGateOpen] = useState(false);
+  const [isAcknowledging, setIsAcknowledging] = useState(false);
   const [commentStatus, setCommentStatus] = useState<string | null>(null);
   const [commentError, setCommentError] = useState<string | null>(null);
+  const [gateErrorMessage, setGateErrorMessage] = useState<string | null>(null);
 
   useEffect(() => {
     let isCurrent = true;
@@ -139,6 +146,16 @@ export function FeedIssueActions({
       return;
     }
 
+    if (!croxUser?.article_19_comment_acknowledged_at) {
+      setGateErrorMessage(null);
+      setIsGateOpen(true);
+      return;
+    }
+
+    await postComment();
+  }
+
+  async function postComment() {
     setIsSubmittingComment(true);
     try {
       await createIssueComment(slug, { body: commentBody.trim() }, getToken);
@@ -155,6 +172,25 @@ export function FeedIssueActions({
       );
     } finally {
       setIsSubmittingComment(false);
+    }
+  }
+
+  async function confirmArticle19AndSubmit() {
+    setGateErrorMessage(null);
+    setIsAcknowledging(true);
+    try {
+      await acknowledgeArticle19CommentRules(getToken);
+      await refresh();
+      setIsGateOpen(false);
+      await postComment();
+    } catch (error) {
+      setGateErrorMessage(
+        error instanceof Error
+          ? error.message
+          : "Comment acknowledgement could not be saved.",
+      );
+    } finally {
+      setIsAcknowledging(false);
     }
   }
 
@@ -295,7 +331,7 @@ export function FeedIssueActions({
                   </button>
                   <button
                     type="submit"
-                    disabled={isSubmittingComment}
+                    disabled={isSubmittingComment || isAcknowledging}
                     className="inline-flex h-8 items-center gap-1.5 rounded-full bg-brand px-3 text-xs font-black text-primary-foreground transition hover:bg-brand/90 disabled:opacity-60"
                   >
                     <MessageCircle className="size-3.5" aria-hidden="true" />
@@ -307,6 +343,13 @@ export function FeedIssueActions({
           </div>
         </form>
       ) : null}
+      <Article19CommentGate
+        open={isGateOpen}
+        isSaving={isAcknowledging}
+        errorMessage={gateErrorMessage}
+        onCancel={() => setIsGateOpen(false)}
+        onConfirm={() => void confirmArticle19AndSubmit()}
+      />
     </div>
   );
 }
