@@ -58,6 +58,18 @@ def update_settings(
     return current_user_response(user, db)
 
 
+@router.put(
+    "/me/article-19-comment-acknowledgement",
+    response_model=CurrentUserResponse,
+)
+def acknowledge_article_19_comment(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> CurrentUserResponse:
+    user = UserService(db).acknowledge_article_19_comment_rules(current_user)
+    return current_user_response(user, db)
+
+
 @router.get(
     "/profiles/{handle}/relationship",
     response_model=ProfileRelationshipResponse,

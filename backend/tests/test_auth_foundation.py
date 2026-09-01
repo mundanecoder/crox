@@ -35,6 +35,11 @@ from crox.issues.models import (
 )
 from crox.main import create_app
 from crox.notifications.models import Notification
+from crox.participation.models import (
+    AllowanceMode,
+    ParticipationAccount,
+    ParticipationAllowancePolicy,
+)
 from crox.storage import PresignedUpload
 from crox.users.models import PlatformRole, ProfileFollow
 from crox.users.repository import UserRepository
@@ -356,6 +361,78 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["follower_count"], 1)
         self.assertEqual(response.json()["following_count"], 1)
+
+    async def test_current_user_exposes_article_19_comment_acknowledgement(self) -> None:
+        response = await self.client.get(
+            "/api/v1/users/me", headers={"Authorization": "Bearer valid-user"}
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(response.json()["article_19_comment_acknowledged_at"])
+
+    async def test_user_can_privately_read_civic_credit_summary_and_history(self) -> None:
+        summary = await self.client.get(
+            "/api/v1/participation/me",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        history = await self.client.get(
+            "/api/v1/participation/me/ledger?category=comment&limit=10",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(summary.status_code, 200)
+        self.assertEqual(summary.json()["policy_version"], "uat-2026-09-v1")
+        self.assertEqual(summary.json()["allowances"][0]["label"], "Comment allowance")
+        self.assertNotIn("reason_note", summary.text)
+        self.assertEqual(history.status_code, 200)
+        self.assertEqual(history.json()["items"][0]["entry_type"], "opening")
+        self.assertNotIn("actor_user_id", history.text)
+
+    async def test_civic_credit_routes_require_authentication(self) -> None:
+        summary = await self.client.get("/api/v1/participation/me")
+        history = await self.client.get("/api/v1/participation/me/ledger")
+
+        self.assertEqual(summary.status_code, 401)
+        self.assertEqual(history.status_code, 401)
+
+    async def test_civic_credit_history_rejects_an_invalid_cursor(self) -> None:
+        response = await self.client.get(
+            "/api/v1/participation/me/ledger?cursor=not-a-cursor",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.json()["detail"], "Invalid participation ledger cursor.")
+
+        malformed_base64 = await self.client.get(
+            "/api/v1/participation/me/ledger?cursor=%25%25%25%25",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        mixed_timezones = await self.client.get(
+            "/api/v1/participation/me/ledger"
+            "?start_at=2026-09-01T00:00:00&end_at=2026-09-02T00:00:00Z",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(malformed_base64.status_code, 422)
+        self.assertEqual(mixed_timezones.status_code, 200)
+
+    async def test_user_can_acknowledge_article_19_comment_rules_once(self) -> None:
+        first_response = await self.client.put(
+            "/api/v1/users/me/article-19-comment-acknowledgement",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        second_response = await self.client.put(
+            "/api/v1/users/me/article-19-comment-acknowledgement",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(first_response.status_code, 200)
+        self.assertEqual(second_response.status_code, 200)
+        first_timestamp = first_response.json()["article_19_comment_acknowledged_at"]
+        second_timestamp = second_response.json()["article_19_comment_acknowledged_at"]
+        self.assertIsNotNone(first_timestamp)
+        self.assertEqual(second_timestamp, first_timestamp)
 
     async def test_user_can_complete_and_fetch_onboarding(self) -> None:
         payload = {
@@ -4355,7 +4432,10 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         create_response = await self.client.post(
             "/api/v1/issues/public-comment-issue/comments",
             json={"body": "The same issue is affecting my lane too."},
-            headers={"Authorization": "Bearer valid-user"},
+            headers={
+                "Authorization": "Bearer valid-user",
+                "Idempotency-Key": "public-comment-1",
+            },
         )
         public_after_submission = await self.client.get(
             "/api/v1/issues/public-comment-issue"
@@ -4405,6 +4485,257 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(comments_response.status_code, 200)
         self.assertEqual(len(comments_response.json()), 1)
 
+    async def test_issue_comment_requires_an_idempotency_key(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            db.add(
+                Issue(
+                    creator_user_id=normal_user.id,
+                    slug="idempotent-comment-issue",
+                    title="Idempotent comment issue",
+                    description="Comment retries must be safe.",
+                    topic="water",
+                    scope="Locality",
+                    location="Hatigaon, Assam",
+                    evidence_note="",
+                )
+            )
+            db.commit()
+
+        response = await self.client.post(
+            "/api/v1/issues/idempotent-comment-issue/comments",
+            json={"body": "This request has no retry key."},
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(response.status_code, 422)
+
+    async def test_issue_comment_retry_replays_one_correlated_credit_entry(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            db.add(
+                Issue(
+                    creator_user_id=normal_user.id,
+                    slug="credit-retry-issue",
+                    title="Credit retry issue",
+                    description="A retry must not duplicate comments or credit entries.",
+                    topic="water",
+                    scope="Locality",
+                    location="Hatigaon, Assam",
+                    evidence_note="",
+                )
+            )
+            db.add(
+                Issue(
+                    creator_user_id=normal_user.id,
+                    slug="credit-retry-other-issue",
+                    title="Other credit retry issue",
+                    description="A global key cannot move between issues.",
+                    topic="water",
+                    scope="Locality",
+                    location="Hatigaon, Assam",
+                    evidence_note="",
+                )
+            )
+            db.commit()
+
+        headers = {
+            "Authorization": "Bearer valid-user",
+            "Idempotency-Key": "comment-retry-1",
+        }
+        payload = {"body": "  One normalized comment request.  "}
+        first = await self.client.post(
+            "/api/v1/issues/credit-retry-issue/comments",
+            json=payload,
+            headers=headers,
+        )
+        retry = await self.client.post(
+            "/api/v1/issues/credit-retry-issue/comments",
+            json={"body": "One normalized comment request."},
+            headers=headers,
+        )
+        conflict = await self.client.post(
+            "/api/v1/issues/credit-retry-issue/comments",
+            json={"body": "A different request."},
+            headers=headers,
+        )
+        issue_conflict = await self.client.post(
+            "/api/v1/issues/credit-retry-other-issue/comments",
+            json={"body": "One normalized comment request."},
+            headers=headers,
+        )
+        parent_conflict = await self.client.post(
+            "/api/v1/issues/credit-retry-issue/comments",
+            json={
+                "body": "One normalized comment request.",
+                "parent_comment_id": first.json()["id"],
+            },
+            headers=headers,
+        )
+        with session_factory() as db:
+            issue = db.scalar(select(Issue).where(Issue.slug == "credit-retry-issue"))
+            assert issue is not None
+            issue.status = IssueStatus.ARCHIVED
+            db.commit()
+        hidden_issue_retry = await self.client.post(
+            "/api/v1/issues/credit-retry-issue/comments",
+            json={"body": "One normalized comment request."},
+            headers=headers,
+        )
+        history = await self.client.get(
+            "/api/v1/participation/me/ledger?category=comment&limit=20",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(first.status_code, 201)
+        self.assertEqual(retry.status_code, 201)
+        self.assertEqual(first.json()["id"], retry.json()["id"])
+        self.assertEqual(first.headers["crox-credits-mode"], "observe")
+        self.assertEqual(first.headers["crox-credits-charged-units"], "1000")
+        self.assertEqual(first.headers["crox-credits-remaining-units"], "5000")
+        self.assertEqual(first.headers["idempotency-replayed"], "false")
+        self.assertEqual(retry.headers["idempotency-replayed"], "true")
+        self.assertEqual(
+            first.headers["crox-credits-correlation-id"],
+            retry.headers["crox-credits-correlation-id"],
+        )
+        self.assertEqual(conflict.status_code, 409)
+        self.assertEqual(issue_conflict.status_code, 409)
+        self.assertEqual(parent_conflict.status_code, 409)
+        self.assertEqual(hidden_issue_retry.status_code, 201)
+        self.assertEqual(hidden_issue_retry.json()["id"], first.json()["id"])
+        self.assertEqual(len(self.rate_limiter.calls), 1)
+        self.assertEqual(history.status_code, 200)
+        consume_entries = [
+            entry
+            for entry in history.json()["items"]
+            if entry["entry_type"] == "consume"
+        ]
+        self.assertEqual(len(consume_entries), 1)
+        self.assertEqual(consume_entries[0]["amount_units"], -1000)
+        self.assertEqual(consume_entries[0]["domain_reference_id"], first.json()["id"])
+
+    async def test_observe_mode_records_zero_charge_when_comment_allowance_is_empty(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            db.add(
+                Issue(
+                    creator_user_id=normal_user.id,
+                    slug="observe-shortfall-issue",
+                    title="Observe shortfall issue",
+                    description="Observe mode must not block comments.",
+                    topic="water",
+                    scope="Locality",
+                    location="Hatigaon, Assam",
+                    evidence_note="",
+                )
+            )
+            db.commit()
+
+        responses = []
+        for index in range(7):
+            responses.append(
+                await self.client.post(
+                    "/api/v1/issues/observe-shortfall-issue/comments",
+                    json={"body": f"Observe mode comment {index + 1}."},
+                    headers={
+                        "Authorization": "Bearer valid-user",
+                        "Idempotency-Key": f"observe-shortfall-{index + 1}",
+                    },
+                )
+            )
+        history = await self.client.get(
+            "/api/v1/participation/me/ledger?category=comment&limit=20",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertTrue(all(response.status_code == 201 for response in responses))
+        self.assertEqual(responses[5].headers["crox-credits-remaining-units"], "0")
+        self.assertEqual(responses[6].headers["crox-credits-mode"], "observe")
+        self.assertEqual(responses[6].headers["crox-credits-charged-units"], "0")
+        self.assertEqual(responses[6].headers["crox-credits-remaining-units"], "0")
+        consume_entries = [
+            entry
+            for entry in history.json()["items"]
+            if entry["entry_type"] == "consume"
+        ]
+        self.assertEqual(len(consume_entries), 7)
+        self.assertEqual(consume_entries[0]["amount_units"], 0)
+        self.assertEqual(consume_entries[0]["balance_after_units"], 0)
+
+    async def test_enforce_mode_denies_without_creating_comment_or_ledger_entry(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            db.add(
+                Issue(
+                    creator_user_id=normal_user.id,
+                    slug="enforce-shortfall-issue",
+                    title="Enforce shortfall issue",
+                    description="Enforce mode must deny atomically.",
+                    topic="water",
+                    scope="Locality",
+                    location="Hatigaon, Assam",
+                    evidence_note="",
+                )
+            )
+            db.commit()
+
+        await self.client.get(
+            "/api/v1/participation/me",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        with session_factory() as db:
+            account = db.scalar(select(ParticipationAccount))
+            policy = db.scalar(select(ParticipationAllowancePolicy))
+            assert account is not None
+            assert policy is not None
+            account.base_balance_units = 0
+            account.replenished_at = datetime.now(UTC) + timedelta(hours=1)
+            policy.mode = AllowanceMode.ENFORCE
+            db.commit()
+
+        response = await self.client.post(
+            "/api/v1/issues/enforce-shortfall-issue/comments",
+            json={"body": "This comment must be denied."},
+            headers={
+                "Authorization": "Bearer valid-user",
+                "Idempotency-Key": "enforce-shortfall-1",
+            },
+        )
+        public_issue = await self.client.get("/api/v1/issues/enforce-shortfall-issue")
+        history = await self.client.get(
+            "/api/v1/participation/me/ledger?category=comment&limit=20",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(public_issue.json()["comment_count"], 0)
+        self.assertEqual(public_issue.json()["comments"], [])
+        self.assertEqual(
+            [entry["entry_type"] for entry in history.json()["items"]],
+            ["opening"],
+        )
+
     async def test_issue_comment_credit_limit_blocks_discussion_comment(self) -> None:
         session_factory = self.app.state.db_session_factory
         with session_factory() as db:
@@ -4433,7 +4764,10 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         blocked_response = await self.client.post(
             "/api/v1/issues/comment-credit-issue/comments",
             json={"body": "This should hit the comment credit limit."},
-            headers={"Authorization": "Bearer valid-user"},
+            headers={
+                "Authorization": "Bearer valid-user",
+                "Idempotency-Key": "rate-limited-comment-1",
+            },
         )
         public_response = await self.client.get("/api/v1/issues/comment-credit-issue")
 
@@ -4485,7 +4819,10 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         root_response = await self.client.post(
             "/api/v1/issues/reply-depth-issue/comments",
             json={"body": "Root comment"},
-            headers={"Authorization": "Bearer valid-user"},
+            headers={
+                "Authorization": "Bearer valid-user",
+                "Idempotency-Key": "reply-depth-root",
+            },
         )
         reply_response = await self.client.post(
             "/api/v1/issues/reply-depth-issue/comments",
@@ -4493,7 +4830,10 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 "body": "First reply",
                 "parent_comment_id": root_response.json()["id"],
             },
-            headers={"Authorization": "Bearer other-user"},
+            headers={
+                "Authorization": "Bearer other-user",
+                "Idempotency-Key": "reply-depth-first",
+            },
         )
         reply_to_reply_response = await self.client.post(
             "/api/v1/issues/reply-depth-issue/comments",
@@ -4501,7 +4841,10 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 "body": "Second level reply",
                 "parent_comment_id": reply_response.json()["id"],
             },
-            headers={"Authorization": "Bearer valid-user"},
+            headers={
+                "Authorization": "Bearer valid-user",
+                "Idempotency-Key": "reply-depth-second",
+            },
         )
         blocked_response = await self.client.post(
             "/api/v1/issues/reply-depth-issue/comments",
@@ -4509,13 +4852,22 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 "body": "Too deep",
                 "parent_comment_id": reply_to_reply_response.json()["id"],
             },
-            headers={"Authorization": "Bearer other-user"},
+            headers={
+                "Authorization": "Bearer other-user",
+                "Idempotency-Key": "reply-depth-blocked",
+            },
         )
         public_response = await self.client.get("/api/v1/issues/reply-depth-issue")
 
         self.assertEqual(root_response.status_code, 201)
         self.assertEqual(reply_response.status_code, 201)
         self.assertEqual(reply_to_reply_response.status_code, 201)
+        self.assertEqual(root_response.headers["crox-credits-charged-units"], "1000")
+        self.assertEqual(reply_response.headers["crox-credits-charged-units"], "1000")
+        self.assertEqual(
+            reply_to_reply_response.headers["crox-credits-charged-units"],
+            "1000",
+        )
         self.assertEqual(blocked_response.status_code, 400)
         self.assertEqual(
             blocked_response.json()["detail"],

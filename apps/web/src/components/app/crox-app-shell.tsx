@@ -4,8 +4,9 @@ import { Show, SignInButton, useAuth, useClerk, useUser } from "@clerk/nextjs";
 import { Icon } from "@iconify/react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 import { UserAvatar } from "@/components/app/user-avatar";
 import { Button } from "@/components/ui/button";
@@ -148,7 +149,7 @@ export function CroxAppShell({
               <Button size="sm" variant="ghost" aria-label="Search">
                 <Icon icon="material-symbols:search-rounded" className="size-4" aria-hidden="true" />
               </Button>
-              <NotificationBell compact />
+              <NotificationBell />
             </div>
           </header>
 
@@ -272,9 +273,12 @@ function CroxAccountMenu() {
   );
 }
 
-function NotificationBell({ compact = false }: { compact?: boolean }) {
+function NotificationBell() {
   const { getToken, isLoaded, isSignedIn } = useAuth();
+  const triggerRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const [isOpen, setIsOpen] = useState(false);
+  const [menuPosition, setMenuPosition] = useState<{ left: number; top: number } | null>(null);
   const [items, setItems] = useState<CroxNotification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
@@ -295,8 +299,54 @@ function NotificationBell({ compact = false }: { compact?: boolean }) {
     }
   }, [getToken, isLoaded, isSignedIn]);
 
+  const positionMenu = useCallback(() => {
+    const trigger = triggerRef.current;
+    if (!trigger) return;
+
+    const viewportPadding = 12;
+    const menuWidth = Math.min(384, window.innerWidth - viewportPadding * 2);
+    const triggerRect = trigger.getBoundingClientRect();
+    const left = Math.min(
+      Math.max(viewportPadding, triggerRect.right - menuWidth),
+      window.innerWidth - menuWidth - viewportPadding,
+    );
+
+    setMenuPosition({ left, top: triggerRect.bottom + 8 });
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    function dismissOnOutsidePointer(event: PointerEvent) {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) return;
+      setIsOpen(false);
+    }
+
+    function dismissOnEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setIsOpen(false);
+      }
+    }
+
+    positionMenu();
+    window.addEventListener("resize", positionMenu);
+    window.addEventListener("scroll", positionMenu, true);
+    document.addEventListener("pointerdown", dismissOnOutsidePointer);
+    document.addEventListener("keydown", dismissOnEscape);
+
+    return () => {
+      window.removeEventListener("resize", positionMenu);
+      window.removeEventListener("scroll", positionMenu, true);
+      document.removeEventListener("pointerdown", dismissOnOutsidePointer);
+      document.removeEventListener("keydown", dismissOnEscape);
+    };
+  }, [isOpen, positionMenu]);
+
   async function openMenu() {
     const nextOpen = !isOpen;
+    if (nextOpen) positionMenu();
     setIsOpen(nextOpen);
     if (nextOpen) {
       void refreshNotifications();
@@ -331,12 +381,14 @@ function NotificationBell({ compact = false }: { compact?: boolean }) {
   }
 
   return (
-    <div className="relative">
+    <div ref={triggerRef} className="relative">
       <Button
         type="button"
         size="sm"
         variant="ghost"
         aria-label="Notifications"
+        aria-expanded={isOpen}
+        aria-haspopup="dialog"
         onClick={() => void openMenu()}
         className="relative cursor-pointer"
       >
@@ -348,14 +400,13 @@ function NotificationBell({ compact = false }: { compact?: boolean }) {
         ) : null}
       </Button>
 
-      {isOpen ? (
+      {isOpen && menuPosition ? createPortal(
         <div
-          className={cn(
-            "fixed z-[999] w-[24rem] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-xl bg-popover/82 shadow-2xl shadow-black/30 ring-1 ring-border/35 backdrop-blur-xl dark:bg-popover/76 dark:ring-white/10",
-            compact
-              ? "fixed right-3 top-16"
-              : "right-4 top-14 sm:right-6 lg:right-[5.75rem]",
-          )}
+          ref={menuRef}
+          role="dialog"
+          aria-label="Notifications"
+          className="fixed z-[999] w-[24rem] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-xl bg-popover/82 shadow-2xl shadow-black/30 ring-1 ring-border/35 backdrop-blur-xl dark:bg-popover/76 dark:ring-white/10"
+          style={{ left: menuPosition.left, top: menuPosition.top }}
         >
           <div className="flex items-center justify-between gap-3 border-b border-border/25 px-3 py-2.5 dark:border-white/8">
             <div>
@@ -455,7 +506,8 @@ function NotificationBell({ compact = false }: { compact?: boolean }) {
                 ))
               : null}
           </div>
-        </div>
+        </div>,
+        document.body,
       ) : null}
     </div>
   );

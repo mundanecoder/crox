@@ -630,6 +630,22 @@ class IssueRepository:
             .where(IssueComment.id == comment_id)
         ).first()
 
+    def lock_user(self, user_id: str) -> None:
+        self._db.scalar(select(User.id).where(User.id == user_id).with_for_update())
+
+    def get_comment_by_idempotency_key(
+        self, *, author_user_id: str, idempotency_key: str
+    ) -> IssueComment | None:
+        return self._db.scalar(
+            select(IssueComment).where(
+                IssueComment.author_user_id == author_user_id,
+                IssueComment.idempotency_key == idempotency_key,
+            )
+        )
+
+    def get_issue_by_id(self, issue_id: str) -> Issue | None:
+        return self._db.get(Issue, issue_id)
+
     def create_comment(
         self,
         *,
@@ -637,12 +653,16 @@ class IssueRepository:
         author_user_id: str,
         body: str,
         parent_comment_id: str | None,
+        idempotency_key: str,
+        request_fingerprint: str,
     ) -> IssueComment:
         comment = IssueComment(
             issue_id=issue.id,
             author_user_id=author_user_id,
             parent_comment_id=parent_comment_id,
             body=body,
+            idempotency_key=idempotency_key,
+            request_fingerprint=request_fingerprint,
             status=IssueCommentStatus.VISIBLE,
         )
         self._db.add(comment)

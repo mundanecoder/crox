@@ -275,7 +275,8 @@ Small tasks:
 - Comments publish immediately by default.
 - Add reply and reply-to-reply up to three levels.
 - Add collapse/expand for reply trails.
-- Show a responsible-comment info warning near discussion.
+- Store a one-time Article 19(2) comment acknowledgement on the user account
+  before allowing comments or replies.
 - Add report comment action.
 - Add like/upvote or useful action if needed.
 - Add basic edit marker for edited comments.
