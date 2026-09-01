@@ -253,7 +253,7 @@ class ParticipationService:
             version = ParticipationPolicyVersion(
                 version=CURRENT_POLICY_VERSION,
                 status=PolicyVersionStatus.DRAFT,
-                change_reason="Initial private-UAT Civic credits policy.",
+                change_reason="Current private-UAT Civic credits policy.",
             )
             if not self._repository.add_policy_version(version):
                 version = self._repository.get_policy_version(CURRENT_POLICY_VERSION)

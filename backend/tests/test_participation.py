@@ -117,10 +117,10 @@ class ParticipationPersistenceTest(unittest.TestCase):
         first = service.get_my_summary(user_id=self.user.id, now=NOW)
         second = service.get_my_summary(user_id=self.user.id, now=NOW)
 
-        self.assertEqual(first.policy_version, "uat-2026-09-v1")
+        self.assertEqual(first.policy_version, "uat-2026-09-v2")
         self.assertEqual(first.trust_level, TrustLevel.NEW)
-        self.assertEqual(first.allowances[0].available_units, 6_000)
-        self.assertEqual(second.allowances[0].available_units, 6_000)
+        self.assertEqual(first.allowances[0].available_units, 24_000)
+        self.assertEqual(second.allowances[0].available_units, 24_000)
         self.assertEqual(
             len(list(self.db.scalars(select(ParticipationProfile)))),
             1,
@@ -153,12 +153,29 @@ class ParticipationPersistenceTest(unittest.TestCase):
             now=NOW + timedelta(hours=4),
         )
 
-        self.assertEqual(summary.allowances[0].available_units, 1_000)
+        self.assertEqual(summary.allowances[0].available_units, 4_000)
         self.assertEqual([entry.entry_type for entry in history.items], [
             LedgerEntryType.REPLENISH,
             LedgerEntryType.OPENING,
         ])
-        self.assertEqual(history.items[0].amount_units, 1_000)
+        self.assertEqual(history.items[0].amount_units, 4_000)
+
+    def test_restricted_account_remains_capped_at_one_credit(self) -> None:
+        service = ParticipationService(self.db)
+        service.get_my_summary(user_id=self.user.id, now=NOW)
+        profile = self.db.scalar(select(ParticipationProfile))
+        account = self.db.scalar(select(ParticipationAccount))
+        assert profile is not None
+        assert account is not None
+        profile.trust_level = TrustLevel.RESTRICTED
+        account.base_balance_units = 1_000
+        self.db.flush()
+
+        summary = service.get_my_summary(user_id=self.user.id, now=NOW)
+
+        self.assertEqual(summary.trust_level, TrustLevel.RESTRICTED)
+        self.assertEqual(summary.allowances[0].available_units, 1_000)
+        self.assertEqual(summary.allowances[0].base_capacity_units, 1_000)
 
     def test_repeated_first_access_converges_to_one_account(self) -> None:
         first = ParticipationService(self.db).get_my_summary(user_id=self.user.id, now=NOW)
@@ -169,8 +186,8 @@ class ParticipationPersistenceTest(unittest.TestCase):
             )
             second_session.commit()
 
-        self.assertEqual(first.allowances[0].available_units, 6_000)
-        self.assertEqual(second.allowances[0].available_units, 6_000)
+        self.assertEqual(first.allowances[0].available_units, 24_000)
+        self.assertEqual(second.allowances[0].available_units, 24_000)
         self.assertEqual(len(list(self.db.scalars(select(ParticipationAccount)))), 1)
         self.assertEqual(len(list(self.db.scalars(select(LedgerEntry)))), 1)
 
