@@ -31,6 +31,22 @@ class AdminUserPageResponse(BaseModel):
     offset: int
 
 
+class UserRestrictionHistoryItemResponse(BaseModel):
+    id: str
+    event_type: str
+    actor_user_id: str
+    actor_display_name: str | None
+    actor_email: str | None
+    target_user_id: str | None
+    old_account_status: str | None
+    new_account_status: str | None
+    old_suspended_until: str | None
+    suspended_until: str | None
+    reason: str | None
+    internal_note: str | None
+    created_at: datetime
+
+
 class RoleCatalogResponse(BaseModel):
     role: PlatformRole
     permissions: list[str]

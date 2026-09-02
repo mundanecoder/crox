@@ -55,6 +55,7 @@ class UserRepository:
         offset: int,
         search: str | None = None,
         platform_role: PlatformRole | None = None,
+        account_status: AccountStatus | None = None,
     ) -> tuple[list[User], int]:
         query = select(User)
         count_query = select(func.count()).select_from(User)
@@ -73,6 +74,9 @@ class UserRepository:
 
         if platform_role is not None:
             filters.append(User.platform_role == platform_role.value)
+
+        if account_status is not None:
+            filters.append(User.account_status == account_status.value)
 
         if filters:
             query = query.where(*filters)

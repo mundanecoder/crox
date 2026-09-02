@@ -6,6 +6,7 @@ type GetToken = () => Promise<string | null>;
 export type UserSettingsPayload = {
   username: string | null;
   profile_visibility: CroxProfileVisibility;
+  show_display_name_on_profile: boolean;
   show_email_on_profile: boolean;
   show_location_on_profile: boolean;
   show_languages_on_profile: boolean;

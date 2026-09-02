@@ -15,7 +15,7 @@ class AlembicConfigTest(unittest.TestCase):
         config = Config("alembic.ini")
         script = ScriptDirectory.from_config(config)
 
-        self.assertEqual(script.get_heads(), ["20260902_0036"])
+        self.assertEqual(script.get_heads(), ["20260903_0040"])
 
     def test_initial_migration_creates_auth_foundation_tables(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -46,6 +46,7 @@ class AlembicConfigTest(unittest.TestCase):
             self.assertIn("interest_topics", columns)
             self.assertIn("avatar_url", columns)
             self.assertIn("username_updated_at", columns)
+            self.assertIn("show_display_name_on_profile", columns)
             self.assertIn("show_email_on_profile", columns)
             self.assertIn("show_location_on_profile", columns)
             self.assertIn("show_languages_on_profile", columns)
@@ -60,6 +61,9 @@ class AlembicConfigTest(unittest.TestCase):
             self.assertIn("restriction_note", columns)
             self.assertIn("restricted_by_user_id", columns)
             self.assertIn("restricted_at", columns)
+            self.assertIn("video_upload_paused_until", columns)
+            self.assertIn("video_upload_blocked_at", columns)
+            self.assertIn("video_upload_restriction_reason", columns)
 
             issue_request_columns = {
                 column["name"] for column in inspect(engine).get_columns("issue_requests")
@@ -96,6 +100,16 @@ class AlembicConfigTest(unittest.TestCase):
             self.assertIn("issue_room_watches", tables)
             self.assertIn("issue_room_affected_markers", tables)
             self.assertIn("issue_comments", tables)
+            self.assertIn("issue_reports", tables)
+            self.assertIn("issue_comment_reports", tables)
+            issue_report_columns = {
+                column["name"]
+                for column in inspect(engine).get_columns("issue_reports")
+            }
+            self.assertIn("status", issue_report_columns)
+            self.assertIn("reviewed_by_user_id", issue_report_columns)
+            self.assertIn("review_reason", issue_report_columns)
+            self.assertIn("reviewed_at", issue_report_columns)
             self.assertIn("news_articles", tables)
             self.assertIn("notifications", tables)
             self.assertIn("profile_follows", tables)
@@ -130,6 +144,9 @@ class AlembicConfigTest(unittest.TestCase):
             self.assertIn("video_width", video_update_columns)
             self.assertIn("video_height", video_update_columns)
             self.assertIn("status", video_update_columns)
+            self.assertIn("report_escalated_at", video_update_columns)
+            self.assertIn("report_escalation_reason", video_update_columns)
+            self.assertIn("report_escalation_count", video_update_columns)
 
             attachment_columns = {
                 column["name"]

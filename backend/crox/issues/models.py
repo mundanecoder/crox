@@ -29,6 +29,7 @@ class IssueCommentStatus(StrEnum):
     VISIBLE = "visible"
     REJECTED = "rejected"
     HIDDEN = "hidden"
+    DELETED = "deleted"
 
 
 class IssueChallengeStatus(StrEnum):
@@ -72,6 +73,96 @@ class IssueVideoUpdateReportReason(StrEnum):
     HARASSMENT_OR_ABUSE = "harassment_or_abuse"
     SPAM = "spam"
     OTHER = "other"
+
+
+class IssueContentReportStatus(StrEnum):
+    PENDING_REVIEW = "pending_review"
+    DISMISSED = "dismissed"
+    ACTIONED = "actioned"
+
+
+class IssueReport(Base):
+    __tablename__ = "issue_reports"
+    __table_args__ = (
+        UniqueConstraint(
+            "issue_id",
+            "reporter_user_id",
+            name="uq_issue_reports_issue_reporter",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(
+        String, primary_key=True, default=lambda: str(uuid4())
+    )
+    issue_id: Mapped[str] = mapped_column(String, ForeignKey("issues.id"), index=True)
+    reporter_user_id: Mapped[str] = mapped_column(
+        String, ForeignKey("users.id"), index=True
+    )
+    reason: Mapped[IssueVideoUpdateReportReason] = mapped_column(
+        String(80), index=True
+    )
+    message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[IssueContentReportStatus] = mapped_column(
+        String(40), default=IssueContentReportStatus.PENDING_REVIEW.value, index=True
+    )
+    reviewed_by_user_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("users.id"), nullable=True, index=True
+    )
+    review_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+        onupdate=lambda: datetime.now(UTC),
+    )
+
+
+class IssueCommentReport(Base):
+    __tablename__ = "issue_comment_reports"
+    __table_args__ = (
+        UniqueConstraint(
+            "comment_id",
+            "reporter_user_id",
+            name="uq_issue_comment_reports_comment_reporter",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(
+        String, primary_key=True, default=lambda: str(uuid4())
+    )
+    comment_id: Mapped[str] = mapped_column(
+        String, ForeignKey("issue_comments.id"), index=True
+    )
+    reporter_user_id: Mapped[str] = mapped_column(
+        String, ForeignKey("users.id"), index=True
+    )
+    reason: Mapped[IssueVideoUpdateReportReason] = mapped_column(
+        String(80), index=True
+    )
+    message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[IssueContentReportStatus] = mapped_column(
+        String(40), default=IssueContentReportStatus.PENDING_REVIEW.value, index=True
+    )
+    reviewed_by_user_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("users.id"), nullable=True, index=True
+    )
+    review_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+        onupdate=lambda: datetime.now(UTC),
+    )
 
 
 class Issue(Base):
@@ -210,6 +301,11 @@ class IssueVideoUpdate(Base):
     reviewed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    report_escalated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    report_escalation_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    report_escalation_count: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True
     )
@@ -241,6 +337,16 @@ class IssueVideoUpdateReport(Base):
     )
     reason: Mapped[IssueVideoUpdateReportReason] = mapped_column(String(80), index=True)
     message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[IssueContentReportStatus] = mapped_column(
+        String(40), default=IssueContentReportStatus.PENDING_REVIEW.value, index=True
+    )
+    reviewed_by_user_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("users.id"), nullable=True, index=True
+    )
+    review_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True
     )

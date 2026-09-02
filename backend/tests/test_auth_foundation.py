@@ -30,6 +30,7 @@ from crox.issues.models import (
     IssueRoomWatch,
     IssueStatus,
     IssueVideoUpdate,
+    IssueVideoUpdateReport,
     IssueVideoUpdateReportReason,
     IssueVideoUpdateStatus,
 )
@@ -58,11 +59,35 @@ class FakeClerkVerifier(ClerkTokenVerifier):
                 display_name="Crox Citizen",
                 avatar_url="https://img.clerk.test/citizen.png",
             )
+        if token == "creator-user":
+            return ClerkIdentity(
+                clerk_user_id="user_creator",
+                email="creator@example.com",
+                display_name="Creator",
+            )
         if token == "other-user":
             return ClerkIdentity(
                 clerk_user_id="user_other",
                 email="other@example.com",
                 display_name="Other Citizen",
+            )
+        if token == "third-user":
+            return ClerkIdentity(
+                clerk_user_id="user_third",
+                email="third@example.com",
+                display_name="Third Citizen",
+            )
+        if token == "fourth-user":
+            return ClerkIdentity(
+                clerk_user_id="user_fourth",
+                email="fourth@example.com",
+                display_name="Fourth Citizen",
+            )
+        if token == "fifth-user":
+            return ClerkIdentity(
+                clerk_user_id="user_fifth",
+                email="fifth@example.com",
+                display_name="Fifth Citizen",
             )
         if token == "moderator":
             return ClerkIdentity(
@@ -613,6 +638,90 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body["interest_topics"], [])
         self.assertIsNone(body["participation_intent"])
         self.assertIsNone(body["help_note"])
+
+    async def test_user_settings_can_hide_clerk_display_name_on_public_profile(
+        self,
+    ) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Actual Clerk Name",
+            )
+            user.username = "citizen-one"
+            db.add(user)
+            db.commit()
+
+        update_response = await self.client.put(
+            "/api/v1/users/me/settings",
+            json={
+                "username": "citizen-one",
+                "show_display_name_on_profile": False,
+                "show_email_on_profile": False,
+                "show_location_on_profile": True,
+                "show_languages_on_profile": True,
+                "show_topics_on_profile": True,
+                "show_participation_intent_on_profile": True,
+                "show_help_note_on_profile": True,
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        public_response = await self.client.get("/api/v1/users/profiles/citizen-one")
+
+        self.assertEqual(update_response.status_code, 200)
+        self.assertFalse(update_response.json()["show_display_name_on_profile"])
+        self.assertEqual(public_response.status_code, 200)
+        self.assertEqual(public_response.json()["display_name"], "citizen-one")
+
+    async def test_hidden_clerk_display_name_uses_handle_on_public_issue_surfaces(
+        self,
+    ) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Actual Clerk Name",
+            )
+            user.username = "citizen-one"
+            user.show_display_name_on_profile = False
+            issue = Issue(
+                creator_user_id=user.id,
+                slug="hidden-name-issue",
+                title="Hidden name issue",
+                description="Public issue surfaces should not expose the real name.",
+                topic="roads",
+                scope="District",
+                location="Hatigaon, Assam",
+                evidence_note="",
+                show_creator_name=True,
+            )
+            db.add(issue)
+            db.flush()
+            db.add(
+                IssueComment(
+                    issue_id=issue.id,
+                    author_user_id=user.id,
+                    body="This public comment should show my handle only.",
+                    status=IssueCommentStatus.VISIBLE,
+                )
+            )
+            db.commit()
+
+        response = await self.client.get("/api/v1/issues/hidden-name-issue")
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["creator_display_name"], "citizen-one")
+        self.assertEqual(body["comments"][0]["author_display_name"], "citizen-one")
+        activity_actor_names = [
+            item["actor_display_name"]
+            for item in body["activity_items"]
+            if item["actor_display_name"] is not None
+        ]
+        self.assertIn("citizen-one", activity_actor_names)
+        self.assertNotIn("Actual Clerk Name", activity_actor_names)
 
     async def test_private_profile_hides_public_activity_and_details(self) -> None:
         session_factory = self.app.state.db_session_factory
@@ -1578,6 +1687,49 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(page["items"]), 1)
         self.assertEqual(page["items"][0]["platform_role"], "moderator")
 
+    async def test_admin_user_list_supports_account_status_filter(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            repository = UserRepository(db)
+            repository.create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            suspended_user = repository.create_clerk_user(
+                clerk_user_id="user_suspended",
+                email="suspended@example.com",
+                display_name="Suspended User",
+            )
+            repository.update_account_restriction(
+                suspended_user,
+                account_status=AccountStatus.SUSPENDED,
+                reason="Repeated unsafe posts.",
+                suspended_until=datetime.now(UTC) + timedelta(days=3),
+                internal_note="Filter test.",
+                restricted_by_user_id=None,
+            )
+            repository.create_clerk_user(
+                clerk_user_id="user_active",
+                email="active@example.com",
+                display_name="Active User",
+            )
+            db.commit()
+
+        response = await self.client.get(
+            "/api/v1/admin/users",
+            params={"account_status": "suspended"},
+            headers={"Authorization": "Bearer admin"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        page = response.json()
+        self.assertEqual(page["total"], 1)
+        self.assertEqual(len(page["items"]), 1)
+        self.assertEqual(page["items"][0]["email"], "suspended@example.com")
+        self.assertEqual(page["items"][0]["account_status"], "suspended")
+
     async def test_admin_can_list_role_permission_catalog(self) -> None:
         session_factory = self.app.state.db_session_factory
         with session_factory() as db:
@@ -1860,6 +2012,64 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 [event.event_type for event in events],
                 ["user.banned", "user.restored"],
             )
+
+    async def test_admin_can_view_user_restriction_history(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            target = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_target",
+                email="target@example.com",
+                display_name="Target User",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            target_id = target.id
+            suspended_until = datetime.now(UTC) + timedelta(days=2)
+            db.commit()
+
+        suspend_response = await self.client.patch(
+            f"/api/v1/admin/users/{target_id}/restriction",
+            json={
+                "account_status": "suspended",
+                "reason": "Repeated abusive comments.",
+                "suspended_until": suspended_until.isoformat(),
+                "internal_note": "Appeal allowed after 48 hours.",
+            },
+            headers={"Authorization": "Bearer admin"},
+        )
+        restore_response = await self.client.patch(
+            f"/api/v1/admin/users/{target_id}/restriction",
+            json={
+                "account_status": "active",
+                "reason": "Appeal reviewed and accepted.",
+            },
+            headers={"Authorization": "Bearer admin"},
+        )
+
+        self.assertEqual(suspend_response.status_code, 200)
+        self.assertEqual(restore_response.status_code, 200)
+
+        response = await self.client.get(
+            f"/api/v1/admin/users/{target_id}/restriction-history",
+            headers={"Authorization": "Bearer admin"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        history = response.json()
+        self.assertEqual(len(history), 2)
+        self.assertEqual(history[0]["event_type"], "user.restored")
+        self.assertEqual(history[0]["actor_email"], "admin@example.com")
+        self.assertEqual(history[0]["reason"], "Appeal reviewed and accepted.")
+        self.assertIsNone(history[0]["internal_note"])
+        self.assertEqual(history[1]["event_type"], "user.suspended")
+        self.assertEqual(history[1]["actor_display_name"], "Crox Admin")
+        self.assertEqual(history[1]["reason"], "Repeated abusive comments.")
+        self.assertEqual(history[1]["internal_note"], "Appeal allowed after 48 hours.")
+        self.assertIsNotNone(history[1]["suspended_until"])
 
     async def test_admin_cannot_restrict_self(self) -> None:
         session_factory = self.app.state.db_session_factory
@@ -4113,6 +4323,782 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(second_response.json()["reporter_user_id"], reporter_id)
         self.assertEqual(second_response.json()["reason"], "false_or_misleading")
 
+    async def test_video_update_escalates_to_review_after_report_threshold(
+        self,
+    ) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            creator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_creator",
+                email="creator@example.com",
+                display_name="Creator",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_other",
+                email="other@example.com",
+                display_name="Other Citizen",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_third",
+                email="third@example.com",
+                display_name="Third Citizen",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_fourth",
+                email="fourth@example.com",
+                display_name="Fourth Citizen",
+            )
+            fifth_reporter = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_fifth",
+                email="fifth@example.com",
+                display_name="Fifth Citizen",
+            )
+            moderator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            issue = Issue(
+                creator_user_id=creator.id,
+                slug="reported-video-escalation-issue",
+                title="Reported video escalation issue",
+                description="Approved issue room with a public clip.",
+                topic="roads",
+                scope="District",
+                location="Guwahati, Assam",
+                evidence_note="",
+                status=IssueStatus.OPEN,
+            )
+            db.add(issue)
+            db.flush()
+            video_update = IssueVideoUpdate(
+                issue_id=issue.id,
+                creator_user_id=creator.id,
+                title="Clip that crosses report threshold",
+                caption="This clip should stay live but require moderator review.",
+                video_storage_key=f"issue-video-updates/{issue.id}/threshold.mp4",
+                video_file_name="threshold.mp4",
+                video_content_type="video/mp4",
+                video_size_bytes=2048,
+                video_width=720,
+                video_height=1280,
+                status=IssueVideoUpdateStatus.APPROVED,
+            )
+            db.add(video_update)
+            db.commit()
+            creator_id = creator.id
+            moderator_id = moderator.id
+            admin_id = admin.id
+            fifth_reporter_id = fifth_reporter.id
+            video_update_id = video_update.id
+
+        self_report_response = await self.client.post(
+            f"/api/v1/video-updates/{video_update_id}/reports",
+            json={
+                "reason": IssueVideoUpdateReportReason.OTHER,
+                "message": "Trying to report my own clip.",
+            },
+            headers={"Authorization": "Bearer creator-user"},
+        )
+        self.assertEqual(self_report_response.status_code, 400)
+
+        for token in ("valid-user", "other-user", "third-user", "fourth-user"):
+            response = await self.client.post(
+                f"/api/v1/video-updates/{video_update_id}/reports",
+                json={
+                    "reason": IssueVideoUpdateReportReason.SENSITIVE_OR_PRIVATE,
+                    "message": "This clip should be reviewed.",
+                },
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            self.assertEqual(response.status_code, 201)
+
+        before_threshold_response = await self.client.get("/api/v1/video-updates")
+        self.assertEqual(before_threshold_response.status_code, 200)
+        self.assertEqual(before_threshold_response.json()["total"], 1)
+        self.assertIsNone(
+            before_threshold_response.json()["items"][0]["report_escalated_at"]
+        )
+
+        threshold_response = await self.client.post(
+            f"/api/v1/video-updates/{video_update_id}/reports",
+            json={
+                "reason": IssueVideoUpdateReportReason.HARASSMENT_OR_ABUSE,
+                "message": "This crosses the public safety threshold.",
+            },
+            headers={"Authorization": "Bearer fifth-user"},
+        )
+        after_threshold_response = await self.client.get("/api/v1/video-updates")
+        upload_response = await self.client.post(
+            "/api/v1/issues/reported-video-escalation-issue/video-updates/upload-url",
+            json={
+                "file_name": "next.mp4",
+                "content_type": "video/mp4",
+                "size_bytes": 1024,
+            },
+            headers={"Authorization": "Bearer other-user"},
+        )
+
+        self.assertEqual(threshold_response.status_code, 201)
+        self.assertEqual(after_threshold_response.status_code, 200)
+        self.assertEqual(after_threshold_response.json()["total"], 1)
+        self.assertEqual(
+            after_threshold_response.json()["items"][0]["status"],
+            "approved",
+        )
+        self.assertIsNotNone(
+            after_threshold_response.json()["items"][0]["report_escalated_at"]
+        )
+        self.assertEqual(upload_response.status_code, 200)
+
+        with session_factory() as db:
+            escalated_video = db.get(IssueVideoUpdate, video_update_id)
+            clip_creator = db.get(User, creator_id)
+            creator_notifications = db.scalars(
+                select(Notification).where(Notification.user_id == creator_id)
+            ).all()
+            reviewer_notifications = db.scalars(
+                select(Notification).where(
+                    Notification.user_id.in_([moderator_id, admin_id])
+                )
+            ).all()
+            audit_event = db.scalar(
+                select(AuditLog).where(
+                    AuditLog.event_type == "issue_video_update.report_escalated"
+                )
+            )
+
+        self.assertIsNotNone(escalated_video)
+        self.assertEqual(escalated_video.status, IssueVideoUpdateStatus.APPROVED)
+        self.assertIsNotNone(escalated_video.report_escalated_at)
+        self.assertEqual(escalated_video.report_escalation_count, 5)
+        self.assertIn(
+            "5 public reports",
+            escalated_video.report_escalation_reason or "",
+        )
+        self.assertIsNotNone(clip_creator)
+        self.assertIsNone(clip_creator.video_upload_paused_until)
+        self.assertEqual(creator_notifications, [])
+        self.assertEqual(
+            {notification.notification_type for notification in reviewer_notifications},
+            {"moderation_review_needed"},
+        )
+        self.assertIsNotNone(audit_event)
+        self.assertEqual(audit_event.actor_user_id, fifth_reporter_id)
+        self.assertEqual(audit_event.target_user_id, creator_id)
+
+    async def test_user_can_report_open_issue_once_with_reason(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            creator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_creator",
+                email="creator@example.com",
+                display_name="Creator",
+            )
+            reporter = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            issue = Issue(
+                creator_user_id=creator.id,
+                slug="reportable-issue",
+                title="Reportable issue",
+                description="Approved issue room that can receive public reports.",
+                topic="roads",
+                scope="District",
+                location="Guwahati, Assam",
+                evidence_note="",
+                status=IssueStatus.OPEN,
+            )
+            db.add(issue)
+            db.commit()
+            reporter_id = reporter.id
+
+        response = await self.client.post(
+            "/api/v1/issues/reportable-issue/reports",
+            json={
+                "reason": IssueVideoUpdateReportReason.SENSITIVE_OR_PRIVATE,
+                "message": "This includes private citizen information.",
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        second_response = await self.client.post(
+            "/api/v1/issues/reportable-issue/reports",
+            json={
+                "reason": IssueVideoUpdateReportReason.FALSE_OR_MISLEADING,
+                "message": "The location claim appears wrong.",
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(second_response.status_code, 201)
+        self.assertEqual(response.json()["id"], second_response.json()["id"])
+        self.assertEqual(second_response.json()["reporter_user_id"], reporter_id)
+        self.assertEqual(second_response.json()["reason"], "false_or_misleading")
+        self.assertEqual(second_response.json()["issue_slug"], "reportable-issue")
+
+    async def test_user_can_report_visible_comment_once_with_reason(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            creator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_creator",
+                email="creator@example.com",
+                display_name="Creator",
+            )
+            commenter = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_commenter",
+                email="commenter@example.com",
+                display_name="Commenter",
+            )
+            reporter = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            issue = Issue(
+                creator_user_id=creator.id,
+                slug="comment-report-issue",
+                title="Comment report issue",
+                description="Approved issue room with a visible comment.",
+                topic="water",
+                scope="Locality",
+                location="Barpeta, Assam",
+                evidence_note="",
+                status=IssueStatus.OPEN,
+            )
+            db.add(issue)
+            db.flush()
+            comment = IssueComment(
+                issue_id=issue.id,
+                author_user_id=commenter.id,
+                body="Visible public comment to report.",
+                status=IssueCommentStatus.VISIBLE,
+            )
+            db.add(comment)
+            db.commit()
+            comment_id = comment.id
+            reporter_id = reporter.id
+
+        response = await self.client.post(
+            f"/api/v1/issues/comments/{comment_id}/reports",
+            json={
+                "reason": IssueVideoUpdateReportReason.HARASSMENT_OR_ABUSE,
+                "message": "This comment targets a private person.",
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        second_response = await self.client.post(
+            f"/api/v1/issues/comments/{comment_id}/reports",
+            json={
+                "reason": IssueVideoUpdateReportReason.SPAM,
+                "message": "The same text is being posted repeatedly.",
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(second_response.status_code, 201)
+        self.assertEqual(response.json()["id"], second_response.json()["id"])
+        self.assertEqual(second_response.json()["reporter_user_id"], reporter_id)
+        self.assertEqual(second_response.json()["reason"], "spam")
+        self.assertEqual(second_response.json()["comment_id"], comment_id)
+        self.assertEqual(second_response.json()["issue_slug"], "comment-report-issue")
+
+    async def test_moderator_can_list_public_content_report_queue(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            creator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_creator",
+                email="creator@example.com",
+                display_name="Creator",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            issue = Issue(
+                creator_user_id=creator.id,
+                slug="reported-content-issue",
+                title="Reported content issue",
+                description="Approved issue room with multiple reported surfaces.",
+                topic="roads",
+                scope="District",
+                location="Guwahati, Assam",
+                evidence_note="",
+                status=IssueStatus.OPEN,
+            )
+            db.add(issue)
+            db.flush()
+            comment = IssueComment(
+                issue_id=issue.id,
+                author_user_id=creator.id,
+                body="Visible comment that can be reported.",
+                status=IssueCommentStatus.VISIBLE,
+            )
+            video_update = IssueVideoUpdate(
+                issue_id=issue.id,
+                creator_user_id=creator.id,
+                title="Reported clip",
+                caption="Clip caption that can be reported.",
+                video_storage_key=f"issue-video-updates/{issue.id}/reported.mp4",
+                video_file_name="reported.mp4",
+                video_content_type="video/mp4",
+                video_size_bytes=2048,
+                video_width=720,
+                video_height=1280,
+                status=IssueVideoUpdateStatus.APPROVED,
+            )
+            db.add_all([comment, video_update])
+            db.commit()
+            comment_id = comment.id
+            video_update_id = video_update.id
+
+        await self.client.post(
+            "/api/v1/issues/reported-content-issue/reports",
+            json={
+                "reason": IssueVideoUpdateReportReason.FALSE_OR_MISLEADING,
+                "message": "The issue title may be misleading.",
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        await self.client.post(
+            f"/api/v1/issues/comments/{comment_id}/reports",
+            json={
+                "reason": IssueVideoUpdateReportReason.HARASSMENT_OR_ABUSE,
+                "message": "The comment targets someone.",
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        await self.client.post(
+            f"/api/v1/video-updates/{video_update_id}/reports",
+            json={
+                "reason": IssueVideoUpdateReportReason.SENSITIVE_OR_PRIVATE,
+                "message": "The clip shows private information.",
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        forbidden_response = await self.client.get(
+            "/api/v1/issues/moderation/reports",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        response = await self.client.get(
+            "/api/v1/issues/moderation/reports",
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(forbidden_response.status_code, 403)
+        self.assertEqual(response.status_code, 200)
+        page = response.json()
+        self.assertEqual(page["total"], 3)
+        self.assertEqual(
+            {item["target_type"] for item in page["items"]},
+            {"issue", "comment", "video_update"},
+        )
+        self.assertEqual({item["status"] for item in page["items"]}, {"pending_review"})
+        self.assertTrue(
+            all(item["issue_slug"] == "reported-content-issue" for item in page["items"])
+        )
+
+    async def test_moderator_can_mark_content_report_handled(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            creator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_creator",
+                email="creator@example.com",
+                display_name="Creator",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            moderator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            issue = Issue(
+                creator_user_id=creator.id,
+                slug="handled-report-issue",
+                title="Handled report issue",
+                description="Approved issue room with a report to resolve.",
+                topic="water",
+                scope="Locality",
+                location="Barpeta, Assam",
+                evidence_note="",
+                status=IssueStatus.OPEN,
+            )
+            db.add(issue)
+            db.commit()
+            moderator_id = moderator.id
+
+        report_response = await self.client.post(
+            "/api/v1/issues/handled-report-issue/reports",
+            json={
+                "reason": IssueVideoUpdateReportReason.SPAM,
+                "message": "This issue looks spammy.",
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        report_id = report_response.json()["id"]
+
+        review_response = await self.client.patch(
+            f"/api/v1/issues/moderation/reports/issue/{report_id}",
+            json={
+                "status": "dismissed",
+                "review_reason": "Reviewed and no action is needed.",
+            },
+            headers={"Authorization": "Bearer moderator"},
+        )
+        pending_response = await self.client.get(
+            "/api/v1/issues/moderation/reports",
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(review_response.status_code, 200)
+        self.assertEqual(review_response.json()["status"], "dismissed")
+        self.assertEqual(review_response.json()["reviewed_by_user_id"], moderator_id)
+        self.assertEqual(
+            review_response.json()["review_reason"],
+            "Reviewed and no action is needed.",
+        )
+        self.assertEqual(pending_response.status_code, 200)
+        self.assertEqual(pending_response.json()["total"], 0)
+
+    async def test_moderator_can_hide_reported_content_from_report_queue(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            creator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_creator",
+                email="creator@example.com",
+                display_name="Creator",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            moderator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            issue = Issue(
+                creator_user_id=creator.id,
+                slug="target-action-report-issue",
+                title="Target action report issue",
+                description="Approved issue room with reported public content.",
+                topic="roads",
+                scope="District",
+                location="Guwahati, Assam",
+                evidence_note="",
+                status=IssueStatus.OPEN,
+            )
+            db.add(issue)
+            db.flush()
+            comment = IssueComment(
+                issue_id=issue.id,
+                author_user_id=creator.id,
+                body="Visible reported comment.",
+                status=IssueCommentStatus.VISIBLE,
+            )
+            video_update = IssueVideoUpdate(
+                issue_id=issue.id,
+                creator_user_id=creator.id,
+                title="Reported clip to hide",
+                caption="Clip caption to hide.",
+                video_storage_key=f"issue-video-updates/{issue.id}/hide-report.mp4",
+                video_file_name="hide-report.mp4",
+                video_content_type="video/mp4",
+                video_size_bytes=2048,
+                video_width=720,
+                video_height=1280,
+                status=IssueVideoUpdateStatus.APPROVED,
+            )
+            db.add_all([comment, video_update])
+            db.commit()
+            issue_id = issue.id
+            comment_id = comment.id
+            video_update_id = video_update.id
+            creator_id = creator.id
+            moderator_id = moderator.id
+
+        issue_report_response = await self.client.post(
+            "/api/v1/issues/target-action-report-issue/reports",
+            json={
+                "reason": IssueVideoUpdateReportReason.SENSITIVE_OR_PRIVATE,
+                "message": "The issue includes private information.",
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        comment_report_response = await self.client.post(
+            f"/api/v1/issues/comments/{comment_id}/reports",
+            json={
+                "reason": IssueVideoUpdateReportReason.HARASSMENT_OR_ABUSE,
+                "message": "The comment should be hidden.",
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        video_report_response = await self.client.post(
+            f"/api/v1/video-updates/{video_update_id}/reports",
+            json={
+                "reason": IssueVideoUpdateReportReason.FALSE_OR_MISLEADING,
+                "message": "The clip should be hidden.",
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        forbidden_response = await self.client.patch(
+            (
+                "/api/v1/issues/moderation/reports/issue/"
+                f"{issue_report_response.json()['id']}/target-action"
+            ),
+            json={
+                "action": "hide",
+                "reason": "Normal users cannot hide reported content.",
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        issue_action_response = await self.client.patch(
+            (
+                "/api/v1/issues/moderation/reports/issue/"
+                f"{issue_report_response.json()['id']}/target-action"
+            ),
+            json={
+                "action": "hide",
+                "reason": "Private information should not remain public.",
+            },
+            headers={"Authorization": "Bearer moderator"},
+        )
+        comment_action_response = await self.client.patch(
+            (
+                "/api/v1/issues/moderation/reports/comment/"
+                f"{comment_report_response.json()['id']}/target-action"
+            ),
+            json={
+                "action": "hide",
+                "reason": "Harassing comment removed from public view.",
+            },
+            headers={"Authorization": "Bearer moderator"},
+        )
+        video_action_response = await self.client.patch(
+            (
+                "/api/v1/issues/moderation/reports/video_update/"
+                f"{video_report_response.json()['id']}/target-action"
+            ),
+            json={
+                "action": "hide",
+                "reason": "Misleading clip removed from public view.",
+            },
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(forbidden_response.status_code, 403)
+        self.assertEqual(issue_action_response.status_code, 200)
+        self.assertEqual(comment_action_response.status_code, 200)
+        self.assertEqual(video_action_response.status_code, 200)
+        self.assertEqual(issue_action_response.json()["status"], "actioned")
+        self.assertEqual(comment_action_response.json()["status"], "actioned")
+        self.assertEqual(video_action_response.json()["status"], "actioned")
+        self.assertEqual(
+            issue_action_response.json()["review_reason"],
+            "Private information should not remain public.",
+        )
+        self.assertEqual(issue_action_response.json()["reviewed_by_user_id"], moderator_id)
+
+        with session_factory() as db:
+            hidden_issue = db.get(Issue, issue_id)
+            hidden_comment = db.get(IssueComment, comment_id)
+            hidden_video = db.get(IssueVideoUpdate, video_update_id)
+            audit_events = db.scalars(
+                select(AuditLog).where(
+                    AuditLog.event_type == "content_report.target_hidden"
+                )
+            ).all()
+            notifications = db.scalars(
+                select(Notification)
+                .where(Notification.user_id == creator_id)
+                .order_by(Notification.created_at)
+            ).all()
+
+        self.assertEqual(hidden_issue.status, IssueStatus.ARCHIVED)
+        self.assertEqual(hidden_comment.status, IssueCommentStatus.HIDDEN)
+        self.assertEqual(hidden_video.status, IssueVideoUpdateStatus.HIDDEN)
+        self.assertEqual(hidden_comment.reviewed_by_user_id, moderator_id)
+        self.assertEqual(hidden_video.reviewed_by_user_id, moderator_id)
+        self.assertEqual(hidden_comment.review_reason, "Harassing comment removed from public view.")
+        self.assertEqual(hidden_video.review_reason, "Misleading clip removed from public view.")
+        self.assertEqual(len(audit_events), 3)
+        self.assertTrue(
+            all(
+                event.metadata_json["target_type"]
+                in {"issue", "comment", "video_update"}
+                for event in audit_events
+            )
+        )
+        self.assertEqual(len(notifications), 3)
+        self.assertEqual(
+            {notification.notification_type for notification in notifications},
+            {"reported_content_hidden"},
+        )
+        self.assertEqual(
+            {notification.metadata_json["target_type"] for notification in notifications},
+            {"issue", "comment", "video_update"},
+        )
+        self.assertTrue(
+            all(
+                notification.href
+                in {
+                    "/issues/target-action-report-issue",
+                    "/issues/target-action-report-issue#discussion",
+                    "/issues/target-action-report-issue#clips",
+                }
+                for notification in notifications
+            )
+        )
+        self.assertTrue(
+            all(
+                notification.metadata_json["reason"]
+                in {
+                    "Private information should not remain public.",
+                    "Harassing comment removed from public view.",
+                    "Misleading clip removed from public view.",
+                }
+                for notification in notifications
+            )
+        )
+
+    async def test_moderator_can_restore_hidden_clip_from_report_queue(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            creator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_creator",
+                email="creator@example.com",
+                display_name="Creator",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            moderator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            issue = Issue(
+                creator_user_id=creator.id,
+                slug="restore-video-report-issue",
+                title="Restore video report issue",
+                description="Approved issue room with a hidden clip report.",
+                topic="roads",
+                scope="District",
+                location="Guwahati, Assam",
+                evidence_note="",
+                status=IssueStatus.OPEN,
+            )
+            db.add(issue)
+            db.flush()
+            video_update = IssueVideoUpdate(
+                issue_id=issue.id,
+                creator_user_id=creator.id,
+                title="Hidden clip to restore",
+                caption="This clip was hidden and can be restored.",
+                video_storage_key=f"issue-video-updates/{issue.id}/restore.mp4",
+                video_file_name="restore.mp4",
+                video_content_type="video/mp4",
+                video_size_bytes=2048,
+                video_width=720,
+                video_height=1280,
+                status=IssueVideoUpdateStatus.HIDDEN,
+                review_reason="Temporarily hidden during review.",
+            )
+            db.add(video_update)
+            db.commit()
+            video_update_id = video_update.id
+            creator_id = creator.id
+            moderator_id = moderator.id
+
+        report_response = await self.client.post(
+            f"/api/v1/video-updates/{video_update_id}/reports",
+            json={
+                "reason": IssueVideoUpdateReportReason.FALSE_OR_MISLEADING,
+                "message": "This report exists from before the clip was hidden.",
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        self.assertEqual(report_response.status_code, 404)
+
+        with session_factory() as db:
+            report = IssueVideoUpdateReport(
+                video_update_id=video_update_id,
+                reporter_user_id=db.scalar(
+                    select(User.id).where(User.clerk_user_id == "user_123")
+                ),
+                reason=IssueVideoUpdateReportReason.FALSE_OR_MISLEADING,
+                message="This report exists from before the clip was hidden.",
+            )
+            db.add(report)
+            db.commit()
+            report_id = report.id
+
+        response = await self.client.patch(
+            f"/api/v1/issues/moderation/reports/video_update/{report_id}/target-action",
+            json={
+                "action": "restore",
+                "reason": "Moderator reviewed the report and restored the clip.",
+            },
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "actioned")
+        self.assertEqual(response.json()["reviewed_by_user_id"], moderator_id)
+
+        with session_factory() as db:
+            restored_video = db.get(IssueVideoUpdate, video_update_id)
+            audit_log = db.scalar(
+                select(AuditLog).where(
+                    AuditLog.event_type == "content_report.target_restored"
+                )
+            )
+
+        self.assertIsNotNone(restored_video)
+        self.assertEqual(restored_video.status, IssueVideoUpdateStatus.APPROVED)
+        self.assertEqual(restored_video.reviewed_by_user_id, moderator_id)
+        self.assertEqual(
+            restored_video.review_reason,
+            "Moderator reviewed the report and restored the clip.",
+        )
+        self.assertIsNotNone(audit_log)
+        assert audit_log is not None
+        self.assertEqual(audit_log.target_user_id, creator_id)
+
     async def test_moderator_can_hide_video_update_with_structured_reason(self) -> None:
         session_factory = self.app.state.db_session_factory
         with session_factory() as db:
@@ -5108,6 +6094,102 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
             "Second level reply",
         )
         self.assertEqual(root_comment["replies"][0]["replies"][0]["replies"], [])
+
+        comments_response = await self.client.get(
+            "/api/v1/issues/reply-depth-issue/comments"
+        )
+        self.assertEqual(comments_response.status_code, 200)
+        listed_root_comment = comments_response.json()[0]
+        self.assertEqual(listed_root_comment["body"], "Root comment")
+        self.assertEqual(listed_root_comment["replies"][0]["body"], "First reply")
+        self.assertEqual(
+            listed_root_comment["replies"][0]["replies"][0]["body"],
+            "Second level reply",
+        )
+        self.assertEqual(listed_root_comment["replies"][0]["replies"][0]["replies"], [])
+
+    async def test_user_can_delete_own_comment_with_replies_preserved(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_other",
+                email="other@example.com",
+                display_name="Other Citizen",
+            )
+            db.add(
+                Issue(
+                    creator_user_id=normal_user.id,
+                    slug="delete-comment-issue",
+                    title="Delete comment issue",
+                    description="Discussion authors should be able to remove their own text.",
+                    topic="water",
+                    scope="Locality",
+                    location="Hatigaon, Assam",
+                    evidence_note="",
+                )
+            )
+            db.commit()
+
+        root_response = await self.client.post(
+            "/api/v1/issues/delete-comment-issue/comments",
+            json={"body": "I want to remove this later."},
+            headers={
+                "Authorization": "Bearer valid-user",
+                "Idempotency-Key": "delete-comment-root",
+            },
+        )
+        reply_response = await self.client.post(
+            "/api/v1/issues/delete-comment-issue/comments",
+            json={
+                "body": "This reply should stay understandable.",
+                "parent_comment_id": root_response.json()["id"],
+            },
+            headers={
+                "Authorization": "Bearer other-user",
+                "Idempotency-Key": "delete-comment-reply",
+            },
+        )
+        forbidden_response = await self.client.delete(
+            f"/api/v1/issues/comments/{root_response.json()['id']}",
+            headers={"Authorization": "Bearer other-user"},
+        )
+        delete_response = await self.client.delete(
+            f"/api/v1/issues/comments/{root_response.json()['id']}",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        public_response = await self.client.get("/api/v1/issues/delete-comment-issue")
+        comments_response = await self.client.get(
+            "/api/v1/issues/delete-comment-issue/comments"
+        )
+
+        self.assertEqual(root_response.status_code, 201)
+        self.assertEqual(reply_response.status_code, 201)
+        self.assertEqual(forbidden_response.status_code, 403)
+        self.assertEqual(delete_response.status_code, 200)
+        self.assertEqual(delete_response.json()["status"], "deleted")
+        self.assertEqual(delete_response.json()["body"], "This comment was deleted.")
+        self.assertEqual(public_response.status_code, 200)
+        self.assertEqual(public_response.json()["comment_count"], 1)
+        root_comment = public_response.json()["comments"][0]
+        self.assertEqual(root_comment["status"], "deleted")
+        self.assertEqual(root_comment["body"], "This comment was deleted.")
+        self.assertEqual(
+            root_comment["replies"][0]["body"],
+            "This reply should stay understandable.",
+        )
+        self.assertEqual(comments_response.status_code, 200)
+        self.assertEqual(comments_response.json()[0]["status"], "deleted")
+
+        with session_factory() as db:
+            audit_event = db.scalar(
+                select(AuditLog).where(AuditLog.event_type == "issue_comment.deleted")
+            )
+        self.assertIsNotNone(audit_event)
 
     async def test_issue_detail_includes_public_activity_timeline(self) -> None:
         session_factory = self.app.state.db_session_factory

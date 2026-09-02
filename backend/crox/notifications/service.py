@@ -5,6 +5,7 @@ from crox.issue_requests.models import IssueRequest
 from crox.notifications.models import Notification, NotificationType
 from crox.notifications.repository import NotificationRepository
 from crox.users.models import AccountStatus, ProfileContactRequest, User
+from crox.users.repository import UserRepository
 
 
 class NotificationService:
@@ -81,7 +82,7 @@ class NotificationService:
     def notify_profile_contact_requested(
         self, *, contact_request: ProfileContactRequest, requester: User
     ) -> None:
-        requester_name = requester.display_name or requester.username or "A Crox user"
+        requester_name = _notification_actor_name(requester)
         self._repository.create(
             user_id=contact_request.recipient_user_id,
             notification_type=NotificationType.PROFILE_CONTACT_REQUESTED,
@@ -92,7 +93,7 @@ class NotificationService:
         )
 
     def notify_profile_followed(self, *, followed_user: User, follower: User) -> None:
-        follower_name = follower.display_name or follower.username or "A Crox user"
+        follower_name = _notification_actor_name(follower)
         follower_handle = follower.username or f"user-{follower.id[:8]}"
         self._repository.create(
             user_id=followed_user.id,
@@ -145,3 +146,89 @@ class NotificationService:
             href="/settings",
             metadata_json={"account_status": account_status.value},
         )
+
+    def notify_reported_content_hidden(
+        self,
+        *,
+        user_id: str,
+        target_type: str,
+        target_id: str,
+        issue_slug: str,
+        issue_title: str,
+        report_id: str,
+        reason: str,
+    ) -> None:
+        content_labels = {
+            "issue": ("issue room", "Your issue room was hidden", f"/issues/{issue_slug}"),
+            "comment": (
+                "comment",
+                "Your comment was hidden",
+                f"/issues/{issue_slug}#discussion",
+            ),
+            "video_update": (
+                "clip",
+                "Your clip was hidden",
+                f"/issues/{issue_slug}#clips",
+            ),
+        }
+        content_label, title, href = content_labels.get(
+            target_type,
+            ("content", "Your content was hidden", f"/issues/{issue_slug}"),
+        )
+        self._repository.create(
+            user_id=user_id,
+            notification_type=NotificationType.REPORTED_CONTENT_HIDDEN,
+            title=title,
+            body=(
+                f"A moderator hid your {content_label} in \"{issue_title}\". "
+                f"Reason: {reason}"
+            ),
+            href=href,
+            metadata_json={
+                "target_type": target_type,
+                "target_id": target_id,
+                "issue_slug": issue_slug,
+                "issue_title": issue_title,
+                "report_id": report_id,
+                "reason": reason,
+                "moderation_action": "hide",
+            },
+        )
+
+    def notify_moderators_clip_report_escalated(
+        self,
+        *,
+        creator_user_id: str,
+        video_update_id: str,
+        issue_slug: str,
+        issue_title: str,
+        reason: str,
+        report_count: int,
+    ) -> None:
+        for reviewer in UserRepository(self._repository.db).list_reviewers():
+            self._repository.create(
+                user_id=reviewer.id,
+                notification_type=NotificationType.MODERATION_REVIEW_NEEDED,
+                title="Clip needs review",
+                body=(
+                    f"A live clip in \"{issue_title}\" has {report_count} "
+                    f"public reports. Reason: {reason}"
+                ),
+                href="/moderation",
+            metadata_json={
+                "target_type": "video_update",
+                    "target_id": video_update_id,
+                    "creator_user_id": creator_user_id,
+                    "issue_slug": issue_slug,
+                    "issue_title": issue_title,
+                    "reason": reason,
+                    "report_count": report_count,
+                },
+            )
+
+
+def _notification_actor_name(user: User) -> str:
+    public_handle = user.username or f"user-{user.id[:8]}"
+    if user.show_display_name_on_profile and user.display_name:
+        return user.display_name
+    return public_handle

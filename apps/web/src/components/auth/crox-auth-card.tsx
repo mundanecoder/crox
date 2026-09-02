@@ -1,10 +1,11 @@
 "use client";
 
 import { Show, useSignIn, useSignUp } from "@clerk/nextjs";
-import { ArrowRight, ShieldCheck } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 
+import { CroxLogoMark } from "@/components/app/crox-logo-mark";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -59,9 +60,7 @@ export function CroxAuthCard({ mode }: CroxAuthCardProps) {
       <div className="grid w-full max-w-5xl gap-8 lg:grid-cols-[1.05fr_.95fr] lg:items-center">
         <section className="space-y-8">
           <Link href="/" className="inline-flex items-center gap-2 text-xl font-bold">
-            <span className="flex size-9 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-md">
-              <ShieldCheck className="size-4" aria-hidden="true" />
-            </span>
+            <CroxLogoMark className="size-9 bg-primary text-primary-foreground shadow-primary/15" />
             Crox
           </Link>
 

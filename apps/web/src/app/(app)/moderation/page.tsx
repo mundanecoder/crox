@@ -27,12 +27,18 @@ import {
   listIssueChallengeReviewQueue,
   listIssueCommentReviewQueue,
   listIssueHelpApplicationReviewQueue,
+  listContentReportReviewQueue,
   listModerationIssues,
+  applyContentReportTargetAction,
+  reviewContentReport,
   reviewIssueChallenge,
   reviewIssueComment,
   reviewIssueHelpApplication,
   updateModerationIssueStatus,
   type Issue,
+  type IssueContentReport,
+  type IssueContentReportStatus,
+  type IssueContentReportTargetType,
   type IssueHelpApplication,
   type PublicIssueChallenge,
   type PublicIssueComment,
@@ -40,6 +46,7 @@ import {
 import { can } from "@/lib/crox-permissions";
 import { issueHelpLabel, issueHelpOptions } from "@/lib/issue-help";
 import { issueScopeOptions, issueTopicOptions } from "@/lib/issue-taxonomy";
+import { cn } from "@/lib/utils";
 
 const issueScopes = issueScopeOptions.map((scope) => scope.label);
 const issueStatusFilters = [
@@ -57,6 +64,19 @@ const ageFilters = [
 ] as const;
 
 type AgeFilter = (typeof ageFilters)[number]["value"];
+
+const contentReportStatusFilters = [
+  { value: "pending_review", label: "Pending" },
+  { value: "dismissed", label: "Dismissed" },
+  { value: "actioned", label: "Actioned" },
+] as const;
+
+const contentReportTargetFilters = [
+  { value: "all", label: "All content" },
+  { value: "issue", label: "Issue rooms" },
+  { value: "comment", label: "Comments" },
+  { value: "video_update", label: "Clips" },
+] as const;
 
 export default function ModerationPage() {
   const { getToken } = useAuth();
@@ -91,6 +111,12 @@ export default function ModerationPage() {
     limit: 25,
     offset: 0,
   });
+  const [contentReportPage, setContentReportPage] = useState({
+    items: [] as IssueContentReport[],
+    total: 0,
+    limit: 25,
+    offset: 0,
+  });
   const [selectedRequestId, setSelectedRequestId] = useState<string | null>(null);
   const [queueSearch, setQueueSearch] = useState("");
   const [duplicateFilter, setDuplicateFilter] = useState<
@@ -110,20 +136,27 @@ export default function ModerationPage() {
   const [commentReviewReasons, setCommentReviewReasons] = useState<Record<string, string>>({});
   const [challengeReviewReasons, setChallengeReviewReasons] = useState<Record<string, string>>({});
   const [issueVisibilityReasons, setIssueVisibilityReasons] = useState<Record<string, string>>({});
+  const [contentReportActionReasons, setContentReportActionReasons] = useState<Record<string, string>>({});
   const [issueSearch, setIssueSearch] = useState("");
   const [issueStatusFilter, setIssueStatusFilter] =
     useState<(typeof issueStatusFilters)[number]["value"]>("all");
+  const [contentReportStatusFilter, setContentReportStatusFilter] =
+    useState<IssueContentReportStatus>("pending_review");
+  const [contentReportTargetFilter, setContentReportTargetFilter] =
+    useState<IssueContentReportTargetType | "all">("all");
   const [isLoadingQueue, setIsLoadingQueue] = useState(false);
   const [isLoadingComments, setIsLoadingComments] = useState(false);
   const [isLoadingChallenges, setIsLoadingChallenges] = useState(false);
   const [isLoadingHelpApplications, setIsLoadingHelpApplications] = useState(false);
   const [isLoadingIssues, setIsLoadingIssues] = useState(false);
+  const [isLoadingContentReports, setIsLoadingContentReports] = useState(false);
   const [isLoadingReviewers, setIsLoadingReviewers] = useState(false);
   const [actionId, setActionId] = useState<string | null>(null);
   const [commentActionId, setCommentActionId] = useState<string | null>(null);
   const [challengeActionId, setChallengeActionId] = useState<string | null>(null);
   const [helpApplicationActionId, setHelpApplicationActionId] = useState<string | null>(null);
   const [issueActionSlug, setIssueActionSlug] = useState<string | null>(null);
+  const [contentReportActionId, setContentReportActionId] = useState<string | null>(null);
   const [assignmentActionId, setAssignmentActionId] = useState<string | null>(null);
   const [deleteActionId, setDeleteActionId] = useState<string | null>(null);
   const [isReviewWorkspaceOpen, setIsReviewWorkspaceOpen] = useState(false);
@@ -136,6 +169,7 @@ export default function ModerationPage() {
   const challenges = challengePage.items;
   const helpApplications = helpApplicationPage.items;
   const moderationIssues = issuePage.items;
+  const contentReports = contentReportPage.items;
   const reviewerById = useMemo(() => {
     return new Map(reviewers.map((reviewer) => [reviewer.id, reviewer]));
   }, [reviewers]);
@@ -175,6 +209,15 @@ export default function ModerationPage() {
   const issuePageEnd = Math.min(issuePage.total, issuePage.offset + moderationIssues.length);
   const canGoPreviousIssues = issuePage.offset > 0;
   const canGoNextIssues = issuePage.offset + issuePage.limit < issuePage.total;
+  const contentReportPageStart =
+    contentReportPage.total === 0 ? 0 : contentReportPage.offset + 1;
+  const contentReportPageEnd = Math.min(
+    contentReportPage.total,
+    contentReportPage.offset + contentReports.length,
+  );
+  const canGoPreviousContentReports = contentReportPage.offset > 0;
+  const canGoNextContentReports =
+    contentReportPage.offset + contentReportPage.limit < contentReportPage.total;
 
   const refreshQueue = useCallback(async (nextOffset: number) => {
     if (!canReview) return;
@@ -296,6 +339,33 @@ export default function ModerationPage() {
     }
   }, [canReview, getToken, issuePage.limit, issueSearch, issueStatusFilter]);
 
+  const refreshContentReportQueue = useCallback(async (nextOffset: number) => {
+    if (!canReview) return;
+
+    setIsLoadingContentReports(true);
+    setErrorMessage(null);
+
+    try {
+      const nextPage = await listContentReportReviewQueue(getToken, {
+        limit: contentReportPage.limit,
+        offset: nextOffset,
+        status: contentReportStatusFilter,
+        targetType: contentReportTargetFilter,
+      });
+      setContentReportPage(nextPage);
+    } catch {
+      setErrorMessage("Could not load reported content.");
+    } finally {
+      setIsLoadingContentReports(false);
+    }
+  }, [
+    canReview,
+    contentReportPage.limit,
+    contentReportStatusFilter,
+    contentReportTargetFilter,
+    getToken,
+  ]);
+
   useEffect(() => {
     if (!canReview) return;
     const timeoutId = window.setTimeout(() => {
@@ -304,6 +374,7 @@ export default function ModerationPage() {
       void refreshChallengeQueue(0);
       void refreshHelpApplicationQueue(0);
       void refreshIssueRooms(0);
+      void refreshContentReportQueue(0);
     }, 300);
 
     return () => window.clearTimeout(timeoutId);
@@ -311,6 +382,7 @@ export default function ModerationPage() {
     canReview,
     refreshChallengeQueue,
     refreshCommentQueue,
+    refreshContentReportQueue,
     refreshHelpApplicationQueue,
     refreshIssueRooms,
     refreshQueue,
@@ -577,6 +649,58 @@ export default function ModerationPage() {
       setErrorMessage("Could not change issue visibility.");
     } finally {
       setIssueActionSlug(null);
+    }
+  }
+
+  async function reviewReportedContent(
+    report: IssueContentReport,
+    nextStatus: Exclude<IssueContentReportStatus, "pending_review">,
+  ) {
+    const reason = contentReportActionReasons[report.id]?.trim() ?? "";
+    if (nextStatus === "actioned" && !reason) {
+      setErrorMessage("Add a structured reason before updating reported content.");
+      return;
+    }
+
+    setContentReportActionId(report.id);
+    setErrorMessage(null);
+
+    try {
+      if (nextStatus === "actioned") {
+        const action =
+          report.target_type === "video_update" && report.target_status === "hidden"
+            ? "restore"
+            : "hide";
+        await applyContentReportTargetAction(
+          report,
+          {
+            action,
+            reason,
+          },
+          getToken,
+        );
+      } else {
+        await reviewContentReport(
+          report,
+          {
+            status: nextStatus,
+            review_reason: reason || "Moderator reviewed this report and dismissed it.",
+          },
+          getToken,
+        );
+      }
+      setContentReportActionReasons((current) => {
+        const next = { ...current };
+        delete next[report.id];
+        return next;
+      });
+      await refreshContentReportQueue(contentReportPage.offset);
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error ? error.message : "Could not update the report.",
+      );
+    } finally {
+      setContentReportActionId(null);
     }
   }
 
@@ -972,6 +1096,58 @@ export default function ModerationPage() {
               </div>
             </section>
 
+            <ReportedContentSection
+              actionId={contentReportActionId}
+              canGoNext={canGoNextContentReports}
+              canGoPrevious={canGoPreviousContentReports}
+              isLoading={isLoadingContentReports}
+              pageEnd={contentReportPageEnd}
+              pageLimit={contentReportPage.limit}
+              pageStart={contentReportPageStart}
+              pageTotal={contentReportPage.total}
+              reasonByReportId={contentReportActionReasons}
+              reports={contentReports}
+              statusFilter={contentReportStatusFilter}
+              targetFilter={contentReportTargetFilter}
+              onNext={() =>
+                void refreshContentReportQueue(
+                  contentReportPage.offset + contentReportPage.limit,
+                )
+              }
+              onPageLimitChange={(value) =>
+                setContentReportPage((current) => ({
+                  ...current,
+                  limit: value,
+                  offset: 0,
+                }))
+              }
+              onPrevious={() =>
+                void refreshContentReportQueue(
+                  Math.max(
+                    0,
+                    contentReportPage.offset - contentReportPage.limit,
+                  ),
+                )
+              }
+              onReview={(report, status) =>
+                void reviewReportedContent(report, status)
+              }
+              onReasonChange={(reportId, value) =>
+                setContentReportActionReasons((current) => ({
+                  ...current,
+                  [reportId]: value,
+                }))
+              }
+              onStatusFilterChange={(value) => {
+                setContentReportPage((current) => ({ ...current, offset: 0 }));
+                setContentReportStatusFilter(value);
+              }}
+              onTargetFilterChange={(value) => {
+                setContentReportPage((current) => ({ ...current, offset: 0 }));
+                setContentReportTargetFilter(value);
+              }}
+            />
+
             <PublicIssueRoomsSection
               actionSlug={issueActionSlug}
               issues={moderationIssues}
@@ -1263,6 +1439,325 @@ export default function ModerationPage() {
   );
 }
 
+function ReportedContentSection({
+  actionId,
+  canGoNext,
+  canGoPrevious,
+  isLoading,
+  pageEnd,
+  pageLimit,
+  pageStart,
+  pageTotal,
+  reasonByReportId,
+  reports,
+  statusFilter,
+  targetFilter,
+  onNext,
+  onPageLimitChange,
+  onPrevious,
+  onReasonChange,
+  onReview,
+  onStatusFilterChange,
+  onTargetFilterChange,
+}: {
+  actionId: string | null;
+  canGoNext: boolean;
+  canGoPrevious: boolean;
+  isLoading: boolean;
+  pageEnd: number;
+  pageLimit: number;
+  pageStart: number;
+  pageTotal: number;
+  reasonByReportId: Record<string, string>;
+  reports: IssueContentReport[];
+  statusFilter: IssueContentReportStatus;
+  targetFilter: IssueContentReportTargetType | "all";
+  onNext: () => void;
+  onPageLimitChange: (value: number) => void;
+  onPrevious: () => void;
+  onReasonChange: (reportId: string, value: string) => void;
+  onReview: (
+    report: IssueContentReport,
+    status: Exclude<IssueContentReportStatus, "pending_review">,
+  ) => void;
+  onStatusFilterChange: (value: IssueContentReportStatus) => void;
+  onTargetFilterChange: (value: IssueContentReportTargetType | "all") => void;
+}) {
+  return (
+    <section className="overflow-hidden rounded-xl bg-muted/18 ring-1 ring-border/20 dark:ring-white/8">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/25 px-4 py-3 dark:border-white/8">
+        <div>
+          <h2 className="text-sm font-bold">Reported content</h2>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Review public reports for issue rooms, comments, and clips.
+          </p>
+        </div>
+        {isLoading ? (
+          <span className="inline-flex items-center gap-2 text-xs font-semibold text-muted-foreground">
+            <Icon
+              icon="material-symbols:progress-activity"
+              className="size-4 animate-spin text-brand"
+              aria-hidden="true"
+            />
+            Loading
+          </span>
+        ) : null}
+      </div>
+
+      <div className="grid gap-3 border-b border-border/25 p-3 dark:border-white/8 md:grid-cols-[12rem_12rem_8rem]">
+        <label>
+          <span className="sr-only">Report status filter</span>
+          <select
+            value={statusFilter}
+            onChange={(event) =>
+              onStatusFilterChange(event.target.value as IssueContentReportStatus)
+            }
+            className="h-10 w-full cursor-pointer rounded-lg bg-background px-3 text-xs font-bold outline-none ring-1 ring-border/30 transition focus:ring-brand"
+          >
+            {contentReportStatusFilters.map((filter) => (
+              <option key={filter.value} value={filter.value}>
+                {filter.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          <span className="sr-only">Reported content type filter</span>
+          <select
+            value={targetFilter}
+            onChange={(event) =>
+              onTargetFilterChange(
+                event.target.value as IssueContentReportTargetType | "all",
+              )
+            }
+            className="h-10 w-full cursor-pointer rounded-lg bg-background px-3 text-xs font-bold outline-none ring-1 ring-border/30 transition focus:ring-brand"
+          >
+            {contentReportTargetFilters.map((filter) => (
+              <option key={filter.value} value={filter.value}>
+                {filter.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          <span className="sr-only">Report page size</span>
+          <select
+            value={pageLimit}
+            onChange={(event) => onPageLimitChange(Number(event.target.value))}
+            className="h-10 w-full cursor-pointer rounded-lg bg-background px-3 text-xs font-bold outline-none ring-1 ring-border/30 transition focus:ring-brand"
+          >
+            {[25, 50, 100].map((size) => (
+              <option key={size} value={size}>
+                {size} / page
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[72rem] text-left">
+          <thead className="border-b border-border/25 text-[11px] font-bold uppercase tracking-[0.12em] text-muted-foreground dark:border-white/8">
+            <tr>
+              <th className="px-4 py-3">Reported content</th>
+              <th className="px-4 py-3">Reason</th>
+              <th className="px-4 py-3">Reporter</th>
+              <th className="px-4 py-3">Status</th>
+              <th className="px-4 py-3 text-right">Action</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border/20 dark:divide-white/8">
+            {isLoading ? <TableBodySkeleton columns={5} rows={4} /> : null}
+
+            {!isLoading && reports.length === 0 ? (
+              <tr>
+                <td
+                  colSpan={5}
+                  className="px-4 py-8 text-center text-sm font-medium text-muted-foreground"
+                >
+                  No reports match this view.
+                </td>
+              </tr>
+            ) : null}
+
+            {!isLoading
+              ? reports.map((report) => {
+                  const isActing = actionId === report.id;
+                  const targetActionLabel =
+                    report.target_type === "video_update" &&
+                    report.target_status === "hidden"
+                      ? "Restore clip"
+                      : "Hide target";
+                  const targetActionIcon =
+                    report.target_type === "video_update" &&
+                    report.target_status === "hidden"
+                      ? "material-symbols:visibility-rounded"
+                      : "material-symbols:visibility-off-rounded";
+                  return (
+                    <tr key={`${report.target_type}-${report.id}`} className="align-top">
+                      <td className="max-w-[28rem] px-4 py-3">
+                        <div className="flex min-w-0 items-start gap-2">
+                          <Icon
+                            icon={contentReportIcon(report.target_type)}
+                            className="mt-0.5 size-4 shrink-0 text-brand"
+                            aria-hidden="true"
+                          />
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="rounded-full bg-brand/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.08em] text-brand">
+                                {contentReportTargetLabel(report.target_type)}
+                              </span>
+                              <span className="text-[11px] font-semibold text-muted-foreground">
+                                {formatDate(report.created_at)}
+                              </span>
+                            </div>
+                            <Link
+                              href={contentReportHref(report)}
+                              className="mt-2 block line-clamp-2 text-sm font-bold leading-5 hover:text-brand"
+                            >
+                              {report.target_title || report.issue_title}
+                            </Link>
+                            <p className="mt-1 line-clamp-2 text-xs leading-5 text-muted-foreground">
+                              {report.target_excerpt || report.issue_title}
+                            </p>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="max-w-[20rem] px-4 py-3">
+                        <p className="text-xs font-bold text-foreground">
+                          {contentReportReasonLabel(report.reason)}
+                        </p>
+                        {report.message ? (
+                          <p className="mt-1 line-clamp-3 text-xs leading-5 text-muted-foreground">
+                            {report.message}
+                          </p>
+                        ) : (
+                          <p className="mt-1 text-xs text-muted-foreground">
+                            No extra note.
+                          </p>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-xs font-semibold text-muted-foreground">
+                        <div className="grid gap-1">
+                          <span className="font-bold text-foreground">
+                            {report.reporter_display_name}
+                          </span>
+                          {report.reporter_email ? <span>{report.reporter_email}</span> : null}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <ContentReportStatusBadge status={report.status} />
+                        <p className="mt-2 text-xs font-semibold text-muted-foreground">
+                          Target: {report.target_status}
+                        </p>
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <div className="grid justify-end gap-2">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            className="h-8 cursor-pointer whitespace-nowrap text-xs"
+                            asChild
+                          >
+                            <Link href={contentReportHref(report)}>
+                              <Icon icon="material-symbols:open-in-new-rounded" className="size-4" aria-hidden="true" />
+                              Open
+                            </Link>
+                          </Button>
+                          {report.status === "pending_review" ? (
+                            <>
+                              <textarea
+                                value={reasonByReportId[report.id] ?? ""}
+                                onChange={(event) =>
+                                  onReasonChange(report.id, event.target.value)
+                                }
+                                rows={2}
+                                placeholder="Reason for dismissing, hiding, or restoring"
+                                className="w-72 resize-none rounded-lg bg-background px-3 py-2 text-xs leading-5 outline-none ring-1 ring-border/30 focus:ring-brand"
+                              />
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="secondary"
+                                disabled={isActing}
+                                onClick={() => onReview(report, "dismissed")}
+                                className="h-8 cursor-pointer whitespace-nowrap text-xs disabled:cursor-not-allowed"
+                              >
+                                Dismiss
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                disabled={isActing}
+                                onClick={() => onReview(report, "actioned")}
+                                className={cn(
+                                  "h-8 cursor-pointer whitespace-nowrap text-xs disabled:cursor-not-allowed",
+                                  targetActionLabel === "Restore clip"
+                                    ? "bg-brand text-primary-foreground hover:bg-brand/90"
+                                    : "bg-destructive text-destructive-foreground hover:bg-destructive/90",
+                                )}
+                              >
+                                {isActing ? (
+                                  <Icon
+                                    icon="material-symbols:progress-activity"
+                                    className="size-4 animate-spin"
+                                    aria-hidden="true"
+                                  />
+                                ) : (
+                                  <Icon
+                                    icon={targetActionIcon}
+                                    className="size-4"
+                                    aria-hidden="true"
+                                  />
+                                )}
+                                {targetActionLabel}
+                              </Button>
+                            </>
+                          ) : null}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              : null}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/25 px-4 py-3 text-xs text-muted-foreground dark:border-white/8">
+        <span className="font-medium">
+          Showing {pageStart}-{pageEnd} of {pageTotal}
+        </span>
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            disabled={!canGoPrevious || isLoading}
+            onClick={onPrevious}
+            className="cursor-pointer disabled:cursor-not-allowed"
+          >
+            <Icon icon="material-symbols:chevron-left-rounded" className="size-4" aria-hidden="true" />
+            Previous
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            disabled={!canGoNext || isLoading}
+            onClick={onNext}
+            className="cursor-pointer disabled:cursor-not-allowed"
+          >
+            Next
+            <Icon icon="material-symbols:chevron-right-rounded" className="size-4" aria-hidden="true" />
+          </Button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 function PublicIssueRoomsSection({
   actionSlug,
   canGoNext,
@@ -1533,6 +2028,56 @@ function IssueStatusBadge({ status }: { status: Issue["status"] }) {
       {label}
     </span>
   );
+}
+
+function ContentReportStatusBadge({ status }: { status: IssueContentReportStatus }) {
+  const label =
+    status === "pending_review"
+      ? "Pending"
+      : status === "actioned"
+        ? "Actioned"
+        : "Dismissed";
+  const className =
+    status === "pending_review"
+      ? "bg-amber-500/10 text-amber-700 dark:text-amber-300"
+      : status === "actioned"
+        ? "bg-brand/10 text-brand"
+        : "bg-muted text-muted-foreground";
+  return (
+    <span className={`inline-flex rounded-full px-2.5 py-1 text-[11px] font-bold ${className}`}>
+      {label}
+    </span>
+  );
+}
+
+function contentReportTargetLabel(targetType: IssueContentReportTargetType) {
+  if (targetType === "video_update") return "Clip";
+  if (targetType === "comment") return "Comment";
+  return "Issue room";
+}
+
+function contentReportIcon(targetType: IssueContentReportTargetType) {
+  if (targetType === "video_update") return "material-symbols:movie-outline-rounded";
+  if (targetType === "comment") return "material-symbols:forum-outline-rounded";
+  return "material-symbols:shield-outline-rounded";
+}
+
+function contentReportHref(report: IssueContentReport) {
+  if (report.target_type === "comment") return `/issues/${report.issue_slug}#discussion`;
+  if (report.target_type === "video_update") return `/issues/${report.issue_slug}#clips`;
+  return `/issues/${report.issue_slug}`;
+}
+
+function contentReportReasonLabel(reason: IssueContentReport["reason"]) {
+  const labels = {
+    false_or_misleading: "False or misleading",
+    wrong_issue: "Wrong issue",
+    sensitive_or_private: "Private or sensitive",
+    harassment_or_abuse: "Harassment or abuse",
+    spam: "Spam",
+    other: "Other",
+  } satisfies Record<IssueContentReport["reason"], string>;
+  return labels[reason];
 }
 
 function StatusPanel({ icon, title }: { icon: string; title: string }) {

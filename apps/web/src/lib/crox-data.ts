@@ -98,12 +98,13 @@ export type IssueRoom = {
 
 export type IssueComment = {
   id: string;
+  authorUserId: string;
   author: string;
   authorHandle: string;
   authorAvatarUrl?: string;
   role: string;
   time: string;
-  status: "Verified" | "Under review" | "Needs source";
+  status: "Verified" | "Under review" | "Needs source" | "Deleted";
   body: string;
   support: number;
   evidenceRef?: string;

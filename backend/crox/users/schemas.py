@@ -23,6 +23,7 @@ class CurrentUserResponse(BaseModel):
     participation_intent: str | None
     help_note: str | None
     profile_visibility: ProfileVisibility
+    show_display_name_on_profile: bool
     show_email_on_profile: bool
     show_location_on_profile: bool
     show_languages_on_profile: bool
@@ -36,6 +37,9 @@ class CurrentUserResponse(BaseModel):
     suspended_until: datetime | None
     restriction_reason: str | None
     restricted_at: datetime | None
+    video_upload_paused_until: datetime | None
+    video_upload_blocked_at: datetime | None
+    video_upload_restriction_reason: str | None
     permissions: list[str] = Field(default_factory=list)
     follower_count: int = 0
     following_count: int = 0
@@ -114,6 +118,7 @@ class PlatformRoleUpdateRequest(BaseModel):
 class UserSettingsUpdateRequest(BaseModel):
     username: str | None = Field(default=None, min_length=2, max_length=40)
     profile_visibility: ProfileVisibility = ProfileVisibility.PUBLIC
+    show_display_name_on_profile: bool = True
     show_email_on_profile: bool
     show_location_on_profile: bool
     show_languages_on_profile: bool

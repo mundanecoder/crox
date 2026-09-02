@@ -34,6 +34,8 @@ export default async function PublicProfilePage({
     .filter((issue) => issue.creator_user_id === profile.id)
     .map(issueToRoom);
   const location = [profile.district, profile.state].filter(Boolean).join(", ");
+  const shouldShowHandleUnderName =
+    profile.display_name.toLowerCase() !== profile.handle.toLowerCase();
 
   return (
     <article>
@@ -55,9 +57,11 @@ export default async function PublicProfilePage({
                 </h1>
                 <BadgeCheck className="size-5 shrink-0 text-brand" aria-hidden="true" />
               </div>
-              <p className="text-xs font-semibold text-muted-foreground">
-                @{profile.handle}
-              </p>
+              {shouldShowHandleUnderName ? (
+                <p className="text-xs font-semibold text-muted-foreground">
+                  @{profile.handle}
+                </p>
+              ) : null}
             </div>
           </div>
 

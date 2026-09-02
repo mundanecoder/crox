@@ -8,12 +8,14 @@ import { TableBodySkeleton } from "@/components/app/loading-skeletons";
 import { Button } from "@/components/ui/button";
 import { useCurrentCroxUser } from "@/hooks/current-crox-user-provider";
 import {
+  listAdminUserRestrictionHistory,
   listAdminUsers,
   listRoleCatalog,
   updateAdminUserRole,
   updateAdminUserRestriction,
   updateRolePermissions,
   type AdminUser,
+  type AdminUserRestrictionHistoryItem,
   type RoleCatalogItem,
 } from "@/lib/crox-admin";
 import {
@@ -62,6 +64,13 @@ type RestrictionDraft = {
   internalNote: string;
 };
 
+type RestrictionHistoryState = {
+  user: AdminUser;
+  items: AdminUserRestrictionHistoryItem[];
+  isLoading: boolean;
+  error: string | null;
+};
+
 const permissionLabels: Record<string, string> = {
   "admin:manage_roles": "Manage roles",
   "admin:view_audit": "View audit trail",
@@ -91,10 +100,15 @@ export default function AdminPage() {
   const [actionUserId, setActionUserId] = useState<string | null>(null);
   const [userSearch, setUserSearch] = useState("");
   const [roleFilter, setRoleFilter] = useState<"all" | CroxPlatformRole>("all");
+  const [accountStatusFilter, setAccountStatusFilter] = useState<
+    "all" | CroxAccountStatus
+  >("all");
   const [savingPermissionRole, setSavingPermissionRole] =
     useState<CroxPlatformRole | null>(null);
   const [restrictionDraft, setRestrictionDraft] =
     useState<RestrictionDraft | null>(null);
+  const [restrictionHistory, setRestrictionHistory] =
+    useState<RestrictionHistoryState | null>(null);
   const [isSavingRestriction, setIsSavingRestriction] = useState(false);
   const [permissionDrafts, setPermissionDrafts] = useState<
     Record<CroxPlatformRole, string[]>
@@ -121,6 +135,8 @@ export default function AdminPage() {
         listAdminUsers(getToken, {
           limit: userPage.limit,
           offset: nextOffset,
+          accountStatus:
+            accountStatusFilter === "all" ? undefined : accountStatusFilter,
           platformRole: roleFilter === "all" ? undefined : roleFilter,
           search: userSearch,
         }),
@@ -138,6 +154,7 @@ export default function AdminPage() {
     }
   }, [
     canManageRoles,
+    accountStatusFilter,
     getToken,
     roleFilter,
     userPage.limit,
@@ -350,6 +367,35 @@ export default function AdminPage() {
     }
   }
 
+  async function openRestrictionHistory(adminUser: AdminUser) {
+    setRestrictionHistory({
+      user: adminUser,
+      items: [],
+      isLoading: true,
+      error: null,
+    });
+
+    try {
+      const items = await listAdminUserRestrictionHistory(adminUser.id, getToken);
+      setRestrictionHistory({
+        user: adminUser,
+        items,
+        isLoading: false,
+        error: null,
+      });
+    } catch (error) {
+      setRestrictionHistory({
+        user: adminUser,
+        items: [],
+        isLoading: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : "Restriction history could not be loaded.",
+      });
+    }
+  }
+
   return (
     <>
       <header className="sticky top-0 z-20 border-b border-border/35 bg-background/88 px-4 py-4 backdrop-blur-xl dark:border-white/8">
@@ -465,7 +511,7 @@ export default function AdminPage() {
                 ) : null}
               </div>
 
-              <div className="grid gap-3 border-b border-border/25 p-3 dark:border-white/8 lg:grid-cols-[minmax(16rem,1fr)_11rem_8rem]">
+              <div className="grid gap-3 border-b border-border/25 p-3 dark:border-white/8 lg:grid-cols-[minmax(16rem,1fr)_11rem_11rem_8rem]">
                 <label className="relative block">
                   <span className="sr-only">Search users</span>
                   <Icon
@@ -500,6 +546,29 @@ export default function AdminPage() {
                         {roleLabels[role]}
                       </option>
                     ))}
+                  </select>
+                </label>
+
+                <label>
+                  <span className="sr-only">Account status filter</span>
+                  <select
+                    value={accountStatusFilter}
+                    onChange={(event) => {
+                      setUserPage((current) => ({ ...current, offset: 0 }));
+                      setAccountStatusFilter(
+                        event.target.value as "all" | CroxAccountStatus,
+                      );
+                    }}
+                    className="h-10 w-full cursor-pointer rounded-lg bg-background px-3 text-xs font-bold outline-none ring-1 ring-border/30 transition focus:ring-brand"
+                  >
+                    <option value="all">All statuses</option>
+                    {(Object.keys(accountStatusLabels) as CroxAccountStatus[]).map(
+                      (accountStatus) => (
+                        <option key={accountStatus} value={accountStatus}>
+                          {accountStatusLabels[accountStatus]}
+                        </option>
+                      ),
+                    )}
                   </select>
                 </label>
 
@@ -628,7 +697,16 @@ export default function AdminPage() {
                             {formatDate(adminUser.created_at)}
                           </td>
                           <td className="px-3 py-3 text-right">
-                            <div className="flex justify-end gap-1.5">
+                            <div className="flex flex-wrap justify-end gap-1.5">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="secondary"
+                                onClick={() => void openRestrictionHistory(adminUser)}
+                                className="h-8 cursor-pointer px-2 text-xs"
+                              >
+                                History
+                              </Button>
                               {adminUser.account_status === "active" ? (
                                 <>
                                   <Button
@@ -767,6 +845,13 @@ export default function AdminPage() {
                   if (!isSavingRestriction) setRestrictionDraft(null);
                 }}
                 onSubmit={() => void saveUserRestriction()}
+              />
+            ) : null}
+
+            {restrictionHistory ? (
+              <RestrictionHistoryDialog
+                history={restrictionHistory}
+                onClose={() => setRestrictionHistory(null)}
               />
             ) : null}
           </>
@@ -1151,6 +1236,140 @@ function UserRestrictionDialog({
   );
 }
 
+function RestrictionHistoryDialog({
+  history,
+  onClose,
+}: {
+  history: RestrictionHistoryState;
+  onClose: () => void;
+}) {
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-background/78 p-4 backdrop-blur-xl"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Restriction history"
+    >
+      <div className="flex max-h-[82vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl bg-background ring-1 ring-border/30 dark:ring-white/10">
+        <div className="flex items-start justify-between gap-4 border-b border-border/25 px-5 py-4 dark:border-white/8">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-[0.18em] text-brand">
+              Restriction history
+            </p>
+            <h2 className="mt-1 text-lg font-bold">
+              {displayUserName(history.user)}
+            </h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {history.user.email ?? "No email"}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="inline-flex size-9 cursor-pointer items-center justify-center rounded-lg text-muted-foreground ring-1 ring-border/25 transition hover:text-foreground"
+            aria-label="Close restriction history"
+          >
+            <Icon icon="material-symbols:close-rounded" className="size-5" />
+          </button>
+        </div>
+
+        <div className="min-h-0 overflow-y-auto p-4">
+          {history.isLoading ? (
+            <div className="flex items-center gap-2 rounded-xl bg-muted/18 px-3 py-4 text-sm font-semibold text-muted-foreground ring-1 ring-border/20 dark:ring-white/8">
+              <Icon
+                icon="material-symbols:progress-activity"
+                className="size-4 animate-spin text-brand"
+                aria-hidden="true"
+              />
+              Loading history
+            </div>
+          ) : null}
+
+          {history.error ? (
+            <p className="rounded-xl bg-destructive/10 px-3 py-3 text-sm font-semibold text-destructive ring-1 ring-destructive/20">
+              {history.error}
+            </p>
+          ) : null}
+
+          {!history.isLoading && !history.error && history.items.length === 0 ? (
+            <p className="rounded-xl bg-muted/18 px-3 py-6 text-center text-sm font-medium text-muted-foreground ring-1 ring-border/20 dark:ring-white/8">
+              No restriction history for this user yet.
+            </p>
+          ) : null}
+
+          <div className="space-y-3">
+            {history.items.map((item) => (
+              <article
+                key={item.id}
+                className="rounded-xl bg-muted/14 p-3 ring-1 ring-border/20 dark:ring-white/8"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <span className="inline-flex rounded-full bg-muted px-2 py-1 text-[11px] font-black uppercase tracking-[0.08em] text-muted-foreground">
+                      {restrictionEventLabel(item.event_type)}
+                    </span>
+                    <p className="mt-2 text-sm font-bold">
+                      {item.actor_display_name ?? item.actor_email ?? "Admin user"}
+                    </p>
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      {item.actor_email ?? item.actor_user_id}
+                    </p>
+                  </div>
+                  <time className="text-xs font-semibold text-muted-foreground">
+                    {formatDateTime(item.created_at)}
+                  </time>
+                </div>
+
+                <div className="mt-3 grid gap-2 text-xs sm:grid-cols-2">
+                  <RestrictionHistoryField
+                    label="Status"
+                    value={`${item.old_account_status ?? "unknown"} -> ${
+                      item.new_account_status ?? "unknown"
+                    }`}
+                  />
+                  <RestrictionHistoryField
+                    label="Suspended until"
+                    value={
+                      item.suspended_until
+                        ? formatDateTime(item.suspended_until)
+                        : "Not set"
+                    }
+                  />
+                  <RestrictionHistoryField
+                    label="Reason"
+                    value={item.reason ?? "No reason recorded."}
+                  />
+                  <RestrictionHistoryField
+                    label="Internal note"
+                    value={item.internal_note ?? "No internal note."}
+                  />
+                </div>
+              </article>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function RestrictionHistoryField({
+  label,
+  value,
+}: {
+  label: string;
+  value: string;
+}) {
+  return (
+    <div className="rounded-lg bg-background/55 px-3 py-2 ring-1 ring-border/20 dark:ring-white/8">
+      <p className="text-[10px] font-black uppercase tracking-[0.12em] text-muted-foreground">
+        {label}
+      </p>
+      <p className="mt-1 break-words font-semibold leading-5">{value}</p>
+    </div>
+  );
+}
+
 function StatusPanel({ icon, title }: { icon: string; title: string }) {
   return (
     <div className="flex items-center gap-3 rounded-xl bg-muted/20 p-4 text-sm font-semibold text-muted-foreground ring-1 ring-border/20 dark:ring-white/8">
@@ -1211,6 +1430,13 @@ function durationToDate(duration: RestrictionDraft["duration"]) {
 function toDatetimeLocalValue(date: Date) {
   const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
   return local.toISOString().slice(0, 16);
+}
+
+function restrictionEventLabel(eventType: string) {
+  if (eventType === "user.suspended") return "Suspended";
+  if (eventType === "user.banned") return "Banned";
+  if (eventType === "user.restored") return "Restored";
+  return eventType;
 }
 
 function roleCatalogToDrafts(roleCatalog: RoleCatalogItem[]) {

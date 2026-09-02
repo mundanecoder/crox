@@ -14,6 +14,10 @@ from crox.core.rate_limit import RateLimiter
 from crox.issue_requests.models import IssueRequestAttachment
 from crox.issues.models import (
     Issue,
+    IssueCommentReport,
+    IssueCommentStatus,
+    IssueContentReportStatus,
+    IssueReport,
     IssueSignal,
     IssueStatus,
     IssueVideoUpdate,
@@ -27,8 +31,13 @@ from crox.issues.schemas import (
     IssueChallengeReview,
     IssueCommentCreate,
     IssueCommentPageResponse,
+    IssueCommentReportResponse,
     IssueCommentResponse,
     IssueCommentReview,
+    IssueContentReportPageResponse,
+    IssueContentReportResponse,
+    IssueContentReportTargetAction,
+    IssueContentReportReview,
     IssueEngagementResponse,
     IssueEvidenceResponse,
     IssueHelpApplicationCreate,
@@ -38,6 +47,8 @@ from crox.issues.schemas import (
     IssueHelpAssignmentCreate,
     IssueHelpAssignmentResponse,
     IssuePageResponse,
+    IssueReportCreate,
+    IssueReportResponse,
     IssueResponse,
     IssueSignalCreate,
     IssueSignalResponse,
@@ -163,6 +174,127 @@ def update_moderation_issue_status(
     )
 
 
+@router.get(
+    "/moderation/reports",
+    response_model=IssueContentReportPageResponse,
+)
+def list_content_report_review_queue(
+    actor: ActorContext = Depends(
+        require_permission(
+            AuthzFeature.ISSUE_REQUEST,
+            AuthzAction.REVIEW_ISSUE_REQUEST,
+        )
+    ),
+    db: Session = Depends(get_db),
+    limit: int = Query(default=25, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    status_filter: IssueContentReportStatus | None = Query(
+        default=IssueContentReportStatus.PENDING_REVIEW,
+        alias="status",
+    ),
+    target_type: str | None = Query(default=None),
+) -> IssueContentReportPageResponse:
+    del actor
+    items, total = IssueService(db).list_content_report_moderation_queue(
+        limit=limit,
+        offset=offset,
+        status_filter=status_filter,
+        target_type=target_type,
+    )
+    return IssueContentReportPageResponse(
+        items=[content_report_item_response(item) for item in items],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.patch(
+    "/moderation/reports/{target_type}/{report_id}",
+    response_model=IssueContentReportResponse,
+)
+def review_content_report(
+    target_type: str,
+    report_id: str,
+    payload: IssueContentReportReview,
+    actor: ActorContext = Depends(
+        require_permission(
+            AuthzFeature.ISSUE_REQUEST,
+            AuthzAction.REVIEW_ISSUE_REQUEST,
+        )
+    ),
+    db: Session = Depends(get_db),
+) -> IssueContentReportResponse:
+    issue_service = IssueService(db)
+    issue_service.review_content_report_for_actor(
+        target_type=target_type,
+        report_id=report_id,
+        reviewer=actor,
+        payload=payload,
+    )
+    return content_report_item_response(
+        issue_service.get_content_report_moderation_item(
+            target_type=target_type,
+            report_id=report_id,
+        )
+    )
+
+
+@router.patch(
+    "/moderation/reports/{target_type}/{report_id}/target-action",
+    response_model=IssueContentReportResponse,
+)
+def apply_content_report_target_action(
+    target_type: str,
+    report_id: str,
+    payload: IssueContentReportTargetAction,
+    actor: ActorContext = Depends(
+        require_permission(
+            AuthzFeature.ISSUE_REQUEST,
+            AuthzAction.REVIEW_ISSUE_REQUEST,
+        )
+    ),
+    db: Session = Depends(get_db),
+) -> IssueContentReportResponse:
+    issue_service = IssueService(db)
+    issue_service.apply_content_report_action_for_actor(
+        target_type=target_type,
+        report_id=report_id,
+        reviewer=actor,
+        payload=payload,
+    )
+    return content_report_item_response(
+        issue_service.get_content_report_moderation_item(
+            target_type=target_type,
+            report_id=report_id,
+        )
+    )
+
+
+@router.post(
+    "/comments/{comment_id}/reports",
+    response_model=IssueCommentReportResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def report_issue_comment(
+    comment_id: str,
+    payload: IssueReportCreate,
+    actor: ActorContext = Depends(get_unrestricted_actor_context),
+    db: Session = Depends(get_db),
+) -> IssueCommentReportResponse:
+    report, comment, issue, reporter = IssueService(db).report_comment_for_actor(
+        comment_id=comment_id,
+        actor=actor,
+        payload=payload,
+    )
+    return comment_report_response(
+        report=report,
+        comment=comment,
+        issue=issue,
+        reporter=reporter,
+    )
+
+
 @router.get("/{slug}", response_model=IssueResponse)
 def get_issue(
     slug: str,
@@ -183,6 +315,25 @@ def get_issue(
         activity=issue_service.list_public_activity(issue),
         storage_signer=storage_signer,
     )
+
+
+@router.post(
+    "/{slug}/reports",
+    response_model=IssueReportResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def report_issue(
+    slug: str,
+    payload: IssueReportCreate,
+    actor: ActorContext = Depends(get_unrestricted_actor_context),
+    db: Session = Depends(get_db),
+) -> IssueReportResponse:
+    report, issue, reporter = IssueService(db).report_issue_for_actor(
+        slug=slug,
+        actor=actor,
+        payload=payload,
+    )
+    return issue_report_response(report=report, issue=issue, reporter=reporter)
 
 
 @router.get("/{slug}/challenges", response_model=list[IssueChallengeResponse])
@@ -345,11 +496,10 @@ def list_issue_comments(
 ) -> list[IssueCommentResponse]:
     issue_service = IssueService(db)
     issue = issue_service.get_by_slug(slug)
-    return [
-        comment_response(comment=comment, issue=issue, author=author)
-        for comment, author in issue_service.list_visible_comments(issue)
-        if comment.parent_comment_id is None
-    ]
+    return comment_tree_response(
+        issue=issue,
+        rows=issue_service.list_visible_comments(issue),
+    )
 
 
 @router.post(
@@ -484,6 +634,19 @@ def review_issue_comment(
         comment_id=comment_id,
         reviewer=actor,
         payload=payload,
+    )
+    return comment_response(comment=comment, issue=issue, author=author)
+
+
+@router.delete("/comments/{comment_id}", response_model=IssueCommentResponse)
+def delete_issue_comment(
+    comment_id: str,
+    actor: ActorContext = Depends(get_actor_context),
+    db: Session = Depends(get_db),
+) -> IssueCommentResponse:
+    comment, issue, author = IssueService(db).delete_comment_for_actor(
+        comment_id=comment_id,
+        actor=actor,
     )
     return comment_response(comment=comment, issue=issue, author=author)
 
@@ -795,7 +958,7 @@ def issue_response(
 def creator_display_name(*, issue: Issue, creator: User | None) -> str:
     if not issue.show_creator_name or creator is None:
         return "Crox user"
-    return creator.display_name or creator.username or "Crox user"
+    return public_user_display_name(creator)
 
 
 def creator_handle(*, issue: Issue, creator: User | None) -> str:
@@ -823,12 +986,7 @@ def challenge_response(
         "id",
         challenge.challenger_user_id,
     )
-    display_name = (
-        challenger_display_name
-        or getattr(challenger, "display_name", None)
-        or getattr(challenger, "email", None)
-        or "Crox user"
-    )
+    display_name = challenger_display_name or public_user_display_name(challenger)
     handle = getattr(challenger, "username", None) or f"user-{user_id[:8]}"
     return IssueChallengeResponse(
         id=challenge.id,
@@ -862,7 +1020,7 @@ def help_application_response(
         issue_slug=issue.slug,
         issue_title=issue.title,
         applicant_user_id=applicant.id,
-        applicant_display_name=applicant.display_name or applicant.email or "Crox user",
+        applicant_display_name=public_user_display_name(applicant),
         applicant_handle=applicant.username or f"user-{applicant.id[:8]}",
         help_type=application.help_type,
         note=application.note,
@@ -884,7 +1042,7 @@ def help_assignment_response(
     return IssueHelpAssignmentResponse(
         help_type=assignment.help_type,
         user_id=helper.id,
-        display_name=helper.display_name or helper.email or "Crox user",
+        display_name=public_user_display_name(helper),
         handle=helper.username or f"user-{helper.id[:8]}",
         status=assignment.status,
     )
@@ -914,14 +1072,14 @@ def comment_response(
     author_display_name: str | None = None,
     author_role: str | None = None,
 ) -> IssueCommentResponse:
+    is_deleted = comment.status == IssueCommentStatus.DELETED
     display_name = (
-        author_display_name
-        or getattr(author, "display_name", None)
-        or getattr(author, "email", None)
-        or "Crox user"
+        "Crox user"
+        if is_deleted
+        else author_display_name or public_user_display_name(author)
     )
     user_id = author_user_id or getattr(author, "id", comment.author_user_id)
-    role = author_role or str(getattr(author, "platform_role", "normal_user"))
+    role = "normal_user" if is_deleted else author_role or str(getattr(author, "platform_role", "normal_user"))
     handle = getattr(author, "username", None) or f"user-{user_id[:8]}"
     return IssueCommentResponse(
         id=comment.id,
@@ -934,9 +1092,9 @@ def comment_response(
         author_avatar_url=getattr(author, "avatar_url", None),
         author_role=role,
         parent_comment_id=comment.parent_comment_id,
-        body=comment.body,
+        body="This comment was deleted." if is_deleted else comment.body,
         status=comment.status,
-        support_count=comment.support_count,
+        support_count=0 if is_deleted else comment.support_count,
         review_reason=comment.review_reason,
         created_at=comment.created_at,
         updated_at=comment.updated_at,
@@ -965,16 +1123,7 @@ def signal_response(
         signal_type=signal.signal_type,
         message=signal.message,
         user_id=signal_user_id,
-        user_display_name=(
-            user_display_name
-            or (
-                user.display_name
-                or user.username
-                or "Crox user"
-                if user_is_public and user is not None
-                else "Crox user"
-            )
-        ),
+        user_display_name=user_display_name or public_user_display_name(user),
         user_handle=handle if user_is_public else None,
         user_avatar_url=getattr(user, "avatar_url", None) if user_is_public else None,
         created_at=signal.created_at,
@@ -1017,16 +1166,7 @@ def video_update_response(
         issue_location=issue.location,
         issue_topic=issue.topic,
         creator_user_id=user_id,
-        creator_display_name=(
-            creator_display_name
-            or (
-                creator.display_name
-                or creator.username
-                or "Crox user"
-                if creator_is_public and creator is not None
-                else "Crox user"
-            )
-        ),
+        creator_display_name=creator_display_name or public_user_display_name(creator),
         creator_handle=(
             (getattr(creator, "username", None) or f"user-{user_id[:8]}")
             if creator_is_public
@@ -1046,8 +1186,42 @@ def video_update_response(
         status=video_update.status,
         review_reason=video_update.review_reason,
         report_count=report_count,
+        report_escalated_at=video_update.report_escalated_at,
+        report_escalation_reason=video_update.report_escalation_reason,
+        report_escalation_count=video_update.report_escalation_count,
         created_at=video_update.created_at,
         updated_at=video_update.updated_at,
+    )
+
+
+def content_report_item_response(item: dict[str, object]) -> IssueContentReportResponse:
+    reporter_display_name = (
+        item.get("reporter_display_name")
+        or item.get("reporter_username")
+        or item.get("reporter_email")
+        or "Crox user"
+    )
+    return IssueContentReportResponse(
+        id=str(item["id"]),
+        target_type=str(item["target_type"]),
+        target_id=str(item["target_id"]),
+        issue_id=str(item["issue_id"]),
+        issue_slug=str(item["issue_slug"]),
+        issue_title=str(item["issue_title"]),
+        target_title=str(item["target_title"]),
+        target_excerpt=str(item.get("target_excerpt") or ""),
+        target_status=str(item["target_status"]),
+        reporter_user_id=str(item["reporter_user_id"]),
+        reporter_display_name=str(reporter_display_name),
+        reporter_email=item.get("reporter_email"),
+        reason=item["reason"],
+        message=item.get("message"),
+        status=item["status"],
+        created_at=item["created_at"],
+        updated_at=item["updated_at"],
+        reviewed_by_user_id=item.get("reviewed_by_user_id"),
+        review_reason=item.get("review_reason"),
+        reviewed_at=item.get("reviewed_at"),
     )
 
 
@@ -1071,17 +1245,80 @@ def video_update_report_response(
         issue_title=issue.title,
         reporter_user_id=report.reporter_user_id,
         reporter_display_name=(
-            reporter.display_name
-            or reporter.username
-            or "Crox user"
-            if reporter_is_public and reporter is not None
-            else "Crox user"
+            public_user_display_name(reporter) if reporter_is_public else "Crox user"
         ),
         reason=report.reason,
         message=report.message,
         created_at=report.created_at,
         updated_at=report.updated_at,
     )
+
+
+def issue_report_response(
+    *,
+    report: IssueReport,
+    issue: Issue,
+    reporter: User | None,
+) -> IssueReportResponse:
+    reporter_is_public = (
+        reporter is not None
+        and getattr(reporter, "profile_visibility", ProfileVisibility.PUBLIC)
+        == ProfileVisibility.PUBLIC
+    )
+    return IssueReportResponse(
+        id=report.id,
+        issue_id=issue.id,
+        issue_slug=issue.slug,
+        issue_title=issue.title,
+        reporter_user_id=report.reporter_user_id,
+        reporter_display_name=(
+            public_user_display_name(reporter) if reporter_is_public else "Crox user"
+        ),
+        reason=report.reason,
+        message=report.message,
+        created_at=report.created_at,
+        updated_at=report.updated_at,
+    )
+
+
+def comment_report_response(
+    *,
+    report: IssueCommentReport,
+    comment,
+    issue: Issue,
+    reporter: User | None,
+) -> IssueCommentReportResponse:
+    reporter_is_public = (
+        reporter is not None
+        and getattr(reporter, "profile_visibility", ProfileVisibility.PUBLIC)
+        == ProfileVisibility.PUBLIC
+    )
+    return IssueCommentReportResponse(
+        id=report.id,
+        comment_id=comment.id,
+        issue_id=issue.id,
+        issue_slug=issue.slug,
+        issue_title=issue.title,
+        reporter_user_id=report.reporter_user_id,
+        reporter_display_name=(
+            public_user_display_name(reporter) if reporter_is_public else "Crox user"
+        ),
+        reason=report.reason,
+        message=report.message,
+        created_at=report.created_at,
+        updated_at=report.updated_at,
+    )
+
+
+def public_user_display_name(user: User | None) -> str:
+    if user is None:
+        return "Crox user"
+    if user.profile_visibility != ProfileVisibility.PUBLIC:
+        return "Crox user"
+    public_handle = user.username or f"user-{user.id[:8]}"
+    if user.show_display_name_on_profile and user.display_name:
+        return user.display_name
+    return public_handle
 
 
 def evidence_response(

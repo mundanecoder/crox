@@ -8,14 +8,16 @@ import {
   Menu,
   Palette,
   Settings,
-  ShieldCheck,
   User,
   X,
 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 
+import { CroxLogoMark } from "@/components/app/crox-logo-mark";
 import { siteConfig } from "@/config/site";
+import { useCurrentCroxUser } from "@/hooks/current-crox-user-provider";
+import { croxPublicDisplayName } from "@/lib/crox-permissions";
 
 import { UserAvatar } from "../../app/user-avatar";
 import { Button } from "../../ui/button";
@@ -40,9 +42,7 @@ export default function Navbar({
       <div className="relative mx-auto max-w-container">
         <nav className="flex h-16 items-center justify-between rounded-b-xl border-x border-b border-border/55 bg-background/82 px-4 shadow-md backdrop-blur-xl dark:border-white/10 dark:bg-background/86">
           <a href={siteConfig.url} className="flex items-center gap-2 text-xl font-bold text-foreground">
-            <span className="flex size-8 items-center justify-center rounded-md bg-primary text-primary-foreground shadow-md">
-              <ShieldCheck className="size-4" aria-hidden="true" />
-            </span>
+            <CroxLogoMark />
             {siteConfig.name}
           </a>
 
@@ -206,9 +206,15 @@ export default function Navbar({
 function CroxNavbarAccountMenu() {
   const { signOut } = useClerk();
   const { user } = useUser();
+  const { user: croxUser } = useCurrentCroxUser();
   const [isOpen, setIsOpen] = useState(false);
-  const displayName = user?.fullName ?? user?.firstName ?? "Crox user";
-  const email = user?.primaryEmailAddress?.emailAddress ?? "Signed in";
+  const displayName = croxPublicDisplayName(
+    croxUser,
+    user?.fullName ?? user?.firstName ?? "Crox user",
+  );
+  const email = croxUser?.show_email_on_profile
+    ? user?.primaryEmailAddress?.emailAddress ?? "Signed in"
+    : "Email hidden";
 
   return (
     <div className="relative">

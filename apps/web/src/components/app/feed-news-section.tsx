@@ -268,7 +268,7 @@ export function FeedNewsSection() {
             ) : null}
           </div>
 
-          <div className="mt-3 flex min-w-0 items-center gap-2 overflow-hidden px-0.5">
+          <div className="mt-3 flex min-h-12 min-w-0 items-center gap-2 overflow-hidden px-1 py-1.5">
             <Button
               type="button"
               size="sm"
@@ -281,7 +281,7 @@ export function FeedNewsSection() {
             </Button>
             <div
               ref={topicRailRef}
-              className="flex w-0 min-w-0 flex-1 scroll-px-3 gap-2 overflow-x-auto px-2 pb-1 [scrollbar-width:thin]"
+              className="flex w-0 min-w-0 flex-1 scroll-px-4 gap-2 overflow-x-auto px-3 py-1.5 [scrollbar-width:thin]"
             >
               <TopicChip
                 label="All"

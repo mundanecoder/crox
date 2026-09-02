@@ -1,3 +1,4 @@
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from crox.audit_logs.models import AuditLog
@@ -24,3 +25,22 @@ class AuditLogRepository:
         self._db.add(event)
         self._db.flush()
         return event
+
+    def list_target_events(
+        self,
+        *,
+        target_user_id: str,
+        event_types: set[str],
+        limit: int,
+    ) -> list[AuditLog]:
+        return list(
+            self._db.scalars(
+                select(AuditLog)
+                .where(
+                    AuditLog.target_user_id == target_user_id,
+                    AuditLog.event_type.in_(event_types),
+                )
+                .order_by(AuditLog.created_at.desc())
+                .limit(limit)
+            )
+        )
