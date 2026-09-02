@@ -41,7 +41,7 @@ from crox.participation.models import (
     ParticipationAllowancePolicy,
 )
 from crox.storage import PresignedUpload
-from crox.users.models import PlatformRole, ProfileFollow
+from crox.users.models import AccountStatus, PlatformRole, ProfileFollow, User
 from crox.users.repository import UserRepository
 
 
@@ -1751,6 +1751,232 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(response.status_code, 403)
+
+    async def test_admin_can_suspend_user_with_reason_and_duration(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            target = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_target",
+                email="target@example.com",
+                display_name="Target User",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            target_id = target.id
+            suspended_until = datetime.now(UTC) + timedelta(days=7)
+            db.commit()
+
+        response = await self.client.patch(
+            f"/api/v1/admin/users/{target_id}/restriction",
+            json={
+                "account_status": "suspended",
+                "reason": "Repeated abusive comments.",
+                "suspended_until": suspended_until.isoformat(),
+                "internal_note": "Warned before launch.",
+            },
+            headers={"Authorization": "Bearer admin"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["account_status"], "suspended")
+        self.assertEqual(body["restriction_reason"], "Repeated abusive comments.")
+        self.assertIsNotNone(body["suspended_until"])
+        self.assertIsNotNone(body["restricted_at"])
+
+        with session_factory() as db:
+            target = db.get(User, target_id)
+            event = db.scalar(
+                select(AuditLog).where(AuditLog.event_type == "user.suspended")
+            )
+            notification = db.scalar(
+                select(Notification).where(Notification.user_id == target_id)
+            )
+            self.assertIsNotNone(target)
+            assert target is not None
+            self.assertEqual(target.account_status, AccountStatus.SUSPENDED)
+            self.assertIsNotNone(event)
+            assert event is not None
+            self.assertEqual(event.target_user_id, target_id)
+            self.assertEqual(event.metadata_json["reason"], "Repeated abusive comments.")
+            self.assertIsNotNone(notification)
+            assert notification is not None
+            self.assertEqual(notification.notification_type, "user_suspended")
+
+    async def test_admin_can_ban_and_restore_user(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            target = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_target",
+                email="target@example.com",
+                display_name="Target User",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            target_id = target.id
+            db.commit()
+
+        ban_response = await self.client.patch(
+            f"/api/v1/admin/users/{target_id}/restriction",
+            json={
+                "account_status": "banned",
+                "reason": "Posted private citizen information.",
+                "internal_note": "Launch-day safety action.",
+            },
+            headers={"Authorization": "Bearer admin"},
+        )
+        restore_response = await self.client.patch(
+            f"/api/v1/admin/users/{target_id}/restriction",
+            json={
+                "account_status": "active",
+                "reason": "Restriction reviewed and lifted.",
+            },
+            headers={"Authorization": "Bearer admin"},
+        )
+
+        self.assertEqual(ban_response.status_code, 200)
+        self.assertEqual(ban_response.json()["account_status"], "banned")
+        self.assertEqual(restore_response.status_code, 200)
+        self.assertEqual(restore_response.json()["account_status"], "active")
+        self.assertIsNone(restore_response.json()["restriction_reason"])
+
+        with session_factory() as db:
+            events = list(
+                db.scalars(
+                    select(AuditLog)
+                    .where(AuditLog.target_user_id == target_id)
+                    .order_by(AuditLog.created_at)
+                )
+            )
+            self.assertEqual(
+                [event.event_type for event in events],
+                ["user.banned", "user.restored"],
+            )
+
+    async def test_admin_cannot_restrict_self(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            admin_id = admin.id
+            db.commit()
+
+        response = await self.client.patch(
+            f"/api/v1/admin/users/{admin_id}/restriction",
+            json={
+                "account_status": "suspended",
+                "reason": "Self restriction should not be allowed.",
+                "suspended_until": (datetime.now(UTC) + timedelta(days=1)).isoformat(),
+            },
+            headers={"Authorization": "Bearer admin"},
+        )
+
+        self.assertEqual(response.status_code, 403)
+
+    async def test_suspended_user_cannot_create_issue_request_comment_or_video_update(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            normal_user.account_status = AccountStatus.SUSPENDED
+            normal_user.suspended_until = datetime.now(UTC) + timedelta(days=1)
+            normal_user.restriction_reason = "Repeated unsafe posts."
+            db.add(
+                Issue(
+                    creator_user_id=normal_user.id,
+                    slug="restricted-user-room",
+                    title="Restricted user room",
+                    description="Approved issue room.",
+                    topic="roads",
+                    scope="District",
+                    location="Guwahati, Assam",
+                    evidence_note="",
+                    status=IssueStatus.OPEN,
+                )
+            )
+            db.commit()
+
+        issue_request_response = await self.client.post(
+            "/api/v1/issue-requests",
+            json={
+                "title": "Suspended request",
+                "description": "This should not be accepted.",
+                "topic": "education",
+                "scope": "District",
+                "location": "Barpeta, Assam",
+                "latitude": 26.322,
+                "longitude": 91.0063,
+                "evidence_note": "Evidence exists.",
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        comment_response = await self.client.post(
+            "/api/v1/issues/restricted-user-room/comments",
+            json={"body": "This should be blocked."},
+            headers={
+                "Authorization": "Bearer valid-user",
+                "Idempotency-Key": "restricted-comment-1",
+            },
+        )
+        video_response = await self.client.post(
+            "/api/v1/issues/restricted-user-room/video-updates/upload-url",
+            json={
+                "file_name": "blocked.mp4",
+                "content_type": "video/mp4",
+                "size_bytes": 1024,
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(issue_request_response.status_code, 403)
+        self.assertEqual(comment_response.status_code, 403)
+        self.assertEqual(video_response.status_code, 403)
+        self.assertIn("suspended", comment_response.json()["detail"].lower())
+
+    async def test_expired_suspension_allows_user_write_action(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            normal_user.account_status = AccountStatus.SUSPENDED
+            normal_user.suspended_until = datetime.now(UTC) - timedelta(minutes=5)
+            normal_user.restriction_reason = "Expired suspension."
+            db.commit()
+
+        response = await self.client.post(
+            "/api/v1/issue-requests",
+            json={
+                "title": "Allowed after suspension",
+                "description": "Expired suspension should not block this issue request from being submitted.",
+                "topic": "education",
+                "scope": "District",
+                "location": "Barpeta, Assam",
+                "latitude": 26.322,
+                "longitude": 91.0063,
+                "evidence_note": "Evidence exists.",
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(response.status_code, 201)
 
     async def test_moderator_cannot_assign_platform_roles(self) -> None:
         session_factory = self.app.state.db_session_factory

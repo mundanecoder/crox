@@ -68,8 +68,26 @@ export function CroxAppShell({
   const visibleRoleNavItems = roleNavItems.filter((item) =>
     can(croxUser, item.permission),
   );
-  const mobileNavItems = baseNavItems.filter((item) =>
-    ["/feed", "/creels", "/map", "/rooms", "/requests"].includes(item.href),
+  const [isMobileMoreOpen, setIsMobileMoreOpen] = useState(false);
+  const mobilePrimaryNavItems = [
+    baseNavItems.find((item) => item.href === "/feed"),
+    baseNavItems.find((item) => item.href === "/creels"),
+    {
+      href: "/request-issue",
+      label: "Request",
+      icon: "material-symbols:add-circle-rounded",
+    },
+    baseNavItems.find((item) => item.href === "/rooms"),
+  ].filter((item): item is (typeof baseNavItems)[number] => Boolean(item));
+  const mobileMoreItems = [
+    ...baseNavItems.filter(
+      (item) =>
+        !["/feed", "/creels", "/rooms"].includes(item.href),
+    ),
+    ...visibleRoleNavItems,
+  ];
+  const isMobileMoreActive = mobileMoreItems.some(
+    (item) => pathname === item.href || pathname.startsWith(`${item.href}/`),
   );
 
   return (
@@ -177,8 +195,59 @@ export function CroxAppShell({
           </div>
         </aside>
 
-        <nav className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-border/35 bg-background/92 px-2 py-2 backdrop-blur-xl lg:hidden dark:border-white/8">
-          {mobileNavItems.map((item) => {
+        {isMobileMoreOpen ? (
+          <div className="fixed inset-0 z-40 bg-background/40 backdrop-blur-sm lg:hidden">
+            <button
+              type="button"
+              className="absolute inset-0 cursor-default"
+              aria-label="Close navigation menu"
+              onClick={() => setIsMobileMoreOpen(false)}
+            />
+            <div className="absolute inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+5.25rem)] max-h-[68svh] overflow-hidden rounded-2xl border border-border/35 bg-popover/94 shadow-2xl shadow-black/30 backdrop-blur-xl dark:border-white/10">
+              <div className="flex items-center justify-between border-b border-border/25 px-4 py-3 dark:border-white/8">
+                <div>
+                  <p className="text-[10px] font-black uppercase tracking-[0.16em] text-brand">
+                    Navigate
+                  </p>
+                  <h2 className="text-sm font-bold">All sections</h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsMobileMoreOpen(false)}
+                  className="flex size-9 items-center justify-center rounded-full bg-muted/35 text-muted-foreground transition hover:bg-muted/55 hover:text-foreground"
+                  aria-label="Close navigation menu"
+                >
+                  <Icon icon="material-symbols:close-rounded" className="size-5" aria-hidden="true" />
+                </button>
+              </div>
+              <div className="grid max-h-[calc(68svh-4rem)] grid-cols-2 gap-2 overflow-y-auto p-3">
+                {mobileMoreItems.map((item) => {
+                  const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      onClick={() => setIsMobileMoreOpen(false)}
+                      className={cn(
+                        "flex min-h-14 items-center gap-2.5 rounded-xl px-3 text-[13px] font-bold transition",
+                        active
+                          ? "bg-brand text-primary-foreground"
+                          : "bg-muted/22 text-muted-foreground hover:bg-muted/45 hover:text-foreground",
+                      )}
+                    >
+                      <Icon icon={item.icon} className="size-4 shrink-0" aria-hidden="true" />
+                      <span className="min-w-0 truncate">{item.label}</span>
+                    </Link>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        <nav className="fixed inset-x-0 bottom-0 z-50 grid grid-cols-5 border-t border-border/35 bg-background/92 px-2 pb-[calc(env(safe-area-inset-bottom)+0.5rem)] pt-2 backdrop-blur-xl lg:hidden dark:border-white/8">
+          {mobilePrimaryNavItems.map((item) => {
             const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
 
             return (
@@ -187,14 +256,36 @@ export function CroxAppShell({
                 href={item.href}
                 className={cn(
                   "flex flex-col items-center gap-1 rounded-xl px-2 py-2 text-[10px] font-semibold transition",
-                  active ? "text-brand" : "text-muted-foreground",
+                  item.href === "/request-issue"
+                    ? "bg-brand text-primary-foreground shadow-sm shadow-brand/20"
+                    : active
+                      ? "text-brand"
+                      : "text-muted-foreground",
                 )}
               >
-                <Icon icon={item.icon} className="size-4 shrink-0" aria-hidden="true" />
+                <Icon
+                  icon={item.icon}
+                  className={cn("size-4 shrink-0", item.href === "/request-issue" && "size-5")}
+                  aria-hidden="true"
+                />
                 {item.label}
               </Link>
             );
           })}
+          <button
+            type="button"
+            onClick={() => setIsMobileMoreOpen((current) => !current)}
+            className={cn(
+              "flex flex-col items-center gap-1 rounded-xl px-2 py-2 text-[10px] font-semibold transition",
+              isMobileMoreOpen || isMobileMoreActive
+                ? "text-brand"
+                : "text-muted-foreground",
+            )}
+            aria-expanded={isMobileMoreOpen}
+          >
+            <Icon icon="material-symbols:more-horiz-rounded" className="size-4 shrink-0" aria-hidden="true" />
+            More
+          </button>
         </nav>
       </div>
     </main>

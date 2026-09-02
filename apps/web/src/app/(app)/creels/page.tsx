@@ -31,9 +31,9 @@ export default async function CreelsPage() {
         </div>
       </header>
 
-      <main className="snap-y snap-mandatory space-y-5 overflow-y-auto px-4 py-5 pb-24">
+      <main className="snap-y snap-mandatory overflow-y-auto bg-black px-0 pb-[calc(env(safe-area-inset-bottom)+5rem)] md:bg-background md:px-4 md:py-5 md:pb-24">
         {videoUpdates.length === 0 ? (
-          <section className="rounded-xl border border-border/30 bg-muted/10 p-6 text-center dark:border-white/8">
+          <section className="m-4 rounded-xl border border-border/30 bg-muted/10 p-6 text-center dark:border-white/8">
             <span className="mx-auto flex size-11 items-center justify-center rounded-xl bg-brand/10 text-brand">
               <Icon icon="material-symbols:movie-rounded" className="size-5" aria-hidden="true" />
             </span>
@@ -55,10 +55,10 @@ export default async function CreelsPage() {
             key={update.id}
             className="snap-start"
           >
-            <div className="mx-auto flex min-h-[calc(100svh-10rem)] w-full max-w-[34rem] items-center justify-center">
-              <div className="grid w-full grid-cols-[minmax(0,24rem)_4.75rem] items-end justify-center gap-3">
-                <div className="relative overflow-hidden rounded-2xl bg-black shadow-2xl shadow-black/30 ring-1 ring-white/10">
-                  <div className="aspect-[9/16]">
+            <div className="mx-auto flex min-h-[calc(100svh-9rem)] w-full max-w-[34rem] items-center justify-center md:min-h-[calc(100svh-10rem)]">
+              <div className="relative h-[calc(100svh-9rem)] w-full overflow-hidden bg-black shadow-2xl shadow-black/30 ring-1 ring-white/10 md:grid md:h-auto md:grid-cols-[minmax(0,24rem)_4.75rem] md:items-end md:justify-center md:gap-3 md:overflow-visible md:bg-transparent md:shadow-none md:ring-0">
+                <div className="relative h-full overflow-hidden bg-black md:h-auto md:rounded-2xl md:shadow-2xl md:shadow-black/30 md:ring-1 md:ring-white/10">
+                  <div className="h-full md:aspect-[9/16] md:h-auto">
                     {update.video_url ? (
                       <video
                         src={update.video_url}
@@ -74,7 +74,7 @@ export default async function CreelsPage() {
                     )}
                   </div>
 
-                  <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black via-black/70 to-transparent px-4 pb-5 pt-24 text-white">
+                  <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black via-black/70 to-transparent px-4 pb-[calc(env(safe-area-inset-bottom)+6rem)] pt-28 text-white md:pb-5">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="rounded-full bg-white/15 px-2.5 py-1 text-[11px] font-black uppercase tracking-[0.12em] backdrop-blur">
                         {update.issue_topic}
@@ -111,9 +111,18 @@ export default async function CreelsPage() {
                       </span>
                     </Link>
                   </div>
+
+                  <div className="absolute bottom-[calc(env(safe-area-inset-bottom)+14.5rem)] left-4 z-20 md:hidden">
+                    <CreelActions
+                      videoUpdateId={update.id}
+                      shareUrl={`/issues/${update.issue_slug}`}
+                      commentsUrl={`/issues/${update.issue_slug}#discussion`}
+                      className="flex-row"
+                    />
+                  </div>
                 </div>
 
-                <div className="pb-3">
+                <div className="hidden pb-3 md:block">
                   <CreelActions
                     videoUpdateId={update.id}
                     shareUrl={`/issues/${update.issue_slug}`}

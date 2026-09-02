@@ -88,7 +88,7 @@ export function VideoUpdateReportButton({
       </Button>
 
       {isOpen ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/35 p-4 backdrop-blur-sm">
+        <div className="fixed inset-0 z-[1300] flex items-center justify-center bg-background/35 p-4 backdrop-blur-sm">
           <div className="w-full max-w-sm rounded-xl border border-border/35 bg-background/92 p-4 shadow-xl shadow-black/25 backdrop-blur-xl dark:border-white/10">
             <div className="flex items-start justify-between gap-3">
               <div>

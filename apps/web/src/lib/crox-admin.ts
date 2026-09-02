@@ -2,7 +2,10 @@ import {
   croxApiErrorMessage,
   croxApiFetch,
 } from "@/lib/crox-api";
-import type { CroxPlatformRole } from "@/lib/crox-permissions";
+import type {
+  CroxAccountStatus,
+  CroxPlatformRole,
+} from "@/lib/crox-permissions";
 
 type GetToken = () => Promise<string | null>;
 
@@ -12,6 +15,12 @@ export type AdminUser = {
   display_name: string | null;
   username: string | null;
   platform_role: CroxPlatformRole;
+  account_status: CroxAccountStatus;
+  suspended_until: string | null;
+  restriction_reason: string | null;
+  restriction_note: string | null;
+  restricted_by_user_id: string | null;
+  restricted_at: string | null;
   onboarding_completed_at: string | null;
   created_at: string;
   updated_at: string;
@@ -86,6 +95,33 @@ export async function updateAdminUserRole(
 
   if (!response.ok) {
     throw new Error(await croxApiErrorMessage(response, "Role could not be updated."));
+  }
+
+  return (await response.json()) as AdminUser;
+}
+
+export type AdminUserRestrictionPayload = {
+  account_status: CroxAccountStatus;
+  reason: string;
+  suspended_until?: string | null;
+  internal_note?: string | null;
+};
+
+export async function updateAdminUserRestriction(
+  userId: string,
+  payload: AdminUserRestrictionPayload,
+  getToken: GetToken,
+) {
+  const response = await croxApiFetch(`/api/v1/admin/users/${userId}/restriction`, {
+    method: "PATCH",
+    getToken,
+    body: JSON.stringify(payload),
+  });
+
+  if (!response.ok) {
+    throw new Error(
+      await croxApiErrorMessage(response, "Account restriction could not be updated."),
+    );
   }
 
   return (await response.json()) as AdminUser;

@@ -2,7 +2,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from crox.users.models import PlatformRole, ProfileVisibility
+from crox.users.models import AccountStatus, PlatformRole, ProfileVisibility
 
 
 class CurrentUserResponse(BaseModel):
@@ -32,6 +32,10 @@ class CurrentUserResponse(BaseModel):
     onboarding_completed_at: datetime | None
     article_19_comment_acknowledged_at: datetime | None
     platform_role: PlatformRole
+    account_status: AccountStatus
+    suspended_until: datetime | None
+    restriction_reason: str | None
+    restricted_at: datetime | None
     permissions: list[str] = Field(default_factory=list)
     follower_count: int = 0
     following_count: int = 0

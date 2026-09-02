@@ -1,8 +1,11 @@
+from datetime import UTC, datetime
+
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from crox.issues.models import Issue, IssueComment, IssueCommentStatus, IssueStatus
 from crox.users.models import (
+    AccountStatus,
     PlatformRole,
     ProfileContactRequest,
     ProfileContactRequestStatus,
@@ -244,6 +247,34 @@ class UserRepository:
 
     def update_platform_role(self, user: User, platform_role: PlatformRole) -> User:
         user.platform_role = platform_role
+        self._db.add(user)
+        self._db.flush()
+        self._db.refresh(user)
+        return user
+
+    def update_account_restriction(
+        self,
+        user: User,
+        *,
+        account_status: AccountStatus,
+        reason: str | None,
+        suspended_until: datetime | None,
+        internal_note: str | None,
+        restricted_by_user_id: str | None,
+    ) -> User:
+        user.account_status = account_status
+        if account_status == AccountStatus.ACTIVE:
+            user.suspended_until = None
+            user.restriction_reason = None
+            user.restriction_note = None
+            user.restricted_by_user_id = None
+            user.restricted_at = None
+        else:
+            user.suspended_until = suspended_until
+            user.restriction_reason = reason
+            user.restriction_note = internal_note
+            user.restricted_by_user_id = restricted_by_user_id
+            user.restricted_at = datetime.now(UTC)
         self._db.add(user)
         self._db.flush()
         self._db.refresh(user)

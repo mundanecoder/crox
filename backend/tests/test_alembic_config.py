@@ -15,7 +15,7 @@ class AlembicConfigTest(unittest.TestCase):
         config = Config("alembic.ini")
         script = ScriptDirectory.from_config(config)
 
-        self.assertEqual(script.get_heads(), ["20260901_0035"])
+        self.assertEqual(script.get_heads(), ["20260902_0036"])
 
     def test_initial_migration_creates_auth_foundation_tables(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -54,6 +54,12 @@ class AlembicConfigTest(unittest.TestCase):
             self.assertIn("show_help_note_on_profile", columns)
             self.assertIn("profile_visibility", columns)
             self.assertIn("article_19_comment_acknowledged_at", columns)
+            self.assertIn("account_status", columns)
+            self.assertIn("suspended_until", columns)
+            self.assertIn("restriction_reason", columns)
+            self.assertIn("restriction_note", columns)
+            self.assertIn("restricted_by_user_id", columns)
+            self.assertIn("restricted_at", columns)
 
             issue_request_columns = {
                 column["name"] for column in inspect(engine).get_columns("issue_requests")

@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
-from crox.auth.dependencies import get_current_user
+from crox.auth.dependencies import get_current_user, get_unrestricted_current_user
 from crox.authz.repository import RolePermissionRepository
 from crox.authz.policy import serialize_permissions
 from crox.core.database import get_db
@@ -88,7 +88,7 @@ def get_profile_relationship(
 )
 def follow_profile(
     handle: str,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_unrestricted_current_user),
     db: Session = Depends(get_db),
 ) -> ProfileRelationshipResponse:
     return UserService(db).follow_profile(follower=current_user, handle=handle)
@@ -100,7 +100,7 @@ def follow_profile(
 )
 def unfollow_profile(
     handle: str,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_unrestricted_current_user),
     db: Session = Depends(get_db),
 ) -> ProfileRelationshipResponse:
     return UserService(db).unfollow_profile(follower=current_user, handle=handle)
@@ -114,7 +114,7 @@ def unfollow_profile(
 def create_profile_contact_request(
     handle: str,
     payload: ProfileContactRequestCreate,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_unrestricted_current_user),
     db: Session = Depends(get_db),
 ) -> ProfileContactRequestResponse:
     return UserService(db).create_contact_request(

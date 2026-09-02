@@ -5,7 +5,12 @@ from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy.orm import Session
 
 from crox.authz.context import ActorContext
-from crox.authz.dependencies import get_actor_context, require_permission
+from crox.authz.dependencies import (
+    get_actor_context,
+    get_unrestricted_actor_context,
+    require_permission,
+    require_unrestricted_permission,
+)
 from crox.authz.features import AuthzAction, AuthzFeature
 from crox.core.database import get_db
 from crox.issue_requests.schemas import (
@@ -42,7 +47,7 @@ def get_storage_signer(request: Request) -> StorageSigner:
 def create_issue_request(
     payload: IssueRequestCreate,
     actor: ActorContext = Depends(
-        require_permission(AuthzFeature.ISSUE_REQUEST, AuthzAction.CREATE)
+        require_unrestricted_permission(AuthzFeature.ISSUE_REQUEST, AuthzAction.CREATE)
     ),
     db: Session = Depends(get_db),
 ):
@@ -109,7 +114,7 @@ def list_issue_request_reviewers(
 @router.get("/{issue_request_id}", response_model=IssueRequestResponse)
 def get_issue_request(
     issue_request_id: str,
-    actor: ActorContext = Depends(get_actor_context),
+    actor: ActorContext = Depends(get_unrestricted_actor_context),
     db: Session = Depends(get_db),
 ):
     return IssueRequestService(db).get_visible_to_actor(issue_request_id, actor)
@@ -119,7 +124,7 @@ def get_issue_request(
 def update_issue_request(
     issue_request_id: str,
     payload: IssueRequestUpdate,
-    actor: ActorContext = Depends(get_actor_context),
+    actor: ActorContext = Depends(get_unrestricted_actor_context),
     db: Session = Depends(get_db),
 ):
     return IssueRequestService(db).update_for_actor(
@@ -132,7 +137,7 @@ def update_issue_request(
 @router.delete("/{issue_request_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_issue_request(
     issue_request_id: str,
-    actor: ActorContext = Depends(get_actor_context),
+    actor: ActorContext = Depends(get_unrestricted_actor_context),
     db: Session = Depends(get_db),
 ) -> Response:
     IssueRequestService(db).delete_for_actor(
@@ -149,7 +154,7 @@ def delete_issue_request(
 def create_issue_request_attachment_upload_url(
     issue_request_id: str,
     payload: IssueRequestAttachmentUploadCreate,
-    actor: ActorContext = Depends(get_actor_context),
+    actor: ActorContext = Depends(get_unrestricted_actor_context),
     db: Session = Depends(get_db),
     storage_signer: StorageSigner = Depends(get_storage_signer),
 ) -> IssueRequestAttachmentUploadResponse:
@@ -176,7 +181,7 @@ def create_issue_request_attachment_upload_url(
 def create_issue_request_attachment(
     issue_request_id: str,
     payload: IssueRequestAttachmentCreate,
-    actor: ActorContext = Depends(get_actor_context),
+    actor: ActorContext = Depends(get_unrestricted_actor_context),
     db: Session = Depends(get_db),
 ) -> IssueRequestAttachmentResponse:
     attachment = IssueRequestService(db).create_attachment(
@@ -196,7 +201,7 @@ async def upload_issue_request_attachment(
     issue_request_id: str,
     request: Request,
     file_name: str = Query(min_length=1, max_length=255),
-    actor: ActorContext = Depends(get_actor_context),
+    actor: ActorContext = Depends(get_unrestricted_actor_context),
     db: Session = Depends(get_db),
     storage_signer: StorageSigner = Depends(get_storage_signer),
 ) -> IssueRequestAttachmentResponse:

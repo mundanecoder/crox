@@ -5,15 +5,18 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { VideoUpdateReportButton } from "@/components/app/video-update-report-button";
+import { cn } from "@/lib/utils";
 
 export function CreelActions({
   videoUpdateId,
   shareUrl,
   commentsUrl,
+  className,
 }: {
   videoUpdateId: string;
   shareUrl: string;
   commentsUrl: string;
+  className?: string;
 }) {
   const [liked, setLiked] = useState(false);
   const [shared, setShared] = useState(false);
@@ -32,10 +35,10 @@ export function CreelActions({
   }
 
   return (
-    <div className="flex flex-col items-center gap-3">
+    <div className={cn("flex flex-col items-center gap-3", className)}>
       <button
         type="button"
-        className="group flex size-12 cursor-pointer items-center justify-center rounded-full bg-white/12 text-white shadow-lg shadow-black/25 ring-1 ring-white/12 backdrop-blur-md transition hover:bg-brand"
+        className="group flex size-11 cursor-pointer items-center justify-center rounded-full bg-black/45 text-white shadow-lg shadow-black/25 ring-1 ring-white/12 backdrop-blur-md transition hover:bg-brand sm:size-12"
         onClick={() => setLiked((current) => !current)}
         aria-label={liked ? "Unlike video" : "Like video"}
       >
@@ -47,20 +50,20 @@ export function CreelActions({
       </button>
       <Link
         href={commentsUrl}
-        className="group flex size-12 items-center justify-center rounded-full bg-white/12 text-white shadow-lg shadow-black/25 ring-1 ring-white/12 backdrop-blur-md transition hover:bg-brand"
+        className="group flex size-11 items-center justify-center rounded-full bg-black/45 text-white shadow-lg shadow-black/25 ring-1 ring-white/12 backdrop-blur-md transition hover:bg-brand sm:size-12"
         aria-label="Open comments"
       >
         <Icon icon="material-symbols:mode-comment-outline-rounded" className="size-6" aria-hidden="true" />
       </Link>
       <button
         type="button"
-        className="group flex size-12 cursor-pointer items-center justify-center rounded-full bg-white/12 text-white shadow-lg shadow-black/25 ring-1 ring-white/12 backdrop-blur-md transition hover:bg-brand"
+        className="group flex size-11 cursor-pointer items-center justify-center rounded-full bg-black/45 text-white shadow-lg shadow-black/25 ring-1 ring-white/12 backdrop-blur-md transition hover:bg-brand sm:size-12"
         onClick={() => void shareCreel()}
         aria-label={shared ? "Copied link" : "Share video"}
       >
         <Icon icon={shared ? "material-symbols:check-rounded" : "material-symbols:share-rounded"} className="size-6" aria-hidden="true" />
       </button>
-      <div className="flex size-12 items-center justify-center">
+      <div className="flex size-11 items-center justify-center sm:size-12">
         <VideoUpdateReportButton videoUpdateId={videoUpdateId} compact />
       </div>
     </div>
