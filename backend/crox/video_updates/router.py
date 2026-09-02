@@ -2,7 +2,11 @@ from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy.orm import Session
 
 from crox.authz.context import ActorContext
-from crox.authz.dependencies import get_actor_context, require_permission
+from crox.authz.dependencies import (
+    get_actor_context,
+    get_unrestricted_actor_context,
+    require_permission,
+)
 from crox.authz.features import AuthzAction, AuthzFeature
 from crox.core.database import get_db
 from crox.issues.models import IssueVideoUpdateStatus
@@ -148,7 +152,7 @@ def delete_video_update(
 def report_video_update(
     video_update_id: str,
     payload: IssueVideoUpdateReportCreate,
-    actor: ActorContext = Depends(get_actor_context),
+    actor: ActorContext = Depends(get_unrestricted_actor_context),
     db: Session = Depends(get_db),
 ) -> IssueVideoUpdateReportResponse:
     report, video_update, issue, reporter = IssueService(db).report_video_update_for_actor(

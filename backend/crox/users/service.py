@@ -5,9 +5,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from crox.auth.clerk import ClerkIdentity
+from crox.audit_logs.repository import AuditLogRepository
+from crox.authz.context import ActorContext
 from crox.core.config import Settings
 from crox.notifications.service import NotificationService
-from crox.users.models import PlatformRole, ProfileVisibility, User
+from crox.users.models import AccountStatus, PlatformRole, ProfileVisibility, User
 from crox.users.repository import UserRepository
 from crox.users.schemas import (
     OnboardingUpdateRequest,
@@ -208,6 +210,73 @@ class UserService:
             user.article_19_comment_acknowledged_at = datetime.now(UTC)
             return self._repository.save(user)
         return user
+
+    def update_account_restriction(
+        self,
+        *,
+        target_user_id: str,
+        actor: ActorContext,
+        account_status: AccountStatus,
+        reason: str,
+        suspended_until: datetime | None,
+        internal_note: str | None,
+    ) -> User:
+        if target_user_id == actor.user_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Admins cannot restrict their own account.",
+            )
+
+        target_user = self._repository.get_by_id(target_user_id)
+        if target_user is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="User not found.",
+            )
+
+        if (
+            account_status == AccountStatus.SUSPENDED
+            and suspended_until is not None
+            and _ensure_aware(suspended_until) <= datetime.now(UTC)
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Suspension end time must be in the future.",
+            )
+
+        old_status = str(target_user.account_status)
+        old_suspended_until = target_user.suspended_until
+        updated_user = self._repository.update_account_restriction(
+            target_user,
+            account_status=account_status,
+            reason=reason if account_status != AccountStatus.ACTIVE else None,
+            suspended_until=suspended_until if account_status == AccountStatus.SUSPENDED else None,
+            internal_note=internal_note if account_status != AccountStatus.ACTIVE else None,
+            restricted_by_user_id=actor.user_id
+            if account_status != AccountStatus.ACTIVE
+            else None,
+        )
+        AuditLogRepository(self._repository.db).record(
+            event_type=_restriction_event_type(account_status),
+            actor_user_id=actor.user_id,
+            target_user_id=updated_user.id,
+            metadata_json={
+                "old_account_status": old_status,
+                "new_account_status": account_status.value,
+                "old_suspended_until": old_suspended_until.isoformat()
+                if old_suspended_until is not None
+                else None,
+                "suspended_until": updated_user.suspended_until.isoformat()
+                if updated_user.suspended_until is not None
+                else None,
+                "reason": reason,
+                "internal_note": internal_note,
+            },
+        )
+        NotificationService(self._repository.db).notify_user_restriction_changed(
+            user=updated_user
+        )
+        return updated_user
 
     def get_public_profile(self, handle: str) -> PublicUserProfileResponse:
         user = self._repository.get_by_public_handle(handle)
@@ -425,3 +494,17 @@ class UserService:
             status_code=status.HTTP_409_CONFLICT,
             detail="Username can only be changed once every 30 days.",
         )
+
+
+def _restriction_event_type(account_status: AccountStatus) -> str:
+    if account_status == AccountStatus.SUSPENDED:
+        return "user.suspended"
+    if account_status == AccountStatus.BANNED:
+        return "user.banned"
+    return "user.restored"
+
+
+def _ensure_aware(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value

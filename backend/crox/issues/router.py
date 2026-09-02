@@ -2,7 +2,11 @@ from fastapi import APIRouter, Depends, Header, Query, Request, Response, status
 from sqlalchemy.orm import Session
 
 from crox.authz.context import ActorContext
-from crox.authz.dependencies import get_actor_context, require_permission
+from crox.authz.dependencies import (
+    get_actor_context,
+    get_unrestricted_actor_context,
+    require_permission,
+)
 from crox.authz.features import AuthzAction, AuthzFeature
 from crox.core.config import Settings
 from crox.core.database import get_db
@@ -202,7 +206,7 @@ def list_issue_challenges(
 def create_issue_challenge(
     slug: str,
     payload: IssueChallengeCreate,
-    actor: ActorContext = Depends(get_actor_context),
+    actor: ActorContext = Depends(get_unrestricted_actor_context),
     db: Session = Depends(get_db),
 ) -> IssueChallengeResponse:
     issue_service = IssueService(db)
@@ -362,7 +366,7 @@ def create_issue_comment(
         max_length=100,
         alias="Idempotency-Key",
     ),
-    actor: ActorContext = Depends(get_actor_context),
+    actor: ActorContext = Depends(get_unrestricted_actor_context),
     db: Session = Depends(get_db),
     rate_limiter: RateLimiter = Depends(get_rate_limiter),
     settings: Settings = Depends(get_settings),
@@ -397,7 +401,7 @@ def create_issue_comment(
 def create_issue_help_application(
     slug: str,
     payload: IssueHelpApplicationCreate,
-    actor: ActorContext = Depends(get_actor_context),
+    actor: ActorContext = Depends(get_unrestricted_actor_context),
     db: Session = Depends(get_db),
 ) -> IssueHelpApplicationResponse:
     application, issue, applicant = IssueService(db).create_help_application_for_actor(
@@ -487,7 +491,7 @@ def review_issue_comment(
 @router.post("/comments/{comment_id}/support", response_model=IssueCommentResponse)
 def support_issue_comment(
     comment_id: str,
-    actor: ActorContext = Depends(get_actor_context),
+    actor: ActorContext = Depends(get_unrestricted_actor_context),
     db: Session = Depends(get_db),
 ) -> IssueCommentResponse:
     comment, issue, author = IssueService(db).support_comment_for_actor(
@@ -500,7 +504,7 @@ def support_issue_comment(
 @router.delete("/comments/{comment_id}/support", response_model=IssueCommentResponse)
 def unsupport_issue_comment(
     comment_id: str,
-    actor: ActorContext = Depends(get_actor_context),
+    actor: ActorContext = Depends(get_unrestricted_actor_context),
     db: Session = Depends(get_db),
 ) -> IssueCommentResponse:
     comment, issue, author = IssueService(db).unsupport_comment_for_actor(
@@ -513,7 +517,7 @@ def unsupport_issue_comment(
 @router.post("/evidence/{attachment_id}/support", response_model=IssueEvidenceResponse)
 def support_issue_evidence(
     attachment_id: str,
-    actor: ActorContext = Depends(get_actor_context),
+    actor: ActorContext = Depends(get_unrestricted_actor_context),
     db: Session = Depends(get_db),
     storage_signer: StorageSigner = Depends(get_storage_signer),
 ) -> IssueEvidenceResponse:
@@ -527,7 +531,7 @@ def support_issue_evidence(
 @router.delete("/evidence/{attachment_id}/support", response_model=IssueEvidenceResponse)
 def unsupport_issue_evidence(
     attachment_id: str,
-    actor: ActorContext = Depends(get_actor_context),
+    actor: ActorContext = Depends(get_unrestricted_actor_context),
     db: Session = Depends(get_db),
     storage_signer: StorageSigner = Depends(get_storage_signer),
 ) -> IssueEvidenceResponse:
@@ -582,7 +586,7 @@ def get_issue_signals(
 def create_issue_signal(
     slug: str,
     payload: IssueSignalCreate,
-    actor: ActorContext = Depends(get_actor_context),
+    actor: ActorContext = Depends(get_unrestricted_actor_context),
     db: Session = Depends(get_db),
 ) -> IssueSignalResponse:
     issue_service = IssueService(db)
@@ -625,7 +629,7 @@ def list_issue_video_updates(
 def create_issue_video_update_upload_url(
     slug: str,
     payload: IssueVideoUpdateUploadCreate,
-    actor: ActorContext = Depends(get_actor_context),
+    actor: ActorContext = Depends(get_unrestricted_actor_context),
     db: Session = Depends(get_db),
     storage_signer: StorageSigner = Depends(get_storage_signer),
 ) -> IssueVideoUpdateUploadResponse:
@@ -652,7 +656,7 @@ def create_issue_video_update_upload_url(
 def create_issue_video_update(
     slug: str,
     payload: IssueVideoUpdateCreate,
-    actor: ActorContext = Depends(get_actor_context),
+    actor: ActorContext = Depends(get_unrestricted_actor_context),
     db: Session = Depends(get_db),
     storage_signer: StorageSigner = Depends(get_storage_signer),
 ) -> IssueVideoUpdateResponse:
@@ -675,7 +679,7 @@ def create_issue_video_update(
 @router.post("/{slug}/watch", response_model=IssueResponse)
 def watch_issue(
     slug: str,
-    actor: ActorContext = Depends(get_actor_context),
+    actor: ActorContext = Depends(get_unrestricted_actor_context),
     db: Session = Depends(get_db),
     storage_signer: StorageSigner = Depends(get_storage_signer),
 ):
@@ -691,7 +695,7 @@ def watch_issue(
 @router.delete("/{slug}/watch", response_model=IssueResponse)
 def unwatch_issue(
     slug: str,
-    actor: ActorContext = Depends(get_actor_context),
+    actor: ActorContext = Depends(get_unrestricted_actor_context),
     db: Session = Depends(get_db),
     storage_signer: StorageSigner = Depends(get_storage_signer),
 ):
@@ -707,7 +711,7 @@ def unwatch_issue(
 @router.post("/{slug}/affected", response_model=IssueResponse)
 def mark_issue_affected(
     slug: str,
-    actor: ActorContext = Depends(get_actor_context),
+    actor: ActorContext = Depends(get_unrestricted_actor_context),
     db: Session = Depends(get_db),
     storage_signer: StorageSigner = Depends(get_storage_signer),
 ):
@@ -723,7 +727,7 @@ def mark_issue_affected(
 @router.delete("/{slug}/affected", response_model=IssueResponse)
 def unmark_issue_affected(
     slug: str,
-    actor: ActorContext = Depends(get_actor_context),
+    actor: ActorContext = Depends(get_unrestricted_actor_context),
     db: Session = Depends(get_db),
     storage_signer: StorageSigner = Depends(get_storage_signer),
 ):

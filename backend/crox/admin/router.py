@@ -6,6 +6,7 @@ from crox.admin.schemas import (
     AdminUserPageResponse,
     RoleCatalogResponse,
     RolePermissionsUpdateRequest,
+    UserRestrictionUpdateRequest,
 )
 from crox.audit_logs.repository import AuditLogRepository
 from crox.authz.context import ActorContext
@@ -20,7 +21,8 @@ from crox.authz.repository import RolePermissionRepository
 from crox.core.database import get_db
 from crox.users.models import PlatformRole, User
 from crox.users.repository import UserRepository
-from crox.users.schemas import CurrentUserResponse, PlatformRoleUpdateRequest
+from crox.users.schemas import PlatformRoleUpdateRequest
+from crox.users.service import UserService
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -123,7 +125,7 @@ def update_role_permissions(
     )
 
 
-@router.patch("/users/{user_id}/platform-role", response_model=CurrentUserResponse)
+@router.patch("/users/{user_id}/platform-role", response_model=AdminUserResponse)
 def update_user_platform_role(
     user_id: str,
     payload: PlatformRoleUpdateRequest,
@@ -156,3 +158,20 @@ def update_user_platform_role(
         },
     )
     return updated_user
+
+
+@router.patch("/users/{user_id}/restriction", response_model=AdminUserResponse)
+def update_user_restriction(
+    user_id: str,
+    payload: UserRestrictionUpdateRequest,
+    actor: ActorContext = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> User:
+    return UserService(db).update_account_restriction(
+        target_user_id=user_id,
+        actor=actor,
+        account_status=payload.account_status,
+        reason=payload.reason,
+        suspended_until=payload.suspended_until,
+        internal_note=payload.internal_note,
+    )

@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 from crox.issue_requests.models import IssueRequest
 from crox.notifications.models import Notification, NotificationType
 from crox.notifications.repository import NotificationRepository
-from crox.users.models import ProfileContactRequest, User
+from crox.users.models import AccountStatus, ProfileContactRequest, User
 
 
 class NotificationService:
@@ -101,4 +101,47 @@ class NotificationService:
             body=f"{follower_name} followed your public profile.",
             href=f"/profiles/{follower_handle}",
             metadata_json={"follower_user_id": follower.id},
+        )
+
+    def notify_user_restriction_changed(self, *, user: User) -> None:
+        account_status = AccountStatus(user.account_status)
+        if account_status == AccountStatus.ACTIVE:
+            self._repository.create(
+                user_id=user.id,
+                notification_type=NotificationType.USER_RESTORED,
+                title="Account restriction lifted",
+                body="Your Crox account can post and interact again.",
+                href="/settings",
+                metadata_json={"account_status": account_status.value},
+            )
+            return
+
+        if account_status == AccountStatus.SUSPENDED:
+            until = (
+                f" until {user.suspended_until.date().isoformat()}"
+                if user.suspended_until is not None
+                else ""
+            )
+            self._repository.create(
+                user_id=user.id,
+                notification_type=NotificationType.USER_SUSPENDED,
+                title="Account suspended",
+                body=f"Your Crox account is suspended{until}. Reason: {user.restriction_reason}.",
+                href="/settings",
+                metadata_json={
+                    "account_status": account_status.value,
+                    "suspended_until": user.suspended_until.isoformat()
+                    if user.suspended_until is not None
+                    else None,
+                },
+            )
+            return
+
+        self._repository.create(
+            user_id=user.id,
+            notification_type=NotificationType.USER_BANNED,
+            title="Account banned",
+            body=f"Your Crox account is banned from posting. Reason: {user.restriction_reason}.",
+            href="/settings",
+            metadata_json={"account_status": account_status.value},
         )
