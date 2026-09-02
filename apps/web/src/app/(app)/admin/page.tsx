@@ -11,11 +11,16 @@ import {
   listAdminUsers,
   listRoleCatalog,
   updateAdminUserRole,
+  updateAdminUserRestriction,
   updateRolePermissions,
   type AdminUser,
   type RoleCatalogItem,
 } from "@/lib/crox-admin";
-import { can, type CroxPlatformRole } from "@/lib/crox-permissions";
+import {
+  can,
+  type CroxAccountStatus,
+  type CroxPlatformRole,
+} from "@/lib/crox-permissions";
 import { cn } from "@/lib/utils";
 
 const roleLabels = {
@@ -35,6 +40,27 @@ const roleTone = {
   moderator: "bg-brand/10 text-brand ring-brand/20",
   admin: "bg-amber-500/10 text-amber-700 ring-amber-500/20 dark:text-amber-300",
 } satisfies Record<CroxPlatformRole, string>;
+
+const accountStatusLabels = {
+  active: "Active",
+  suspended: "Suspended",
+  banned: "Banned",
+} satisfies Record<CroxAccountStatus, string>;
+
+const accountStatusTone = {
+  active: "bg-brand/10 text-brand ring-brand/20",
+  suspended: "bg-amber-500/10 text-amber-700 ring-amber-500/20 dark:text-amber-300",
+  banned: "bg-destructive/10 text-destructive ring-destructive/20",
+} satisfies Record<CroxAccountStatus, string>;
+
+type RestrictionDraft = {
+  user: AdminUser;
+  accountStatus: CroxAccountStatus;
+  duration: "24h" | "7d" | "30d" | "custom";
+  suspendedUntil: string;
+  reason: string;
+  internalNote: string;
+};
 
 const permissionLabels: Record<string, string> = {
   "admin:manage_roles": "Manage roles",
@@ -67,6 +93,9 @@ export default function AdminPage() {
   const [roleFilter, setRoleFilter] = useState<"all" | CroxPlatformRole>("all");
   const [savingPermissionRole, setSavingPermissionRole] =
     useState<CroxPlatformRole | null>(null);
+  const [restrictionDraft, setRestrictionDraft] =
+    useState<RestrictionDraft | null>(null);
+  const [isSavingRestriction, setIsSavingRestriction] = useState(false);
   const [permissionDrafts, setPermissionDrafts] = useState<
     Record<CroxPlatformRole, string[]>
   >({
@@ -238,6 +267,86 @@ export default function AdminPage() {
       );
     } finally {
       setSavingPermissionRole(null);
+    }
+  }
+
+  function openRestrictionDialog(
+    adminUser: AdminUser,
+    accountStatus: CroxAccountStatus,
+  ) {
+    setErrorMessage(null);
+    setStatusMessage(null);
+    setRestrictionDraft({
+      user: adminUser,
+      accountStatus,
+      duration: accountStatus === "suspended" ? "7d" : "24h",
+      suspendedUntil:
+        accountStatus === "suspended" ? toDatetimeLocalValue(addDays(7)) : "",
+      reason: "",
+      internalNote: "",
+    });
+  }
+
+  async function saveUserRestriction() {
+    if (!restrictionDraft) return;
+
+    const reason = restrictionDraft.reason.trim();
+    if (reason.length < 5) {
+      setErrorMessage("Add a clear reason before changing account status.");
+      return;
+    }
+
+    const suspendedUntil =
+      restrictionDraft.accountStatus === "suspended"
+        ? restrictionDraft.duration === "custom"
+          ? restrictionDraft.suspendedUntil
+          : toDatetimeLocalValue(durationToDate(restrictionDraft.duration))
+        : null;
+
+    if (restrictionDraft.accountStatus === "suspended" && !suspendedUntil) {
+      setErrorMessage("Choose when the suspension should end.");
+      return;
+    }
+
+    setIsSavingRestriction(true);
+    setActionUserId(restrictionDraft.user.id);
+    setErrorMessage(null);
+    setStatusMessage(null);
+
+    try {
+      const updatedUser = await updateAdminUserRestriction(
+        restrictionDraft.user.id,
+        {
+          account_status: restrictionDraft.accountStatus,
+          reason,
+          suspended_until: suspendedUntil
+            ? new Date(suspendedUntil).toISOString()
+            : null,
+          internal_note: restrictionDraft.internalNote.trim() || null,
+        },
+        getToken,
+      );
+      setUserPage((current) => ({
+        ...current,
+        items: current.items.map((item) =>
+          item.id === updatedUser.id ? updatedUser : item,
+        ),
+      }));
+      setRestrictionDraft(null);
+      setStatusMessage(
+        `${displayUserName(updatedUser)} is now ${
+          accountStatusLabels[updatedUser.account_status]
+        }.`,
+      );
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : "Account restriction could not be updated.",
+      );
+    } finally {
+      setIsSavingRestriction(false);
+      setActionUserId(null);
     }
   }
 
@@ -417,24 +526,25 @@ export default function AdminPage() {
               </div>
 
               <div className="overflow-x-auto">
-                <table className="min-w-[860px] table-fixed text-left text-sm">
+                <table className="min-w-[1080px] table-fixed text-left text-sm">
                   <thead className="border-b border-border/25 bg-muted/20 text-[11px] font-bold uppercase tracking-[0.12em] text-muted-foreground dark:border-white/8">
                     <tr>
-                      <th className="w-[27%] px-4 py-3">User</th>
-                      <th className="w-[25%] px-3 py-3">Email</th>
-                      <th className="w-[15%] px-3 py-3">Role</th>
-                      <th className="w-[15%] px-3 py-3">Onboarding</th>
-                      <th className="w-[10%] px-3 py-3">Joined</th>
-                      <th className="w-[8%] px-3 py-3 text-right">Status</th>
+                      <th className="w-[23%] px-4 py-3">User</th>
+                      <th className="w-[21%] px-3 py-3">Email</th>
+                      <th className="w-[14%] px-3 py-3">Role</th>
+                      <th className="w-[12%] px-3 py-3">Account</th>
+                      <th className="w-[12%] px-3 py-3">Onboarding</th>
+                      <th className="w-[8%] px-3 py-3">Joined</th>
+                      <th className="w-[10%] px-3 py-3 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/20 dark:divide-white/8">
-                    {isLoadingAdminData ? <TableBodySkeleton columns={6} rows={6} /> : null}
+                    {isLoadingAdminData ? <TableBodySkeleton columns={7} rows={6} /> : null}
 
                     {!isLoadingAdminData && users.length === 0 ? (
                       <tr>
                         <td
-                          colSpan={6}
+                          colSpan={7}
                           className="px-4 py-8 text-center text-sm font-medium text-muted-foreground"
                         >
                           No users found.
@@ -493,6 +603,16 @@ export default function AdminPage() {
                             </select>
                           </td>
                           <td className="px-3 py-3">
+                            <div className="flex flex-col items-start gap-1">
+                              <AccountStatusBadge user={adminUser} />
+                              {adminUser.restriction_reason ? (
+                                <span className="line-clamp-2 text-[11px] leading-4 text-muted-foreground">
+                                  {adminUser.restriction_reason}
+                                </span>
+                              ) : null}
+                            </div>
+                          </td>
+                          <td className="px-3 py-3">
                             <span
                               className={cn(
                                 "inline-flex rounded-full px-2 py-1 text-[11px] font-bold",
@@ -508,9 +628,49 @@ export default function AdminPage() {
                             {formatDate(adminUser.created_at)}
                           </td>
                           <td className="px-3 py-3 text-right">
-                            <span className="rounded-full bg-brand/10 px-2 py-1 text-[11px] font-bold text-brand">
-                              Active
-                            </span>
+                            <div className="flex justify-end gap-1.5">
+                              {adminUser.account_status === "active" ? (
+                                <>
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="secondary"
+                                    disabled={isSelf || actionUserId === adminUser.id}
+                                    onClick={() =>
+                                      openRestrictionDialog(adminUser, "suspended")
+                                    }
+                                    className="h-8 cursor-pointer px-2 text-xs disabled:cursor-not-allowed"
+                                  >
+                                    Suspend
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="secondary"
+                                    disabled={isSelf || actionUserId === adminUser.id}
+                                    onClick={() =>
+                                      openRestrictionDialog(adminUser, "banned")
+                                    }
+                                    className="h-8 cursor-pointer px-2 text-xs text-destructive disabled:cursor-not-allowed"
+                                  >
+                                    Ban
+                                  </Button>
+                                </>
+                              ) : (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="secondary"
+                                  disabled={isSelf || actionUserId === adminUser.id}
+                                  onClick={() =>
+                                    openRestrictionDialog(adminUser, "active")
+                                  }
+                                  className="h-8 cursor-pointer px-2 text-xs disabled:cursor-not-allowed"
+                                >
+                                  Restore
+                                </Button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       );
@@ -596,6 +756,18 @@ export default function AdminPage() {
                   </div>
                 </div>
               </div>
+            ) : null}
+
+            {restrictionDraft ? (
+              <UserRestrictionDialog
+                draft={restrictionDraft}
+                isSaving={isSavingRestriction}
+                onChange={setRestrictionDraft}
+                onClose={() => {
+                  if (!isSavingRestriction) setRestrictionDraft(null);
+                }}
+                onSubmit={() => void saveUserRestriction()}
+              />
             ) : null}
           </>
         ) : null}
@@ -768,6 +940,217 @@ function RoleBadge({ role }: { role: CroxPlatformRole }) {
   );
 }
 
+function AccountStatusBadge({ user }: { user: AdminUser }) {
+  const label =
+    user.account_status === "suspended" && user.suspended_until
+      ? `Suspended until ${formatDateTime(user.suspended_until)}`
+      : accountStatusLabels[user.account_status];
+
+  return (
+    <span
+      className={cn(
+        "inline-flex rounded-full px-2 py-1 text-[11px] font-bold ring-1",
+        accountStatusTone[user.account_status],
+      )}
+    >
+      {label}
+    </span>
+  );
+}
+
+function UserRestrictionDialog({
+  draft,
+  isSaving,
+  onChange,
+  onClose,
+  onSubmit,
+}: {
+  draft: RestrictionDraft;
+  isSaving: boolean;
+  onChange: (draft: RestrictionDraft) => void;
+  onClose: () => void;
+  onSubmit: () => void;
+}) {
+  const isSuspension = draft.accountStatus === "suspended";
+  const isRestore = draft.accountStatus === "active";
+  const title = isRestore
+    ? "Restore account"
+    : draft.accountStatus === "banned"
+      ? "Ban account"
+      : "Suspend account";
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-background/78 p-4 backdrop-blur-xl"
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+    >
+      <div className="w-full max-w-xl overflow-hidden rounded-xl bg-background ring-1 ring-border/30 dark:ring-white/10">
+        <div className="flex items-start justify-between gap-4 border-b border-border/25 px-5 py-4 dark:border-white/8">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-[0.18em] text-brand">
+              Account restriction
+            </p>
+            <h2 className="mt-1 text-lg font-bold">{title}</h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {displayUserName(draft.user)} · {draft.user.email ?? "No email"}
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={isSaving}
+            onClick={onClose}
+            className="inline-flex size-9 cursor-pointer items-center justify-center rounded-lg text-muted-foreground ring-1 ring-border/25 transition hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+            aria-label="Close restriction dialog"
+          >
+            <Icon icon="material-symbols:close-rounded" className="size-5" />
+          </button>
+        </div>
+
+        <div className="space-y-4 px-5 py-4">
+          <div className="grid gap-2">
+            <label className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              Action
+            </label>
+            <select
+              value={draft.accountStatus}
+              disabled={isSaving}
+              onChange={(event) => {
+                const accountStatus = event.target.value as CroxAccountStatus;
+                onChange({
+                  ...draft,
+                  accountStatus,
+                  duration: accountStatus === "suspended" ? "7d" : "24h",
+                  suspendedUntil:
+                    accountStatus === "suspended"
+                      ? toDatetimeLocalValue(addDays(7))
+                      : "",
+                });
+              }}
+              className="h-10 w-full cursor-pointer rounded-lg bg-background px-3 text-sm font-bold outline-none ring-1 ring-border/30 transition focus:ring-brand disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <option value="suspended">Suspend temporarily</option>
+              <option value="banned">Ban from posting</option>
+              <option value="active">Restore account</option>
+            </select>
+          </div>
+
+          {isSuspension ? (
+            <div className="grid gap-2 sm:grid-cols-[10rem_1fr]">
+              <label>
+                <span className="block text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                  Duration
+                </span>
+                <select
+                  value={draft.duration}
+                  disabled={isSaving}
+                  onChange={(event) => {
+                    const duration = event.target.value as RestrictionDraft["duration"];
+                    onChange({
+                      ...draft,
+                      duration,
+                      suspendedUntil:
+                        duration === "custom"
+                          ? draft.suspendedUntil
+                          : toDatetimeLocalValue(durationToDate(duration)),
+                    });
+                  }}
+                  className="mt-2 h-10 w-full cursor-pointer rounded-lg bg-background px-3 text-sm font-bold outline-none ring-1 ring-border/30 transition focus:ring-brand disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <option value="24h">24 hours</option>
+                  <option value="7d">7 days</option>
+                  <option value="30d">30 days</option>
+                  <option value="custom">Custom</option>
+                </select>
+              </label>
+              <label>
+                <span className="block text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                  Ends at
+                </span>
+                <input
+                  type="datetime-local"
+                  value={draft.suspendedUntil}
+                  disabled={isSaving || draft.duration !== "custom"}
+                  onChange={(event) =>
+                    onChange({ ...draft, suspendedUntil: event.target.value })
+                  }
+                  className="mt-2 h-10 w-full rounded-lg bg-background px-3 text-sm outline-none ring-1 ring-border/30 transition focus:ring-brand disabled:opacity-60"
+                />
+              </label>
+            </div>
+          ) : null}
+
+          <label className="block">
+            <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              {isRestore ? "Restore reason" : "User-visible reason"}
+            </span>
+            <textarea
+              value={draft.reason}
+              disabled={isSaving}
+              onChange={(event) =>
+                onChange({ ...draft, reason: event.target.value })
+              }
+              rows={4}
+              placeholder={
+                isRestore
+                  ? "Example: Appeal reviewed and account restored."
+                  : "Example: Repeated abusive comments after warning."
+              }
+              className="mt-2 w-full resize-none rounded-lg bg-background px-3 py-2 text-sm leading-6 outline-none ring-1 ring-border/30 transition placeholder:text-muted-foreground/70 focus:ring-brand disabled:opacity-60"
+            />
+          </label>
+
+          {!isRestore ? (
+            <label className="block">
+              <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                Internal note
+              </span>
+              <textarea
+                value={draft.internalNote}
+                disabled={isSaving}
+                onChange={(event) =>
+                  onChange({ ...draft, internalNote: event.target.value })
+                }
+                rows={3}
+                placeholder="Optional moderator-only context."
+                className="mt-2 w-full resize-none rounded-lg bg-background px-3 py-2 text-sm leading-6 outline-none ring-1 ring-border/30 transition placeholder:text-muted-foreground/70 focus:ring-brand disabled:opacity-60"
+              />
+            </label>
+          ) : null}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border/25 px-5 py-4 dark:border-white/8">
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={isSaving}
+            onClick={onClose}
+            className="cursor-pointer disabled:cursor-not-allowed"
+          >
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            disabled={isSaving || draft.reason.trim().length < 5}
+            onClick={onSubmit}
+            className="cursor-pointer disabled:cursor-not-allowed"
+          >
+            {isSaving ? (
+              <Icon
+                icon="material-symbols:progress-activity"
+                className="size-4 animate-spin"
+                aria-hidden="true"
+              />
+            ) : null}
+            {isRestore ? "Restore" : "Apply"}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function StatusPanel({ icon, title }: { icon: string; title: string }) {
   return (
     <div className="flex items-center gap-3 rounded-xl bg-muted/20 p-4 text-sm font-semibold text-muted-foreground ring-1 ring-border/20 dark:ring-white/8">
@@ -797,6 +1180,37 @@ function formatDate(value: string) {
     month: "short",
     year: "numeric",
   }).format(new Date(value));
+}
+
+function formatDateTime(value: string) {
+  return new Intl.DateTimeFormat("en-IN", {
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    month: "short",
+    year: "numeric",
+  }).format(new Date(value));
+}
+
+function addDays(days: number) {
+  const date = new Date();
+  date.setDate(date.getDate() + days);
+  return date;
+}
+
+function durationToDate(duration: RestrictionDraft["duration"]) {
+  if (duration === "24h") {
+    const date = new Date();
+    date.setHours(date.getHours() + 24);
+    return date;
+  }
+  if (duration === "30d") return addDays(30);
+  return addDays(7);
+}
+
+function toDatetimeLocalValue(date: Date) {
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
+  return local.toISOString().slice(0, 16);
 }
 
 function roleCatalogToDrafts(roleCatalog: RoleCatalogItem[]) {

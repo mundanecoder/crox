@@ -1,5 +1,6 @@
 export type CroxPlatformRole = "normal_user" | "moderator" | "admin";
 export type CroxProfileVisibility = "public" | "private";
+export type CroxAccountStatus = "active" | "suspended" | "banned";
 
 export type CroxPermission =
   | "issue:view"
@@ -37,6 +38,10 @@ export type CroxUser = {
   show_help_note_on_profile: boolean;
   onboarding_completed_at: string | null;
   article_19_comment_acknowledged_at: string | null;
+  account_status: CroxAccountStatus;
+  suspended_until: string | null;
+  restriction_reason: string | null;
+  restricted_at: string | null;
   platform_role: CroxPlatformRole;
   permissions?: CroxPermission[];
   follower_count: number;
@@ -73,8 +78,19 @@ const rolePermissions: Record<CroxPlatformRole, CroxPermission[]> = {
 
 export function can(user: CroxUser | null, permission: CroxPermission) {
   if (!user) return false;
+  if (isCroxAccountRestricted(user)) return false;
   if (user.permissions) {
     return user.permissions.includes(permission);
   }
   return rolePermissions[user.platform_role].includes(permission);
+}
+
+export function isCroxAccountRestricted(
+  user: Pick<CroxUser, "account_status" | "suspended_until"> | null,
+) {
+  if (!user) return false;
+  if (user.account_status === "banned") return true;
+  if (user.account_status !== "suspended") return false;
+  if (!user.suspended_until) return true;
+  return new Date(user.suspended_until).getTime() > Date.now();
 }

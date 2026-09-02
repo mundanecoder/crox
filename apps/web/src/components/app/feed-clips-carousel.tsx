@@ -2,9 +2,9 @@
 
 import { Icon } from "@iconify/react";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
-import type { WheelEvent } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
+import { VideoUpdateReportButton } from "@/components/app/video-update-report-button";
 import type { IssueVideoUpdate } from "@/lib/crox-video-updates";
 
 export function FeedClipsCarousel({
@@ -19,9 +19,8 @@ export function FeedClipsCarousel({
     const scroller = scrollerRef.current;
     if (!scroller) return;
 
-    const cardWidth = 172;
     scroller.scrollBy({
-      left: direction === "next" ? cardWidth * 2 : -cardWidth * 2,
+      left: direction === "next" ? 344 : -344,
       behavior: "smooth",
     });
   }
@@ -41,7 +40,7 @@ export function FeedClipsCarousel({
           <button
             type="button"
             onClick={() => scrollByCard("previous")}
-            className="inline-flex size-7 items-center justify-center rounded-full bg-muted/25 text-muted-foreground ring-1 ring-border/25 transition hover:bg-muted/40 hover:text-foreground dark:ring-white/10"
+            className="inline-flex size-7 cursor-pointer items-center justify-center rounded-full bg-muted/25 text-muted-foreground ring-1 ring-border/25 transition hover:bg-muted/40 hover:text-foreground dark:ring-white/10"
             aria-label="Previous clips"
           >
             <Icon
@@ -53,7 +52,7 @@ export function FeedClipsCarousel({
           <button
             type="button"
             onClick={() => scrollByCard("next")}
-            className="inline-flex size-7 items-center justify-center rounded-full bg-muted/25 text-muted-foreground ring-1 ring-border/25 transition hover:bg-muted/40 hover:text-foreground dark:ring-white/10"
+            className="inline-flex size-7 cursor-pointer items-center justify-center rounded-full bg-muted/25 text-muted-foreground ring-1 ring-border/25 transition hover:bg-muted/40 hover:text-foreground dark:ring-white/10"
             aria-label="Next clips"
           >
             <Icon
@@ -82,7 +81,7 @@ export function FeedClipsCarousel({
         >
           {videoUpdates.map((update, index) => (
             <article
-              key={`video-reel-${update.id}`}
+              key={`video-clip-${update.id}`}
               className="group w-40 shrink-0 snap-start overflow-hidden rounded-2xl bg-black shadow-lg shadow-black/15 ring-1 ring-white/10 transition hover:-translate-y-0.5 hover:ring-brand/35"
             >
               <div className="relative aspect-[9/16] bg-muted/30">
@@ -108,19 +107,21 @@ export function FeedClipsCarousel({
                 </button>
 
                 <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black via-black/25 to-black/10" />
-
                 <div className="pointer-events-none absolute left-2.5 top-2.5 rounded-full bg-black/45 px-2 py-1 text-[9px] font-black uppercase tracking-[0.12em] text-white backdrop-blur">
                   {update.issue_topic}
                 </div>
-
-                <span className="pointer-events-none absolute right-2.5 top-2.5 flex size-8 items-center justify-center rounded-full bg-white/18 text-white shadow-lg shadow-black/20 backdrop-blur transition group-hover:bg-brand">
+                <button
+                  type="button"
+                  onClick={() => setSelectedClipIndex(index)}
+                  className="absolute right-2.5 top-2.5 flex size-8 cursor-pointer items-center justify-center rounded-full bg-white/18 text-white shadow-lg shadow-black/20 backdrop-blur transition hover:bg-brand"
+                  aria-label={`Play clip ${update.title}`}
+                >
                   <Icon
                     icon="material-symbols:play-arrow-rounded"
                     className="size-5"
                     aria-hidden="true"
                   />
-                </span>
-
+                </button>
                 <div className="pointer-events-none absolute inset-x-0 bottom-0 p-3 text-white">
                   <h2 className="line-clamp-2 text-sm font-black leading-4">
                     {update.title}
@@ -168,10 +169,22 @@ function FeedClipViewerModal({
   onClose: () => void;
 }) {
   const [activeIndex, setActiveIndex] = useState(initialIndex);
-  const wheelLockRef = useRef(0);
-  const activeClip = clips[activeIndex];
+  const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const clipRefs = useRef<Array<HTMLElement | null>>([]);
   const canGoPrevious = activeIndex > 0;
   const canGoNext = activeIndex < clips.length - 1;
+
+  const goToClip = useCallback(
+    (index: number) => {
+      const nextIndex = Math.max(0, Math.min(index, clips.length - 1));
+      setActiveIndex(nextIndex);
+      clipRefs.current[nextIndex]?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    },
+    [clips.length],
+  );
 
   useEffect(() => {
     const previousOverflow = document.body.style.overflow;
@@ -182,6 +195,17 @@ function FeedClipViewerModal({
   }, []);
 
   useEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      clipRefs.current[initialIndex]?.scrollIntoView({
+        behavior: "auto",
+        block: "start",
+      });
+    });
+
+    return () => window.cancelAnimationFrame(frame);
+  }, [initialIndex]);
+
+  useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
         onClose();
@@ -189,45 +213,45 @@ function FeedClipViewerModal({
       }
 
       if (event.key === "ArrowDown") {
-        setActiveIndex((current) => Math.min(current + 1, clips.length - 1));
+        goToClip(activeIndex + 1);
       }
 
       if (event.key === "ArrowUp") {
-        setActiveIndex((current) => Math.max(current - 1, 0));
+        goToClip(activeIndex - 1);
       }
     }
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [clips.length, onClose]);
+  }, [activeIndex, goToClip, onClose]);
 
-  function handleWheel(event: WheelEvent<HTMLDivElement>) {
-    const now = Date.now();
-    if (now - wheelLockRef.current < 420 || Math.abs(event.deltaY) < 28) return;
+  function handleScroll() {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
 
-    wheelLockRef.current = now;
-    setActiveIndex((current) =>
-      event.deltaY > 0
-        ? Math.min(current + 1, clips.length - 1)
-        : Math.max(current - 1, 0),
+    const nextIndex = Math.max(
+      0,
+      Math.min(
+        clips.length - 1,
+        Math.round(scroller.scrollTop / Math.max(scroller.clientHeight, 1)),
+      ),
     );
+
+    setActiveIndex((current) => (current === nextIndex ? current : nextIndex));
   }
 
-  async function shareClip() {
-    const url = `${window.location.origin}/issues/${activeClip.issue_slug}#clips`;
+  async function shareClip(clip: IssueVideoUpdate) {
+    const url = `${window.location.origin}/issues/${clip.issue_slug}#clips`;
     if (navigator.share) {
-      await navigator.share({ title: activeClip.title, url });
+      await navigator.share({ title: clip.title, url });
       return;
     }
     await navigator.clipboard.writeText(url);
   }
 
-  if (!activeClip) return null;
-
   return (
     <div
-      className="fixed inset-0 z-[1200] bg-black/90 text-white backdrop-blur-xl"
-      onWheel={handleWheel}
+      className="fixed inset-0 z-[1200] bg-black/95 text-white backdrop-blur-xl"
       role="dialog"
       aria-modal="true"
       aria-label="Clip viewer"
@@ -235,123 +259,118 @@ function FeedClipViewerModal({
       <button
         type="button"
         onClick={onClose}
-        className="absolute right-4 top-4 z-20 inline-flex size-10 items-center justify-center rounded-full bg-white/10 text-white ring-1 ring-white/15 transition hover:bg-white/18"
+        className="absolute right-4 top-4 z-30 inline-flex size-10 cursor-pointer items-center justify-center rounded-full bg-white/10 text-white ring-1 ring-white/15 transition hover:bg-white/18"
         aria-label="Close clip viewer"
       >
         <Icon icon="material-symbols:close-rounded" className="size-5" aria-hidden="true" />
       </button>
 
-      <div className="flex h-full items-center justify-center gap-5 px-4 py-8 sm:px-6">
-        <div className="hidden flex-col gap-2 md:flex">
-          <button
-            type="button"
-            onClick={() => setActiveIndex((current) => Math.max(current - 1, 0))}
-            disabled={!canGoPrevious}
-            className="inline-flex size-10 items-center justify-center rounded-full bg-white/10 text-white ring-1 ring-white/15 transition hover:bg-white/18 disabled:cursor-not-allowed disabled:opacity-35"
-            aria-label="Previous clip"
+      <div
+        ref={scrollerRef}
+        onScroll={handleScroll}
+        className="h-full snap-y snap-mandatory overflow-y-auto overscroll-contain [scrollbar-width:none]"
+      >
+        {clips.map((clip, index) => (
+          <section
+            key={`clip-viewer-${clip.id}`}
+            ref={(node) => {
+              clipRefs.current[index] = node;
+            }}
+            className="flex h-[100svh] snap-start items-center justify-center px-0 py-0 sm:px-6 sm:py-8"
           >
-            <Icon
-              icon="material-symbols:keyboard-arrow-up-rounded"
-              className="size-6"
-              aria-hidden="true"
-            />
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveIndex((current) => Math.min(current + 1, clips.length - 1))}
-            disabled={!canGoNext}
-            className="inline-flex size-10 items-center justify-center rounded-full bg-white/10 text-white ring-1 ring-white/15 transition hover:bg-white/18 disabled:cursor-not-allowed disabled:opacity-35"
-            aria-label="Next clip"
-          >
-            <Icon
-              icon="material-symbols:keyboard-arrow-down-rounded"
-              className="size-6"
-              aria-hidden="true"
-            />
-          </button>
-        </div>
+            <div className="relative h-full w-full max-w-none sm:h-[min(88svh,48rem)] sm:max-w-[min(86vw,28rem)]">
+              <div className="relative h-full w-full overflow-hidden bg-black shadow-2xl shadow-black ring-1 ring-white/12 sm:rounded-[1.35rem]">
+                {clip.video_url ? (
+                  <video
+                    src={clip.video_url}
+                    controls
+                    autoPlay={index === activeIndex}
+                    muted
+                    playsInline
+                    preload="metadata"
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <div className="flex h-full items-center justify-center px-6 text-center text-sm font-semibold text-white/70">
+                    Video unavailable
+                  </div>
+                )}
 
-        <div className="relative flex h-[min(86vh,46rem)] w-full max-w-[min(86vw,26rem)] items-center justify-center">
-          <div className="relative h-full w-full overflow-hidden rounded-[1.35rem] bg-black shadow-2xl shadow-black ring-1 ring-white/12">
-            {activeClip.video_url ? (
-              <video
-                key={activeClip.id}
-                src={activeClip.video_url}
-                controls
-                autoPlay
-                muted
-                playsInline
-                preload="metadata"
-                className="h-full w-full object-cover"
-              />
-            ) : (
-              <div className="flex h-full items-center justify-center px-6 text-center text-sm font-semibold text-white/70">
-                Video unavailable
+                <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black via-black/55 to-transparent px-4 pb-[calc(env(safe-area-inset-bottom)+2.75rem)] pt-28 sm:pb-5">
+                  <p className="text-[10px] font-black uppercase tracking-[0.16em] text-brand">
+                    {clip.issue_topic}
+                  </p>
+                  <h2 className="mt-2 font-serif text-2xl font-semibold leading-7">
+                    {clip.title}
+                  </h2>
+                  <p className="mt-1 line-clamp-2 text-sm font-medium text-white/72">
+                    {clip.caption}
+                  </p>
+                  <Link
+                    href={`/issues/${clip.issue_slug}`}
+                    className="pointer-events-auto mt-3 inline-flex h-10 items-center gap-2 rounded-full bg-brand px-4 text-sm font-black text-primary-foreground transition hover:bg-brand/90"
+                  >
+                    <Icon
+                      icon="material-symbols:forum-rounded"
+                      className="size-4"
+                      aria-hidden="true"
+                    />
+                    Open room
+                  </Link>
+                </div>
+
+                <div className="absolute bottom-[calc(env(safe-area-inset-bottom)+13.75rem)] left-4 z-20 flex items-center gap-2 sm:bottom-40">
+                  <ClipViewerAction icon="material-symbols:favorite-outline-rounded" label="Like" />
+                  <Link
+                    href={`/issues/${clip.issue_slug}#discussion`}
+                    className="inline-flex size-11 cursor-pointer items-center justify-center rounded-full bg-black/45 text-white shadow-lg shadow-black/20 ring-1 ring-white/12 backdrop-blur-md transition hover:bg-brand"
+                    title="Comment"
+                    aria-label="Open comments"
+                  >
+                    <Icon
+                      icon="material-symbols:chat-bubble-outline-rounded"
+                      className="size-5"
+                      aria-hidden="true"
+                    />
+                  </Link>
+                  <ClipViewerAction
+                    icon="material-symbols:ios-share-rounded"
+                    label="Share"
+                    onClick={() => void shareClip(clip)}
+                  />
+                  <div className="flex size-11 items-center justify-center">
+                    <VideoUpdateReportButton videoUpdateId={clip.id} compact />
+                  </div>
+                </div>
               </div>
-            )}
-
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black via-black/45 to-transparent p-4">
-              <p className="text-[10px] font-black uppercase tracking-[0.16em] text-brand">
-                {activeClip.issue_topic}
-              </p>
-              <h2 className="mt-2 font-serif text-xl font-semibold leading-6">
-                {activeClip.title}
-              </h2>
-              <p className="mt-1 line-clamp-2 text-sm font-medium text-white/72">
-                {activeClip.caption}
-              </p>
-              <Link
-                href={`/issues/${activeClip.issue_slug}`}
-                className="pointer-events-auto mt-3 inline-flex h-8 items-center gap-1.5 rounded-full bg-brand px-3 text-xs font-black text-primary-foreground transition hover:bg-brand/90"
-              >
-                <Icon
-                  icon="material-symbols:forum-rounded"
-                  className="size-3.5"
-                  aria-hidden="true"
-                />
-                Open room
-              </Link>
             </div>
-          </div>
-        </div>
+          </section>
+        ))}
+      </div>
 
-        <div className="flex flex-col items-center gap-3">
-          <ClipViewerAction icon="material-symbols:favorite-outline-rounded" label="Like" />
-          <Link
-            href={`/issues/${activeClip.issue_slug}#discussion`}
-            className="flex flex-col items-center gap-1 text-[11px] font-bold text-white/82 transition hover:text-white"
-            title="Comment"
-          >
-            <span className="inline-flex size-11 items-center justify-center rounded-full bg-white/10 ring-1 ring-white/15">
-              <Icon icon="material-symbols:chat-bubble-outline-rounded" className="size-5" aria-hidden="true" />
-            </span>
-            Comment
-          </Link>
-          <ClipViewerAction
-            icon="material-symbols:ios-share-rounded"
-            label="Share"
-            onClick={() => void shareClip()}
-          />
-          <ClipViewerAction icon="material-symbols:flag-outline-rounded" label="Report" danger />
-          <Link
-            href={`/profiles/${activeClip.creator_handle ?? activeClip.creator_user_id}`}
-            className="mt-1 size-9 overflow-hidden rounded-full bg-white/10 ring-2 ring-brand/70 transition hover:ring-white"
-            title={activeClip.creator_display_name}
-          >
-            {activeClip.creator_avatar_url ? (
-              // eslint-disable-next-line @next/next/no-img-element -- Clerk avatar URLs are remote user media.
-              <img
-                src={activeClip.creator_avatar_url}
-                alt=""
-                className="h-full w-full object-cover"
-              />
-            ) : (
-              <span className="flex h-full w-full items-center justify-center text-xs font-black">
-                {activeClip.creator_display_name.slice(0, 1).toUpperCase()}
-              </span>
-            )}
-          </Link>
-        </div>
+      <div className="absolute right-4 top-1/2 z-20 hidden -translate-y-1/2 flex-col gap-2 sm:flex">
+        <button
+          type="button"
+          onClick={() => goToClip(activeIndex - 1)}
+          disabled={!canGoPrevious}
+          className="inline-flex size-10 cursor-pointer items-center justify-center rounded-full bg-black/45 text-white ring-1 ring-white/15 transition hover:bg-white/18 disabled:cursor-not-allowed disabled:opacity-35"
+          aria-label="Previous clip"
+        >
+          <Icon icon="material-symbols:keyboard-arrow-up-rounded" className="size-6" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          onClick={() => goToClip(activeIndex + 1)}
+          disabled={!canGoNext}
+          className="inline-flex size-10 cursor-pointer items-center justify-center rounded-full bg-black/45 text-white ring-1 ring-white/15 transition hover:bg-white/18 disabled:cursor-not-allowed disabled:opacity-35"
+          aria-label="Next clip"
+        >
+          <Icon icon="material-symbols:keyboard-arrow-down-rounded" className="size-6" aria-hidden="true" />
+        </button>
+      </div>
+
+      <div className="pointer-events-none absolute bottom-[calc(env(safe-area-inset-bottom)+1rem)] right-4 z-20 rounded-full bg-black/45 px-3 py-1 text-[11px] font-bold text-white/70 ring-1 ring-white/10 backdrop-blur">
+        {activeIndex + 1} / {clips.length}
       </div>
     </div>
   );
@@ -361,28 +380,20 @@ function ClipViewerAction({
   icon,
   label,
   onClick,
-  danger = false,
 }: {
   icon: string;
   label: string;
   onClick?: () => void;
-  danger?: boolean;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className={
-        danger
-          ? "flex flex-col items-center gap-1 text-[11px] font-bold text-red-300 transition hover:text-red-200"
-          : "flex flex-col items-center gap-1 text-[11px] font-bold text-white/82 transition hover:text-white"
-      }
+      className="inline-flex size-11 cursor-pointer items-center justify-center rounded-full bg-black/45 text-white shadow-lg shadow-black/20 ring-1 ring-white/12 backdrop-blur-md transition hover:bg-brand"
       title={label}
+      aria-label={label}
     >
-      <span className="inline-flex size-11 items-center justify-center rounded-full bg-white/10 ring-1 ring-white/15">
-        <Icon icon={icon} className="size-5" aria-hidden="true" />
-      </span>
-      {label}
+      <Icon icon={icon} className="size-5" aria-hidden="true" />
     </button>
   );
 }

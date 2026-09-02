@@ -14,6 +14,9 @@ class NotificationType(StrEnum):
     ISSUE_REQUEST_REJECTED = "issue_request_rejected"
     PROFILE_FOLLOWED = "profile_followed"
     PROFILE_CONTACT_REQUESTED = "profile_contact_requested"
+    USER_SUSPENDED = "user_suspended"
+    USER_BANNED = "user_banned"
+    USER_RESTORED = "user_restored"
 
 
 class Notification(Base):

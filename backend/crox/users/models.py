@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from uuid import uuid4
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, JSON, String, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, ForeignKey, JSON, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from crox.core.database import Base
@@ -23,6 +23,12 @@ class ProfileContactRequestStatus(StrEnum):
     PENDING = "pending"
     ACCEPTED = "accepted"
     DECLINED = "declined"
+
+
+class AccountStatus(StrEnum):
+    ACTIVE = "active"
+    SUSPENDED = "suspended"
+    BANNED = "banned"
 
 
 class User(Base):
@@ -65,6 +71,20 @@ class User(Base):
     )
     platform_role: Mapped[PlatformRole] = mapped_column(
         String, default=PlatformRole.NORMAL_USER.value
+    )
+    account_status: Mapped[AccountStatus] = mapped_column(
+        String(40), default=AccountStatus.ACTIVE.value, index=True
+    )
+    suspended_until: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    restriction_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    restriction_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    restricted_by_user_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("users.id"), nullable=True, index=True
+    )
+    restricted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC)

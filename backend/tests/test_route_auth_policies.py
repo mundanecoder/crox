@@ -72,6 +72,7 @@ PERMISSION_ROUTES = frozenset(
         ("admin/router.py", "list_role_catalog"),
         ("admin/router.py", "list_users"),
         ("admin/router.py", "update_role_permissions"),
+        ("admin/router.py", "update_user_restriction"),
         ("admin/router.py", "update_user_platform_role"),
         ("issue_requests/router.py", "create_issue_request"),
         ("issue_requests/router.py", "assign_issue_request_reviewer"),
@@ -97,9 +98,21 @@ PERMISSION_ROUTES = frozenset(
     }
 )
 
-AUTH_DEPENDENCIES = frozenset({"get_current_user", "get_actor_context"})
+AUTH_DEPENDENCIES = frozenset(
+    {
+        "get_current_user",
+        "get_unrestricted_current_user",
+        "get_actor_context",
+        "get_unrestricted_actor_context",
+    }
+)
 PERMISSION_DEPENDENCIES = frozenset(
-    {"require_permission", "require_admin", "require_moderator"}
+    {
+        "require_permission",
+        "require_unrestricted_permission",
+        "require_admin",
+        "require_moderator",
+    }
 )
 
 
