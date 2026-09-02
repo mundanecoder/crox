@@ -40,7 +40,7 @@ const futureSettings = [
 
 export default function SettingsPage() {
   const { getToken } = useAuth();
-  const { user, isLoading, refresh } = useCurrentCroxUser();
+  const { user, isLoading, error: userLoadError, refresh } = useCurrentCroxUser();
   const [isThemeOpen, setIsThemeOpen] = useState(false);
   const [draftForm, setDraftForm] = useState<SettingsForm | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -61,6 +61,11 @@ export default function SettingsPage() {
     if (!user) return false;
     return JSON.stringify(form) !== JSON.stringify(settingsFromUser(user));
   }, [form, user]);
+  const saveDisabledReason = !user
+    ? "Account settings are still loading."
+    : !hasChanges
+      ? "Change a setting to save."
+      : null;
 
   function updateDraft(patch: Partial<SettingsForm>) {
     setDraftForm((current) => ({
@@ -114,6 +119,15 @@ export default function SettingsPage() {
             role="status"
           >
             {message.text}
+          </p>
+        ) : null}
+
+        {userLoadError ? (
+          <p
+            className="rounded-lg bg-destructive/10 px-3 py-2 text-sm font-semibold text-destructive ring-1 ring-destructive/20"
+            role="alert"
+          >
+            {userLoadError} Refresh after the account schema is migrated.
           </p>
         ) : null}
 
@@ -210,6 +224,16 @@ export default function SettingsPage() {
 
           <div className="divide-y divide-border/20 overflow-hidden rounded-lg bg-background/58 ring-1 ring-border/20 dark:divide-white/8 dark:ring-white/8">
             <PrivacyToggle
+              title="Show actual name"
+              detail="Controls the Clerk display name on your public profile. If hidden, your username is shown instead."
+              checked={form.show_display_name_on_profile}
+              onChange={(checked) =>
+                updateDraft({
+                  show_display_name_on_profile: checked,
+                })
+              }
+            />
+            <PrivacyToggle
               title="Show email"
               detail="Hidden unless you turn this on."
               checked={form.show_email_on_profile}
@@ -271,12 +295,16 @@ export default function SettingsPage() {
             />
           </div>
 
-          <div className="mt-4 flex flex-wrap justify-end gap-2">
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-semibold text-muted-foreground">
+              {saveDisabledReason ?? "Unsaved changes are ready."}
+            </p>
+            <div className="flex flex-wrap justify-end gap-2">
             <Button
               type="button"
               variant="secondary"
               size="sm"
-              disabled={!hasChanges || isSaving}
+              disabled={!user || !hasChanges || isSaving}
               onClick={() => setDraftForm(null)}
               className="cursor-pointer disabled:cursor-not-allowed"
             >
@@ -285,7 +313,7 @@ export default function SettingsPage() {
             <Button
               type="button"
               size="sm"
-              disabled={!hasChanges || isSaving}
+              disabled={!user || !hasChanges || isSaving}
               onClick={() => void saveSettings()}
               className="cursor-pointer bg-brand text-primary-foreground hover:bg-brand/90 disabled:cursor-not-allowed"
             >
@@ -300,6 +328,7 @@ export default function SettingsPage() {
               />
               Save changes
             </Button>
+            </div>
           </div>
         </section>
 
@@ -348,7 +377,7 @@ function PrivacyToggle({
   title: string;
 }) {
   return (
-    <label className="flex cursor-pointer items-center justify-between gap-4 px-3 py-3">
+    <label className="flex cursor-pointer items-center justify-between gap-4 px-3 py-3 transition hover:bg-muted/45">
       <span className="min-w-0">
         <span className="block text-sm font-semibold">{title}</span>
         <span className="mt-0.5 block text-xs leading-5 text-muted-foreground">
@@ -377,6 +406,7 @@ function settingsFromUser(user: CroxUser | null): SettingsForm {
   return {
     username: user?.username ?? "",
     profile_visibility: user?.profile_visibility ?? "public",
+    show_display_name_on_profile: user?.show_display_name_on_profile ?? true,
     show_email_on_profile: user?.show_email_on_profile ?? false,
     show_location_on_profile: user?.show_location_on_profile ?? true,
     show_languages_on_profile: user?.show_languages_on_profile ?? true,

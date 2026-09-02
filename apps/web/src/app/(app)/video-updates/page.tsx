@@ -15,6 +15,8 @@ import {
 
 import { UserAvatar } from "@/components/app/user-avatar";
 import { Button } from "@/components/ui/button";
+import { useCurrentCroxUser } from "@/hooks/current-crox-user-provider";
+import type { CroxUser } from "@/lib/crox-permissions";
 import { listPublicIssues, type Issue } from "@/lib/crox-issues";
 import {
   createIssueVideoUpdate,
@@ -31,6 +33,7 @@ const maxVideoSizeBytes = 200 * 1024 * 1024;
 
 export default function VideoUpdatesPage() {
   const { getToken } = useAuth();
+  const { user: croxUser } = useCurrentCroxUser();
   const router = useRouter();
   const searchParams = useSearchParams();
   const issueFromQuery = searchParams.get("issue") ?? "";
@@ -90,6 +93,11 @@ export default function VideoUpdatesPage() {
     () => issues.find((issue) => issue.slug === selectedIssueSlug) ?? null,
     [issues, selectedIssueSlug],
   );
+  const uploadRestriction = useMemo(
+    () => getVideoUploadRestriction(croxUser),
+    [croxUser],
+  );
+  const isUploadRestricted = uploadRestriction !== null;
 
   useEffect(() => {
     return () => {
@@ -158,6 +166,10 @@ export default function VideoUpdatesPage() {
 
     if (!selectedIssue) {
       setErrorMessage("Choose the issue this video update belongs to.");
+      return;
+    }
+    if (uploadRestriction) {
+      setErrorMessage(uploadRestriction.message);
       return;
     }
     if (title.trim().length < 3) {
@@ -259,6 +271,22 @@ export default function VideoUpdatesPage() {
           </div>
 
           <form onSubmit={submitVideoUpdate} className="mt-5 space-y-4">
+            {uploadRestriction ? (
+              <div className="rounded-lg border border-destructive/25 bg-destructive/10 p-3 text-sm text-destructive">
+                <div className="flex items-start gap-2">
+                  <Icon
+                    icon="material-symbols:lock-clock-rounded"
+                    className="mt-0.5 size-4 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0">
+                    <p className="font-bold">{uploadRestriction.title}</p>
+                    <p className="mt-1 leading-6">{uploadRestriction.message}</p>
+                  </div>
+                </div>
+              </div>
+            ) : null}
+
             <label className="block">
               <span className="text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">
                 Issue room
@@ -267,7 +295,7 @@ export default function VideoUpdatesPage() {
                 value={selectedIssueSlug}
                 onChange={(event) => setSelectedIssueSlug(event.target.value)}
                 className="mt-2 h-11 w-full cursor-pointer rounded-lg bg-background px-3 text-sm font-semibold outline-none ring-1 ring-border/30 transition focus:ring-brand"
-                disabled={isSubmitting || issues.length === 0}
+                disabled={isSubmitting || isUploadRestricted || issues.length === 0}
               >
                 {issues.length === 0 ? <option>No approved issues found</option> : null}
                 {issues.map((issue) => (
@@ -296,7 +324,7 @@ export default function VideoUpdatesPage() {
                 onChange={(event) => setTitle(event.target.value)}
                 placeholder="What changed on the ground?"
                 className="mt-2 h-11 w-full rounded-lg bg-background px-3 text-sm font-semibold outline-none ring-1 ring-border/30 transition placeholder:text-muted-foreground/70 focus:ring-brand"
-                disabled={isSubmitting}
+                disabled={isSubmitting || isUploadRestricted}
               />
             </label>
 
@@ -309,7 +337,7 @@ export default function VideoUpdatesPage() {
                 onChange={(event) => setCaption(event.target.value)}
                 placeholder="Add context, timing, or what viewers should notice."
                 className="mt-2 min-h-24 w-full resize-y rounded-lg bg-background px-3 py-3 text-sm font-medium leading-6 outline-none ring-1 ring-border/30 transition placeholder:text-muted-foreground/70 focus:ring-brand"
-                disabled={isSubmitting}
+                disabled={isSubmitting || isUploadRestricted}
               />
             </label>
 
@@ -323,7 +351,7 @@ export default function VideoUpdatesPage() {
                 accept="video/mp4,video/webm,video/quicktime"
                 onChange={onFileChange}
                 className="mt-2 block h-11 w-full cursor-pointer rounded-lg bg-background text-xs font-semibold text-muted-foreground file:mr-3 file:h-11 file:cursor-pointer file:border-0 file:bg-brand file:px-3 file:text-xs file:font-black file:text-primary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
-                disabled={isSubmitting}
+                disabled={isSubmitting || isUploadRestricted}
               />
             </label>
 
@@ -412,7 +440,7 @@ export default function VideoUpdatesPage() {
               <Button
                 type="submit"
                 className="rounded-lg bg-brand text-primary-foreground hover:bg-brand/90"
-                disabled={isSubmitting || isLoading || issues.length === 0}
+                disabled={isSubmitting || isUploadRestricted || isLoading || issues.length === 0}
               >
                 <Icon icon="material-symbols:upload-rounded" className="size-4" aria-hidden="true" />
                 {isSubmitting ? "Submitting" : "Submit video update"}
@@ -534,11 +562,48 @@ function ContentChoice({
   );
 }
 
+function getVideoUploadRestriction(user: CroxUser | null) {
+  if (!user) return null;
+  const reason =
+    user.video_upload_restriction_reason ||
+    "A moderator needs to review recent clip reports.";
+
+  if (user.video_upload_blocked_at) {
+    return {
+      title: "Video uploads blocked",
+      message: `You cannot upload new clips right now. ${reason}`,
+    };
+  }
+
+  if (!user.video_upload_paused_until) return null;
+  const pausedUntilTime = new Date(user.video_upload_paused_until).getTime();
+  if (!Number.isFinite(pausedUntilTime) || pausedUntilTime <= Date.now()) {
+    return null;
+  }
+
+  return {
+    title: "Video uploads paused",
+    message: `You can upload clips again after ${formatDateTime(
+      user.video_upload_paused_until,
+    )}. ${reason}`,
+  };
+}
+
 function formatBytes(bytes: number) {
   if (bytes < 1024 * 1024) {
     return `${Math.max(1, Math.round(bytes / 1024))} KB`;
   }
   return `${Math.round(bytes / (1024 * 1024))} MB`;
+}
+
+function formatDateTime(value: string) {
+  return new Intl.DateTimeFormat("en-IN", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(new Date(value));
 }
 
 function formatDate(value: string) {

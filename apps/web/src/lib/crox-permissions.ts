@@ -30,6 +30,7 @@ export type CroxUser = {
   participation_intent: string | null;
   help_note: string | null;
   profile_visibility: CroxProfileVisibility;
+  show_display_name_on_profile: boolean;
   show_email_on_profile: boolean;
   show_location_on_profile: boolean;
   show_languages_on_profile: boolean;
@@ -42,6 +43,9 @@ export type CroxUser = {
   suspended_until: string | null;
   restriction_reason: string | null;
   restricted_at: string | null;
+  video_upload_paused_until: string | null;
+  video_upload_blocked_at: string | null;
+  video_upload_restriction_reason: string | null;
   platform_role: CroxPlatformRole;
   permissions?: CroxPermission[];
   follower_count: number;
@@ -93,4 +97,18 @@ export function isCroxAccountRestricted(
   if (user.account_status !== "suspended") return false;
   if (!user.suspended_until) return true;
   return new Date(user.suspended_until).getTime() > Date.now();
+}
+
+export function croxPublicDisplayName(
+  user: Pick<
+    CroxUser,
+    "display_name" | "id" | "show_display_name_on_profile" | "username"
+  > | null,
+  fallback = "Crox user",
+) {
+  if (!user) return fallback;
+  if (user.show_display_name_on_profile && user.display_name) {
+    return user.display_name;
+  }
+  return user.username ?? `user-${user.id.slice(0, 8)}`;
 }

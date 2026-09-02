@@ -1,6 +1,6 @@
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import and_, delete, desc, func, or_, select
+from sqlalchemy import and_, delete, desc, func, literal, or_, select, union_all
 from sqlalchemy.orm import Session
 
 from crox.issue_requests.models import IssueRequest
@@ -15,13 +15,16 @@ from crox.issues.models import (
     IssueChallenge,
     IssueChallengeStatus,
     IssueComment,
+    IssueCommentReport,
     IssueCommentSupport,
     IssueCommentStatus,
+    IssueContentReportStatus,
     IssueEvidenceSupport,
     IssueHelpApplication,
     IssueHelpApplicationStatus,
     IssueHelpAssignment,
     IssueHelpAssignmentStatus,
+    IssueReport,
     IssueRoomAffectedMarker,
     IssueRoomWatch,
     IssueSignal,
@@ -32,9 +35,19 @@ from crox.issues.models import (
     IssueVideoUpdateReportReason,
     IssueVideoUpdateStatus,
 )
-from crox.users.models import User
+from crox.users.models import ProfileVisibility, User
 
 IssueActivityItem = dict[str, object]
+IssueContentReportItem = dict[str, object]
+
+
+def _public_user_display_name(user: User) -> str:
+    if user.profile_visibility != ProfileVisibility.PUBLIC:
+        return "Crox user"
+    public_handle = user.username or f"user-{user.id[:8]}"
+    if user.show_display_name_on_profile and user.display_name:
+        return user.display_name
+    return public_handle
 
 
 class IssueRepository:
@@ -146,7 +159,9 @@ class IssueRepository:
                 .join(User, User.id == IssueComment.author_user_id)
                 .where(
                     IssueComment.issue_id == issue.id,
-                    IssueComment.status == IssueCommentStatus.VISIBLE,
+                    IssueComment.status.in_(
+                        [IssueCommentStatus.VISIBLE, IssueCommentStatus.DELETED]
+                    ),
                 )
                 .order_by(IssueComment.created_at)
             ).all()
@@ -184,7 +199,7 @@ class IssueRepository:
                         "event_type": "evidence_approved",
                         "label": "Evidence verified",
                         "subject": attachment.file_name,
-                        "actor_display_name": uploader.display_name or uploader.email,
+                        "actor_display_name": _public_user_display_name(uploader),
                         "occurred_at": attachment.reviewed_at or attachment.created_at,
                     }
                 )
@@ -195,7 +210,7 @@ class IssueRepository:
                     "event_type": "comment_approved",
                     "label": "Comment approved",
                     "subject": comment.body[:120],
-                    "actor_display_name": author.display_name or author.email,
+                    "actor_display_name": _public_user_display_name(author),
                     "occurred_at": comment.reviewed_at or comment.created_at,
                 }
             )
@@ -206,7 +221,7 @@ class IssueRepository:
                     "event_type": "challenge_accepted",
                     "label": "Challenge verified",
                     "subject": challenge.reason,
-                    "actor_display_name": challenger.display_name or challenger.email,
+                    "actor_display_name": _public_user_display_name(challenger),
                     "occurred_at": challenge.reviewed_at or challenge.created_at,
                 }
             )
@@ -221,7 +236,7 @@ class IssueRepository:
                     "event_type": "watch_added",
                     "label": "Room watched",
                     "subject": None,
-                    "actor_display_name": user.display_name or user.email,
+                    "actor_display_name": _public_user_display_name(user),
                     "occurred_at": watch.created_at,
                 }
             )
@@ -236,7 +251,7 @@ class IssueRepository:
                     "event_type": "affected_marked",
                     "label": "Affected person joined",
                     "subject": None,
-                    "actor_display_name": user.display_name or user.email,
+                    "actor_display_name": _public_user_display_name(user),
                     "occurred_at": marker.created_at,
                 }
             )
@@ -870,6 +885,179 @@ class IssueRepository:
         )
         return rows, total
 
+    def list_content_report_moderation_page(
+        self,
+        *,
+        limit: int,
+        offset: int,
+        status_filter: IssueContentReportStatus | None,
+        target_type: str | None,
+        report_id: str | None = None,
+    ) -> tuple[list[IssueContentReportItem], int]:
+        queries = []
+        if target_type in {None, "issue"}:
+            queries.append(
+                select(
+                    IssueReport.id.label("id"),
+                    literal("issue").label("target_type"),
+                    IssueReport.issue_id.label("target_id"),
+                    Issue.id.label("issue_id"),
+                    Issue.slug.label("issue_slug"),
+                    Issue.title.label("issue_title"),
+                    Issue.title.label("target_title"),
+                    Issue.description.label("target_excerpt"),
+                    Issue.status.label("target_status"),
+                    IssueReport.reporter_user_id.label("reporter_user_id"),
+                    User.display_name.label("reporter_display_name"),
+                    User.username.label("reporter_username"),
+                    User.email.label("reporter_email"),
+                    IssueReport.reason.label("reason"),
+                    IssueReport.message.label("message"),
+                    IssueReport.status.label("status"),
+                    IssueReport.created_at.label("created_at"),
+                    IssueReport.updated_at.label("updated_at"),
+                    IssueReport.reviewed_by_user_id.label("reviewed_by_user_id"),
+                    IssueReport.review_reason.label("review_reason"),
+                    IssueReport.reviewed_at.label("reviewed_at"),
+                )
+                .join(Issue, Issue.id == IssueReport.issue_id)
+                .join(User, User.id == IssueReport.reporter_user_id)
+                .where(
+                    *(
+                        [IssueReport.status == status_filter]
+                        if status_filter is not None
+                        else []
+                    ),
+                    *([IssueReport.id == report_id] if report_id is not None else []),
+                )
+            )
+        if target_type in {None, "comment"}:
+            queries.append(
+                select(
+                    IssueCommentReport.id.label("id"),
+                    literal("comment").label("target_type"),
+                    IssueCommentReport.comment_id.label("target_id"),
+                    Issue.id.label("issue_id"),
+                    Issue.slug.label("issue_slug"),
+                    Issue.title.label("issue_title"),
+                    literal("Comment").label("target_title"),
+                    IssueComment.body.label("target_excerpt"),
+                    IssueComment.status.label("target_status"),
+                    IssueCommentReport.reporter_user_id.label("reporter_user_id"),
+                    User.display_name.label("reporter_display_name"),
+                    User.username.label("reporter_username"),
+                    User.email.label("reporter_email"),
+                    IssueCommentReport.reason.label("reason"),
+                    IssueCommentReport.message.label("message"),
+                    IssueCommentReport.status.label("status"),
+                    IssueCommentReport.created_at.label("created_at"),
+                    IssueCommentReport.updated_at.label("updated_at"),
+                    IssueCommentReport.reviewed_by_user_id.label("reviewed_by_user_id"),
+                    IssueCommentReport.review_reason.label("review_reason"),
+                    IssueCommentReport.reviewed_at.label("reviewed_at"),
+                )
+                .join(IssueComment, IssueComment.id == IssueCommentReport.comment_id)
+                .join(Issue, Issue.id == IssueComment.issue_id)
+                .join(User, User.id == IssueCommentReport.reporter_user_id)
+                .where(
+                    *(
+                        [IssueCommentReport.status == status_filter]
+                        if status_filter is not None
+                        else []
+                    ),
+                    *(
+                        [IssueCommentReport.id == report_id]
+                        if report_id is not None
+                        else []
+                    ),
+                )
+            )
+        if target_type in {None, "video_update"}:
+            queries.append(
+                select(
+                    IssueVideoUpdateReport.id.label("id"),
+                    literal("video_update").label("target_type"),
+                    IssueVideoUpdateReport.video_update_id.label("target_id"),
+                    Issue.id.label("issue_id"),
+                    Issue.slug.label("issue_slug"),
+                    Issue.title.label("issue_title"),
+                    IssueVideoUpdate.title.label("target_title"),
+                    IssueVideoUpdate.caption.label("target_excerpt"),
+                    IssueVideoUpdate.status.label("target_status"),
+                    IssueVideoUpdateReport.reporter_user_id.label("reporter_user_id"),
+                    User.display_name.label("reporter_display_name"),
+                    User.username.label("reporter_username"),
+                    User.email.label("reporter_email"),
+                    IssueVideoUpdateReport.reason.label("reason"),
+                    IssueVideoUpdateReport.message.label("message"),
+                    IssueVideoUpdateReport.status.label("status"),
+                    IssueVideoUpdateReport.created_at.label("created_at"),
+                    IssueVideoUpdateReport.updated_at.label("updated_at"),
+                    IssueVideoUpdateReport.reviewed_by_user_id.label("reviewed_by_user_id"),
+                    IssueVideoUpdateReport.review_reason.label("review_reason"),
+                    IssueVideoUpdateReport.reviewed_at.label("reviewed_at"),
+                )
+                .join(
+                    IssueVideoUpdate,
+                    IssueVideoUpdate.id == IssueVideoUpdateReport.video_update_id,
+                )
+                .join(Issue, Issue.id == IssueVideoUpdate.issue_id)
+                .join(User, User.id == IssueVideoUpdateReport.reporter_user_id)
+                .where(
+                    *(
+                        [IssueVideoUpdateReport.status == status_filter]
+                        if status_filter is not None
+                        else []
+                    ),
+                    *(
+                        [IssueVideoUpdateReport.id == report_id]
+                        if report_id is not None
+                        else []
+                    ),
+                )
+            )
+        if not queries:
+            return [], 0
+
+        report_union = union_all(*queries).subquery()
+        total = self._db.scalar(select(func.count()).select_from(report_union)) or 0
+        rows = self._db.execute(
+            select(report_union)
+            .order_by(desc(report_union.c.created_at))
+            .limit(limit)
+            .offset(offset)
+        ).all()
+        return [dict(row._mapping) for row in rows], total
+
+    def resolve_content_report(
+        self,
+        *,
+        target_type: str,
+        report_id: str,
+        reviewer_user_id: str,
+        status: IssueContentReportStatus,
+        review_reason: str,
+    ) -> bool:
+        model_by_type = {
+            "issue": IssueReport,
+            "comment": IssueCommentReport,
+            "video_update": IssueVideoUpdateReport,
+        }
+        model = model_by_type.get(target_type)
+        if model is None:
+            return False
+
+        report = self._db.get(model, report_id)
+        if report is None:
+            return False
+
+        report.status = status
+        report.reviewed_by_user_id = reviewer_user_id
+        report.review_reason = review_reason
+        report.reviewed_at = datetime.now(UTC)
+        self._db.flush()
+        return True
+
     def save_video_update(self, video_update: IssueVideoUpdate) -> IssueVideoUpdate:
         self._db.flush()
         self._db.refresh(video_update)
@@ -883,6 +1071,72 @@ class IssueRepository:
         )
         self._db.delete(video_update)
         self._db.flush()
+
+    def upsert_issue_report(
+        self,
+        *,
+        issue_id: str,
+        reporter_user_id: str,
+        reason: IssueVideoUpdateReportReason,
+        message: str | None,
+    ) -> IssueReport:
+        report = self._db.scalar(
+            select(IssueReport).where(
+                IssueReport.issue_id == issue_id,
+                IssueReport.reporter_user_id == reporter_user_id,
+            )
+        )
+        if report is None:
+            report = IssueReport(
+                issue_id=issue_id,
+                reporter_user_id=reporter_user_id,
+                reason=reason,
+                message=message,
+            )
+            self._db.add(report)
+        else:
+            report.reason = reason
+            report.message = message
+            report.status = IssueContentReportStatus.PENDING_REVIEW
+            report.reviewed_by_user_id = None
+            report.review_reason = None
+            report.reviewed_at = None
+        self._db.flush()
+        self._db.refresh(report)
+        return report
+
+    def upsert_comment_report(
+        self,
+        *,
+        comment_id: str,
+        reporter_user_id: str,
+        reason: IssueVideoUpdateReportReason,
+        message: str | None,
+    ) -> IssueCommentReport:
+        report = self._db.scalar(
+            select(IssueCommentReport).where(
+                IssueCommentReport.comment_id == comment_id,
+                IssueCommentReport.reporter_user_id == reporter_user_id,
+            )
+        )
+        if report is None:
+            report = IssueCommentReport(
+                comment_id=comment_id,
+                reporter_user_id=reporter_user_id,
+                reason=reason,
+                message=message,
+            )
+            self._db.add(report)
+        else:
+            report.reason = reason
+            report.message = message
+            report.status = IssueContentReportStatus.PENDING_REVIEW
+            report.reviewed_by_user_id = None
+            report.review_reason = None
+            report.reviewed_at = None
+        self._db.flush()
+        self._db.refresh(report)
+        return report
 
     def upsert_video_update_report(
         self,
@@ -909,6 +1163,10 @@ class IssueRepository:
         else:
             report.reason = reason
             report.message = message
+            report.status = IssueContentReportStatus.PENDING_REVIEW
+            report.reviewed_by_user_id = None
+            report.review_reason = None
+            report.reviewed_at = None
         self._db.flush()
         self._db.refresh(report)
         return report
@@ -922,6 +1180,34 @@ class IssueRepository:
             )
             or 0
         )
+
+    def count_pending_video_update_reporters(self, video_update_id: str) -> int:
+        return (
+            self._db.scalar(
+                select(func.count(func.distinct(IssueVideoUpdateReport.reporter_user_id)))
+                .select_from(IssueVideoUpdateReport)
+                .where(
+                    IssueVideoUpdateReport.video_update_id == video_update_id,
+                    IssueVideoUpdateReport.status
+                    == IssueContentReportStatus.PENDING_REVIEW,
+                )
+            )
+            or 0
+        )
+
+    def pause_user_video_uploads(
+        self,
+        *,
+        user: User,
+        paused_until: datetime,
+        reason: str,
+    ) -> User:
+        user.video_upload_paused_until = paused_until
+        user.video_upload_restriction_reason = reason
+        self._db.add(user)
+        self._db.flush()
+        self._db.refresh(user)
+        return user
 
     def add_watch(self, *, issue: Issue, user_id: str) -> Issue:
         if self.has_watch(issue_id=issue.id, user_id=user_id):

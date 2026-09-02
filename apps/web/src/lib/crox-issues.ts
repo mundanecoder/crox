@@ -104,9 +104,29 @@ export type PublicIssueActivity = {
   occurred_at: string;
 };
 
-export type IssueCommentStatus = "pending_review" | "visible" | "rejected" | "hidden";
+export type IssueCommentStatus =
+  | "pending_review"
+  | "visible"
+  | "rejected"
+  | "hidden"
+  | "deleted";
 export type IssueChallengeStatus = "pending_review" | "accepted" | "rejected";
 export type IssueHelpApplicationStatus = "pending_review" | "approved" | "rejected";
+export type IssueReportReason =
+  | "false_or_misleading"
+  | "wrong_issue"
+  | "sensitive_or_private"
+  | "harassment_or_abuse"
+  | "spam"
+  | "other";
+export type IssueContentReportStatus =
+  | "pending_review"
+  | "dismissed"
+  | "actioned";
+export type IssueContentReportTargetType =
+  | "issue"
+  | "comment"
+  | "video_update";
 
 export type IssueHelpAssignment = {
   help_type: string;
@@ -183,6 +203,53 @@ export type IssueCommentPage = {
 
 export type IssueChallengePage = {
   items: PublicIssueChallenge[];
+  total: number;
+  limit: number;
+  offset: number;
+};
+
+export type IssueReport = {
+  id: string;
+  issue_id: string;
+  issue_slug: string;
+  issue_title: string;
+  reporter_user_id: string;
+  reporter_display_name: string;
+  reason: IssueReportReason;
+  message: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type IssueCommentReport = IssueReport & {
+  comment_id: string;
+};
+
+export type IssueContentReport = {
+  id: string;
+  target_type: IssueContentReportTargetType;
+  target_id: string;
+  issue_id: string;
+  issue_slug: string;
+  issue_title: string;
+  target_title: string;
+  target_excerpt: string;
+  target_status: string;
+  reporter_user_id: string;
+  reporter_display_name: string;
+  reporter_email: string | null;
+  reason: IssueReportReason;
+  message: string | null;
+  status: IssueContentReportStatus;
+  created_at: string;
+  updated_at: string;
+  reviewed_by_user_id: string | null;
+  review_reason: string | null;
+  reviewed_at: string | null;
+};
+
+export type IssueContentReportPage = {
+  items: IssueContentReport[];
   total: number;
   limit: number;
   offset: number;
@@ -290,6 +357,85 @@ export async function updateModerationIssueStatus(
   return (await response.json()) as Issue;
 }
 
+export async function listContentReportReviewQueue(
+  getToken: GetToken,
+  params: {
+    limit?: number;
+    offset?: number;
+    status?: IssueContentReportStatus;
+    targetType?: IssueContentReportTargetType | "all";
+  } = {},
+) {
+  const searchParams = new URLSearchParams();
+  searchParams.set("limit", String(params.limit ?? 25));
+  searchParams.set("offset", String(params.offset ?? 0));
+  if (params.status) {
+    searchParams.set("status", params.status);
+  }
+  if (params.targetType && params.targetType !== "all") {
+    searchParams.set("target_type", params.targetType);
+  }
+
+  const response = await croxApiFetch(
+    `/api/v1/issues/moderation/reports?${searchParams}`,
+    { getToken },
+  );
+
+  if (!response.ok) {
+    throw new Error(
+      await croxApiErrorMessage(response, "Reported content could not be loaded."),
+    );
+  }
+
+  return (await response.json()) as IssueContentReportPage;
+}
+
+export async function reviewContentReport(
+  report: Pick<IssueContentReport, "id" | "target_type">,
+  payload: { status: Exclude<IssueContentReportStatus, "pending_review">; review_reason: string },
+  getToken: GetToken,
+) {
+  const response = await croxApiFetch(
+    `/api/v1/issues/moderation/reports/${report.target_type}/${report.id}`,
+    {
+      method: "PATCH",
+      getToken,
+      body: JSON.stringify(payload),
+    },
+  );
+
+  if (!response.ok) {
+    throw new Error(
+      await croxApiErrorMessage(response, "Report review could not be saved."),
+    );
+  }
+
+  return (await response.json()) as IssueContentReport;
+}
+
+export async function applyContentReportTargetAction(
+  report: Pick<IssueContentReport, "id" | "target_type">,
+  payload: { action: "hide" | "restore"; reason: string },
+  getToken: GetToken,
+) {
+  const response = await croxApiFetch(
+    `/api/v1/issues/moderation/reports/${report.target_type}/${report.id}/target-action`,
+    {
+      method: "PATCH",
+      getToken,
+      body: JSON.stringify(payload),
+    },
+  );
+
+  if (!response.ok) {
+    throw new Error(
+      await croxApiErrorMessage(response, "Reported content could not be updated."),
+    );
+  }
+
+  return (await response.json()) as IssueContentReport;
+}
+
 export async function getIssueBySlug(slug: string) {
   const response = await croxPublicApiFetch(`/api/v1/issues/${slug}`, {
     cache: "no-store",
@@ -350,7 +496,57 @@ export async function createIssueSignal(
   return (await response.json()) as IssueSignal;
 }
 
+export async function reportIssue(
+  slug: string,
+  payload: { reason: IssueReportReason; message?: string | null },
+  getToken: GetToken,
+) {
+  const response = await croxApiFetch(`/api/v1/issues/${slug}/reports`, {
+    method: "POST",
+    getToken,
+    body: JSON.stringify(payload),
+  });
+
+  if (!response.ok) {
+    throw new Error(await croxApiErrorMessage(response, "Report could not be sent."));
+  }
+
+  return (await response.json()) as IssueReport;
+}
+
+export async function reportIssueComment(
+  commentId: string,
+  payload: { reason: IssueReportReason; message?: string | null },
+  getToken: GetToken,
+) {
+  const response = await croxApiFetch(`/api/v1/issues/comments/${commentId}/reports`, {
+    method: "POST",
+    getToken,
+    body: JSON.stringify(payload),
+  });
+
+  if (!response.ok) {
+    throw new Error(await croxApiErrorMessage(response, "Report could not be sent."));
+  }
+
+  return (await response.json()) as IssueCommentReport;
+}
+
 const pendingCommentIdempotencyKeys = new Map<string, string>();
+
+export async function listIssueComments(slug: string) {
+  const response = await croxPublicApiFetch(`/api/v1/issues/${slug}/comments`, {
+    cache: "no-store",
+  });
+
+  if (!response.ok) {
+    throw new Error(
+      await croxApiErrorMessage(response, "Comments could not be loaded."),
+    );
+  }
+
+  return (await response.json()) as PublicIssueComment[];
+}
 
 export async function createIssueComment(
   slug: string,
@@ -384,6 +580,21 @@ export async function createIssueComment(
   const comment = (await response.json()) as PublicIssueComment;
   pendingCommentIdempotencyKeys.delete(requestIdentity);
   return comment;
+}
+
+export async function deleteIssueComment(commentId: string, getToken: GetToken) {
+  const response = await croxApiFetch(`/api/v1/issues/comments/${commentId}`, {
+    method: "DELETE",
+    getToken,
+  });
+
+  if (!response.ok) {
+    throw new Error(
+      await croxApiErrorMessage(response, "Comment could not be deleted."),
+    );
+  }
+
+  return (await response.json()) as PublicIssueComment;
 }
 
 export async function createIssueChallenge(
@@ -553,7 +764,7 @@ export async function listIssueCommentReviewQueue(
 export async function reviewIssueComment(
   commentId: string,
   payload: {
-    status: Exclude<IssueCommentStatus, "pending_review">;
+    status: Exclude<IssueCommentStatus, "pending_review" | "deleted">;
     review_reason: string;
   },
   getToken: GetToken,
@@ -779,12 +990,13 @@ function challengeToRoomChallenge(challenge: PublicIssueChallenge) {
 function commentToRoomComment(comment: PublicIssueComment): IssueRoomComment {
   return {
     id: comment.id,
+    authorUserId: comment.author_user_id,
     author: comment.author_display_name,
     authorHandle: comment.author_handle,
     authorAvatarUrl: comment.author_avatar_url ?? undefined,
     role: toTitleCase(comment.author_role),
     time: formatDate(comment.created_at),
-    status: "Verified",
+    status: comment.status === "deleted" ? "Deleted" : "Verified",
     body: comment.body,
     support: comment.support_count,
     replies: comment.replies.map(commentToRoomComment),

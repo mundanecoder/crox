@@ -1,21 +1,25 @@
 /* eslint-disable @next/next/no-img-element -- Public issue images use short-lived signed storage URLs. */
 import { notFound } from "next/navigation";
-import { Icon } from "@iconify/react";
 import {
   AlertTriangle,
   CalendarClock,
   CheckCircle2,
   FileText,
   Gavel,
+  HandHeart,
   MapPin,
+  MessageSquare,
   Scale,
   ShieldCheck,
+  UserCheck,
+  Video,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { CroxAppShell } from "@/components/app/crox-app-shell";
+import { ContentReportButton } from "@/components/app/content-report-button";
 import { DiscussionInfoButton } from "@/components/app/discussion-info-button";
 import { IndiaIssueMap } from "@/components/app/india-issue-map";
 import { IssueDiscussionThread } from "@/components/app/issue-discussion-thread";
@@ -23,6 +27,7 @@ import { IssueActionBar } from "@/components/app/issue-action-bar";
 import { IssueChallengeComposer } from "@/components/app/issue-challenge-composer";
 import { IssueCommentComposer } from "@/components/app/issue-comment-composer";
 import { IssueHelpPanel } from "@/components/app/issue-help-panel";
+import { IssueRoomClips } from "@/components/app/issue-room-clips";
 import { IssueSignalsPanel } from "@/components/app/issue-signals-panel";
 import { IssueSupportButton } from "@/components/app/issue-support-button";
 import { RoomInteractionPanel } from "@/components/app/room-interaction-panel";
@@ -47,8 +52,13 @@ export default async function IssueRoomPage({
     <CroxAppShell rightRail={<IssueRoomRightRail issue={issue} />}>
       <article className="w-full">
         <header className="sticky top-0 z-20 border-b border-border/35 bg-background/88 px-4 py-4 backdrop-blur-xl dark:border-white/8 sm:px-6">
-          <p className="text-xs font-bold uppercase tracking-[0.18em] text-brand">{issue.topic} issue room</p>
-          <h1 className="mt-1 max-w-3xl font-serif text-2xl font-semibold leading-tight sm:text-3xl">{issue.title}</h1>
+          <div className="flex items-start justify-between gap-4">
+            <div className="min-w-0">
+              <p className="text-xs font-bold uppercase tracking-[0.18em] text-brand">{issue.topic} issue room</p>
+              <h1 className="mt-1 max-w-3xl font-serif text-2xl font-semibold leading-tight sm:text-3xl">{issue.title}</h1>
+            </div>
+            <ContentReportButton compact targetId={issue.slug} targetType="issue" />
+          </div>
           <p className="mt-2 flex flex-wrap items-center gap-2 text-xs font-semibold text-muted-foreground">
             <MapPin className="size-3.5" aria-hidden="true" />
             {issue.scope} · {issue.location} · {issue.coordinates}
@@ -69,7 +79,9 @@ export default async function IssueRoomPage({
           </p>
         </header>
 
-        <section id="evidence" className="scroll-mt-20 border-b border-border/35 px-4 py-5 dark:border-white/8 sm:px-6">
+        <RoomJumpNav />
+
+        <section id="overview" className="scroll-mt-28 border-b border-border/35 px-4 py-5 dark:border-white/8 sm:px-6">
           {issue.image ? (
               <div className="mb-5 overflow-hidden rounded-xl border border-border/35 bg-muted/20 dark:border-white/8">
               <img
@@ -82,7 +94,9 @@ export default async function IssueRoomPage({
 
           <p className="max-w-3xl text-sm leading-6 text-muted-foreground">{issue.summary}</p>
 
-          <div className="mt-4">
+          <CaseFileSummary issue={issue} clipCount={videoUpdates.length} />
+
+          <div className="mt-5">
             <IssueActionBar metrics={issue} />
           </div>
         </section>
@@ -98,7 +112,7 @@ export default async function IssueRoomPage({
           <IssueChallengeComposer slug={issue.slug} />
         </section>
 
-        <section className="grid items-start gap-4 border-b border-border/35 px-4 py-5 md:grid-cols-2 dark:border-white/8 sm:px-6">
+        <section id="status" className="scroll-mt-28 grid items-start gap-4 border-b border-border/35 px-4 py-5 md:grid-cols-2 dark:border-white/8 sm:px-6">
           <Panel title="Room progress" icon={CheckCircle2}>
             <div className="space-y-3">
               {issue.progress.map((item, index) => (
@@ -122,7 +136,7 @@ export default async function IssueRoomPage({
             </div>
           </Panel>
 
-          <Panel title="Help needed" icon={Scale}>
+          <Panel title="Help needed" icon={Scale} id="help">
             <IssueHelpPanel
               slug={issue.slug}
               helpTypes={issue.helpNeeded}
@@ -152,7 +166,7 @@ export default async function IssueRoomPage({
           </Panel>
         </section>
 
-        <section id="challenges" className="scroll-mt-20 border-b border-border/35 px-4 py-5 dark:border-white/8 sm:px-6">
+        <section id="evidence" className="scroll-mt-28 border-b border-border/35 px-4 py-5 dark:border-white/8 sm:px-6">
           <div className="mb-4 flex items-center justify-between gap-3">
             <div>
               <p className="text-xs font-bold uppercase tracking-[0.18em] text-brand">
@@ -165,7 +179,7 @@ export default async function IssueRoomPage({
 
           <div className="grid gap-3">
             {!issue.evidenceItems?.length ? (
-              <div className="rounded-xl bg-muted/20 p-4 text-sm text-muted-foreground ring-1 ring-border/20 dark:ring-white/8">
+              <div className="border-t border-border/35 py-4 text-sm text-muted-foreground dark:border-white/8">
                 No reviewed evidence has been published for this room yet.
               </div>
             ) : null}
@@ -173,7 +187,7 @@ export default async function IssueRoomPage({
             {issue.evidenceItems?.map((item) => (
               <div
                 key={`${item.label}-${item.status}`}
-                className="flex items-start justify-between gap-4 rounded-xl bg-muted/20 p-4 ring-1 ring-border/20 dark:ring-white/8"
+                className="flex items-start justify-between gap-4 border-t border-border/35 py-4 dark:border-white/8"
               >
                 <div className="min-w-0">
                   <p className="text-sm font-bold">{item.label}</p>
@@ -201,7 +215,7 @@ export default async function IssueRoomPage({
           </div>
 
           {!issue.evidenceFiles?.length ? (
-            <div className="rounded-xl bg-muted/20 p-4 text-sm text-muted-foreground ring-1 ring-border/20 dark:ring-white/8">
+            <div className="border-t border-border/35 py-4 text-sm text-muted-foreground dark:border-white/8">
               No evidence files have been verified for public view yet.
             </div>
           ) : (
@@ -209,12 +223,12 @@ export default async function IssueRoomPage({
               {issue.evidenceFiles.map((file) => (
                 <article
                   key={file.id}
-                  className="overflow-hidden rounded-xl bg-muted/20 ring-1 ring-border/20 dark:ring-white/8"
+                  className="overflow-hidden border-t border-border/35 pt-4 dark:border-white/8"
                 >
-                  <div className="bg-background/50 p-3">
+                  <div className="overflow-hidden rounded-xl bg-background/50">
                     <EvidenceFileMedia file={file} />
                   </div>
-                  <div className="p-3">
+                  <div className="pt-3">
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <p className="truncate text-sm font-bold">{file.fileName}</p>
@@ -281,7 +295,7 @@ export default async function IssueRoomPage({
         </section>
 
         {issue.activity?.length ? (
-          <section className="border-b border-border/35 px-4 py-5 dark:border-white/8 sm:px-6">
+          <section id="timeline" className="scroll-mt-28 border-b border-border/35 px-4 py-5 dark:border-white/8 sm:px-6">
             <h2 className="mb-4 text-sm font-bold">Room activity</h2>
             <div className="space-y-3">
               {issue.activity.map((item) => (
@@ -299,7 +313,7 @@ export default async function IssueRoomPage({
           </section>
         ) : null}
 
-        <section className="border-b border-border/35 px-4 py-5 dark:border-white/8 sm:px-6">
+        <section id="challenges" className="scroll-mt-28 border-b border-border/35 px-4 py-5 dark:border-white/8 sm:px-6">
           <div className="mb-4 flex items-center justify-between gap-3">
             <div>
               <p className="text-xs font-bold uppercase tracking-[0.18em] text-brand">
@@ -345,7 +359,7 @@ export default async function IssueRoomPage({
           )}
         </section>
 
-        <section id="discussion" className="scroll-mt-20 border-b border-border/35 px-4 py-5 dark:border-white/8 sm:px-6">
+        <section id="discussion" className="scroll-mt-28 border-b border-border/35 px-4 py-5 dark:border-white/8 sm:px-6">
           <div className="mb-4 flex items-center justify-between gap-3">
             <div>
               <p className="text-xs font-bold uppercase tracking-[0.18em] text-brand">
@@ -361,68 +375,12 @@ export default async function IssueRoomPage({
           <IssueDiscussionThread comments={issue.comments ?? []} slug={issue.slug} />
         </section>
 
-        <section id="clips" className="scroll-mt-20 border-b border-border/35 px-4 py-5 dark:border-white/8 sm:px-6">
-          <div className="mb-4 flex items-center justify-between gap-3">
-            <div>
-              <p className="text-xs font-bold uppercase tracking-[0.18em] text-brand">
-                Clips
-              </p>
-              <h2 className="mt-1 text-base font-bold">
-                Videos uploaded for this room.
-              </h2>
-            </div>
-            <Button size="sm" variant="secondary" className="rounded-lg" asChild>
-              <Link href={`/video-updates?issue=${issue.slug}`}>
-                <Icon icon="material-symbols:add-rounded" className="size-4" aria-hidden="true" />
-                Create
-              </Link>
-            </Button>
-          </div>
-
-          {!videoUpdates.length ? (
-            <div className="rounded-xl bg-muted/20 p-4 text-sm text-muted-foreground ring-1 ring-border/20 dark:ring-white/8">
-              No videos have been uploaded for this room yet.
-            </div>
-          ) : (
-            <div className="-mx-4 flex gap-3 overflow-x-auto px-4 pb-1 sm:-mx-6 sm:px-6">
-              {videoUpdates.map((update) => (
-                <article
-                  key={update.id}
-                  className="w-40 shrink-0 overflow-hidden rounded-2xl bg-black ring-1 ring-white/10"
-                >
-                  <div className="relative aspect-[9/16]">
-                    {update.video_url ? (
-                      <video
-                        src={update.video_url}
-                        controls
-                        playsInline
-                        preload="metadata"
-                        className="h-full w-full bg-black object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-full items-center justify-center px-4 text-center text-xs font-semibold text-white/70">
-                        Video unavailable
-                      </div>
-                    )}
-                    <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black via-black/60 to-transparent p-3 text-white">
-                      <h3 className="line-clamp-2 text-sm font-black leading-4">
-                        {update.title}
-                      </h3>
-                      {update.caption ? (
-                        <p className="mt-1 line-clamp-1 text-[11px] font-semibold text-white/70">
-                          {update.caption}
-                        </p>
-                      ) : null}
-                    </div>
-                  </div>
-                </article>
-              ))}
-            </div>
-          )}
+        <section id="clips" className="scroll-mt-28 border-b border-border/35 px-4 py-5 dark:border-white/8 sm:px-6">
+          <IssueRoomClips issueSlug={issue.slug} clips={videoUpdates} />
         </section>
 
-        <div className="px-4 py-5 pb-24 sm:px-6">
-          <IndiaIssueMap focusSlug={issue.slug} />
+        <div id="map" className="scroll-mt-28 px-4 py-5 pb-24 sm:px-6">
+          <IndiaIssueMap focusSlug={issue.slug} issues={[issue]} />
         </div>
       </article>
     </CroxAppShell>
@@ -470,6 +428,138 @@ function IssueRoomRightRail({ issue }: { issue: ReturnType<typeof issueToRoom> }
           ))}
         </div>
       </section>
+    </div>
+  );
+}
+
+const roomJumpLinks = [
+  { href: "#overview", label: "Overview", icon: ShieldCheck },
+  { href: "#status", label: "Status", icon: CheckCircle2 },
+  { href: "#evidence", label: "Evidence", icon: FileText },
+  { href: "#discussion", label: "Discussion", icon: MessageSquare },
+  { href: "#clips", label: "Clips", icon: Video },
+  { href: "#map", label: "Map", icon: MapPin },
+];
+
+function RoomJumpNav() {
+  return (
+    <nav
+      aria-label="Issue room sections"
+      className="sticky top-[5.35rem] z-10 border-b border-border/35 bg-background/86 px-4 py-2 backdrop-blur-xl dark:border-white/8 sm:px-6"
+    >
+      <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
+        {roomJumpLinks.map(({ href, label, icon: LinkIcon }) => (
+          <a
+            key={href}
+            href={href}
+            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-muted/22 px-3 text-xs font-bold text-muted-foreground ring-1 ring-border/20 transition hover:bg-brand/10 hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:ring-white/8"
+          >
+            <LinkIcon className="size-3.5" aria-hidden="true" />
+            {label}
+          </a>
+        ))}
+      </div>
+    </nav>
+  );
+}
+
+function CaseFileSummary({
+  issue,
+  clipCount,
+}: {
+  issue: ReturnType<typeof issueToRoom>;
+  clipCount: number;
+}) {
+  const summaryItems = [
+    {
+      label: "Affected",
+      value: issue.affected,
+      detail: "people marked affected",
+      icon: HandHeart,
+    },
+    {
+      label: "Watching",
+      value: issue.supporters,
+      detail: "following updates",
+      icon: UserCheck,
+    },
+    {
+      label: "Evidence",
+      value: String(issue.evidence),
+      detail: "approved files",
+      icon: FileText,
+    },
+    {
+      label: "Clips",
+      value: String(clipCount),
+      detail: "linked videos",
+      icon: Video,
+    },
+  ];
+
+  return (
+    <div className="mt-5 grid gap-3 lg:grid-cols-[minmax(0,1.4fr)_minmax(17rem,0.6fr)]">
+      <section className="rounded-xl bg-muted/18 p-4 ring-1 ring-border/20 dark:ring-white/8">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="rounded-full bg-brand/10 px-2.5 py-1 text-[11px] font-black uppercase tracking-[0.12em] text-brand">
+            {issue.status}
+          </span>
+          <span className="rounded-full bg-muted/45 px-2.5 py-1 text-[11px] font-bold text-muted-foreground">
+            Opened {issue.createdAt}
+          </span>
+          <span className="rounded-full bg-muted/45 px-2.5 py-1 text-[11px] font-bold text-muted-foreground">
+            {issue.scope}
+          </span>
+        </div>
+        <h2 className="mt-4 text-sm font-bold">Case file summary</h2>
+        <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
+          This room gathers public evidence, affected-citizen signals, discussion,
+          clips and help offers around one approved civic issue.
+        </p>
+        <div className="mt-4 flex flex-wrap gap-2">
+          {issue.needs.map((need) => (
+            <span
+              key={need}
+              className="rounded-lg bg-background/65 px-2.5 py-1.5 text-xs font-bold text-foreground ring-1 ring-border/20 dark:ring-white/8"
+            >
+              {need}
+            </span>
+          ))}
+        </div>
+      </section>
+
+      <section className="grid grid-cols-2 gap-2">
+        {summaryItems.map((item) => (
+          <CaseMetric key={item.label} {...item} />
+        ))}
+      </section>
+    </div>
+  );
+}
+
+function CaseMetric({
+  label,
+  value,
+  detail,
+  icon: MetricIcon,
+}: {
+  label: string;
+  value: string;
+  detail: string;
+  icon: LucideIcon;
+}) {
+  return (
+    <div className="rounded-xl bg-background/70 p-3 ring-1 ring-border/20 dark:ring-white/8">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-[11px] font-black uppercase tracking-[0.12em] text-muted-foreground">
+          {label}
+        </p>
+        <MetricIcon className="size-4 text-brand" aria-hidden="true" />
+      </div>
+      <p className="mt-2 text-xl font-black tracking-normal">{value}</p>
+      <p className="mt-0.5 text-[11px] font-semibold text-muted-foreground">
+        {detail}
+      </p>
     </div>
   );
 }
@@ -568,16 +658,21 @@ function formatBytes(bytes: number) {
 }
 
 function Panel({
+  id,
   title,
   icon: Icon,
   children,
 }: {
+  id?: string;
   title: string;
   icon: LucideIcon;
   children: ReactNode;
 }) {
   return (
-    <section className="min-h-36 rounded-xl bg-muted/20 p-4 ring-1 ring-border/20 dark:ring-white/8">
+    <section
+      id={id}
+      className="scroll-mt-28 rounded-xl bg-muted/20 p-4 ring-1 ring-border/20 dark:ring-white/8"
+    >
       <h2 className="mb-4 flex items-center gap-2 text-sm font-bold">
         <Icon className="size-4 text-brand" aria-hidden="true" />
         {title}

@@ -17,11 +17,16 @@ import {
 import { IssueRequestPreviewCard } from "@/components/app/issue-request-preview-card";
 import { UserAvatar } from "@/components/app/user-avatar";
 import { Button } from "@/components/ui/button";
+import { useCurrentCroxUser } from "@/hooks/current-crox-user-provider";
 import {
   createIssueRequest,
   uploadIssueRequestAttachment,
   type IssueRequestAttachmentUploadProgress,
 } from "@/lib/crox-issue-requests";
+import {
+  isCroxAccountRestricted,
+  type CroxUser,
+} from "@/lib/crox-permissions";
 import {
   issueScopeOptions,
   issueTopicOptions,
@@ -33,6 +38,9 @@ import { cn } from "@/lib/utils";
 export function FeedComposer() {
   const { getToken } = useAuth();
   const { user } = useUser();
+  const { user: croxUser } = useCurrentCroxUser();
+  const restrictionMessage = getRestrictionMessage(croxUser);
+  const isAccountRestricted = isCroxAccountRestricted(croxUser);
   const [selectedTopic, setSelectedTopic] = useState("education");
   const [customTopic, setCustomTopic] = useState("");
   const [selectedScope, setSelectedScope] = useState("District");
@@ -65,6 +73,11 @@ export function FeedComposer() {
     event.preventDefault();
     setErrorMessage(null);
     setStatusMessage(null);
+
+    if (isAccountRestricted) {
+      setErrorMessage(restrictionMessage);
+      return;
+    }
 
     if (title.trim().length < 8) {
       setErrorMessage("Add a clearer issue title.");
@@ -210,8 +223,19 @@ export function FeedComposer() {
               />
               <button
                 type="button"
-                onClick={() => setIsExpanded(true)}
-                className="min-h-10 min-w-0 flex-1 rounded-lg bg-background/70 px-3 text-left text-xs font-semibold text-muted-foreground ring-1 ring-border/20 transition hover:bg-background hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+                onClick={() => {
+                  if (isAccountRestricted) {
+                    setErrorMessage(restrictionMessage);
+                    return;
+                  }
+                  setIsExpanded(true);
+                }}
+                className={cn(
+                  "min-h-10 min-w-0 flex-1 rounded-lg bg-background/70 px-3 text-left text-xs font-semibold text-muted-foreground ring-1 ring-border/20 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand",
+                  isAccountRestricted
+                    ? "cursor-not-allowed opacity-70"
+                    : "hover:bg-background hover:text-foreground",
+                )}
               >
                 Report a public issue for moderator review
               </button>
@@ -220,23 +244,52 @@ export function FeedComposer() {
               <Button
                 type="button"
                 size="sm"
-                className="h-8 rounded-lg bg-brand px-2.5 text-[11px] font-black text-primary-foreground hover:bg-brand/90"
-                onClick={() => setIsExpanded(true)}
+                className={cn(
+                  "h-8 rounded-lg px-2.5 text-[11px] font-black",
+                  isAccountRestricted
+                    ? "bg-muted text-muted-foreground hover:bg-muted"
+                    : "bg-brand text-primary-foreground hover:bg-brand/90",
+                )}
+                aria-disabled={isAccountRestricted}
+                onClick={() => {
+                  if (isAccountRestricted) {
+                    setErrorMessage(restrictionMessage);
+                    return;
+                  }
+                  setIsExpanded(true);
+                }}
               >
                 <Icon icon="material-symbols:add-rounded" className="size-3.5" aria-hidden="true" />
                 Request
               </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                className="h-8 rounded-lg px-2.5 text-[11px] font-black text-muted-foreground hover:bg-muted/60 hover:text-foreground"
-                asChild
-              >
-                <Link href="/request-issue">Full page</Link>
-              </Button>
+              {isAccountRestricted ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled
+                  className="h-8 rounded-lg px-2.5 text-[11px] font-black"
+                >
+                  Full page
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="h-8 rounded-lg px-2.5 text-[11px] font-black text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                  asChild
+                >
+                  <Link href="/request-issue">Full page</Link>
+                </Button>
+              )}
             </div>
           </div>
+          {errorMessage ? (
+            <p className="mt-3 rounded-lg bg-destructive/10 px-3 py-2 text-xs font-semibold text-destructive">
+              {errorMessage}
+            </p>
+          ) : null}
           {statusMessage ? (
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-brand/10 px-3 py-2 text-xs font-semibold text-brand">
               <span>{statusMessage}</span>
@@ -576,6 +629,30 @@ function setAttachmentUploadState(
 function submissionProgressLabel(progress: IssueSubmissionProgress) {
   if (progress.phase === "creating") return "Creating request";
   return `Uploading ${progress.fileIndex}/${progress.fileCount}`;
+}
+
+function getRestrictionMessage(user: CroxUser | null) {
+  if (!isCroxAccountRestricted(user)) return "Your account cannot post right now.";
+  const reason = user?.restriction_reason || "Contact support for details.";
+
+  if (user?.account_status === "banned") {
+    return `Your account is banned from posting. Reason: ${reason}`;
+  }
+
+  const until = user?.suspended_until
+    ? ` until ${formatRestrictionDate(user.suspended_until)}`
+    : "";
+  return `Your account is suspended${until}. Reason: ${reason}`;
+}
+
+function formatRestrictionDate(value: string) {
+  return new Intl.DateTimeFormat("en-IN", {
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    month: "short",
+    year: "numeric",
+  }).format(new Date(value));
 }
 
 function submissionProgressDetail(progress: IssueSubmissionProgress) {

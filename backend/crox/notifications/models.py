@@ -17,6 +17,8 @@ class NotificationType(StrEnum):
     USER_SUSPENDED = "user_suspended"
     USER_BANNED = "user_banned"
     USER_RESTORED = "user_restored"
+    REPORTED_CONTENT_HIDDEN = "reported_content_hidden"
+    MODERATION_REVIEW_NEEDED = "moderation_review_needed"
 
 
 class Notification(Base):

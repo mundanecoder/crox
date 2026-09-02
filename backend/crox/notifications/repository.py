@@ -10,6 +10,10 @@ class NotificationRepository:
     def __init__(self, db: Session) -> None:
         self._db = db
 
+    @property
+    def db(self) -> Session:
+        return self._db
+
     def create(
         self,
         *,

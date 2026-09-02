@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 
+import { CroxLogoMark } from "@/components/app/crox-logo-mark";
 import { UserAvatar } from "@/components/app/user-avatar";
 import { Button } from "@/components/ui/button";
 import { useCurrentCroxUser } from "@/hooks/current-crox-user-provider";
@@ -17,7 +18,13 @@ import {
   markNotificationRead,
   type CroxNotification,
 } from "@/lib/crox-notifications";
-import { can, type CroxPermission } from "@/lib/crox-permissions";
+import {
+  can,
+  croxPublicDisplayName,
+  isCroxAccountRestricted,
+  type CroxPermission,
+  type CroxUser,
+} from "@/lib/crox-permissions";
 import { cn } from "@/lib/utils";
 
 const baseNavItems = [
@@ -65,6 +72,8 @@ export function CroxAppShell({
 }) {
   const pathname = usePathname();
   const { user: croxUser } = useCurrentCroxUser();
+  const restrictionNotice = getRestrictionNotice(croxUser);
+  const isAccountRestricted = isCroxAccountRestricted(croxUser);
   const visibleRoleNavItems = roleNavItems.filter((item) =>
     can(croxUser, item.permission),
   );
@@ -95,9 +104,7 @@ export function CroxAppShell({
       <div className="mx-auto grid min-h-screen w-full max-w-[1280px] grid-cols-1 lg:grid-cols-[13.5rem_minmax(0,1fr)] xl:grid-cols-[13.5rem_minmax(0,40rem)_19rem]">
         <aside className="sticky top-0 z-30 hidden h-screen border-r border-border/35 bg-background/88 px-3 py-4 backdrop-blur-xl lg:block dark:border-white/8">
           <Link href="/" className="mb-7 inline-flex h-9 items-center gap-2 px-1 text-[15px] font-semibold">
-            <span className="flex size-8 items-center justify-center rounded-lg bg-brand text-primary-foreground">
-              <Icon icon="material-symbols:verified-user-rounded" className="size-4 shrink-0" aria-hidden="true" />
-            </span>
+            <CroxLogoMark />
             Crox
           </Link>
 
@@ -146,31 +153,47 @@ export function CroxAppShell({
             ) : null}
           </nav>
 
-          <Button size="sm" className="mt-5 w-full rounded-lg bg-brand text-primary-foreground hover:bg-brand/90" asChild>
-            <Link href="/request-issue">
-              <Icon icon="material-symbols:add-rounded" className="size-4 shrink-0" aria-hidden="true" />
+          {isAccountRestricted ? (
+            <Button
+              type="button"
+              size="sm"
+              disabled
+              title={restrictionNotice?.body}
+              className="mt-5 w-full rounded-lg"
+            >
+              <Icon
+                icon="material-symbols:block-rounded"
+                className="size-4 shrink-0"
+                aria-hidden="true"
+              />
               Request issue
-            </Link>
-          </Button>
+            </Button>
+          ) : (
+            <Button size="sm" className="mt-5 w-full rounded-lg bg-brand text-primary-foreground hover:bg-brand/90" asChild>
+              <Link href="/request-issue">
+                <Icon icon="material-symbols:add-rounded" className="size-4 shrink-0" aria-hidden="true" />
+                Request issue
+              </Link>
+            </Button>
+          )}
 
         </aside>
 
         <section className="min-w-0 border-r border-border/35 dark:border-white/8">
           <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-border/35 bg-background/88 px-4 backdrop-blur-xl lg:hidden dark:border-white/8">
             <Link href="/" className="inline-flex items-center gap-2 text-base font-bold">
-              <span className="flex size-8 items-center justify-center rounded-lg bg-brand text-primary-foreground">
-                <Icon icon="material-symbols:verified-user-rounded" className="size-4" aria-hidden="true" />
-              </span>
+              <CroxLogoMark />
               Crox
             </Link>
             <div className="flex items-center gap-2">
-              <Button size="sm" variant="ghost" aria-label="Search">
-                <Icon icon="material-symbols:search-rounded" className="size-4" aria-hidden="true" />
-              </Button>
               <NotificationBell />
+              <Show when="signed-in">
+                <CroxAccountMenu />
+              </Show>
             </div>
           </header>
 
+          {restrictionNotice ? <AccountRestrictionBanner notice={restrictionNotice} /> : null}
           {children}
         </section>
 
@@ -249,8 +272,25 @@ export function CroxAppShell({
         <nav className="fixed inset-x-0 bottom-0 z-50 grid grid-cols-5 border-t border-border/35 bg-background/92 px-2 pb-[calc(env(safe-area-inset-bottom)+0.5rem)] pt-2 backdrop-blur-xl lg:hidden dark:border-white/8">
           {mobilePrimaryNavItems.map((item) => {
             const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+            const isRestrictedRequest =
+              item.href === "/request-issue" && isAccountRestricted;
 
-            return (
+            return isRestrictedRequest ? (
+              <button
+                key={item.href}
+                type="button"
+                disabled
+                title={restrictionNotice?.body}
+                className="flex flex-col items-center gap-1 rounded-xl px-2 py-2 text-[10px] font-semibold text-muted-foreground opacity-65"
+              >
+                <Icon
+                  icon="material-symbols:block-rounded"
+                  className="size-5 shrink-0"
+                  aria-hidden="true"
+                />
+                {item.label}
+              </button>
+            ) : (
               <Link
                 key={item.href}
                 href={item.href}
@@ -292,18 +332,139 @@ export function CroxAppShell({
   );
 }
 
+type RestrictionNotice = {
+  title: string;
+  body: string;
+  tone: "suspended" | "banned";
+};
+
+function AccountRestrictionBanner({ notice }: { notice: RestrictionNotice }) {
+  return (
+    <div className="border-b border-border/35 bg-background px-4 py-3 dark:border-white/8">
+      <div
+        className={cn(
+          "flex gap-3 rounded-xl px-3 py-3 text-sm ring-1",
+          notice.tone === "banned"
+            ? "bg-destructive/10 text-destructive ring-destructive/20"
+            : "bg-amber-500/10 text-amber-800 ring-amber-500/20 dark:text-amber-200",
+        )}
+      >
+        <Icon
+          icon={
+            notice.tone === "banned"
+              ? "material-symbols:gavel-rounded"
+              : "material-symbols:timer-pause-rounded"
+          }
+          className="mt-0.5 size-5 shrink-0"
+          aria-hidden="true"
+        />
+        <div className="min-w-0">
+          <p className="font-bold">{notice.title}</p>
+          <p className="mt-1 leading-5 opacity-90">{notice.body}</p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function getRestrictionNotice(user: CroxUser | null): RestrictionNotice | null {
+  if (!isCroxAccountRestricted(user)) return null;
+  const reason = user?.restriction_reason || "Contact support for details.";
+
+  if (user?.account_status === "banned") {
+    return {
+      title: "Your account is banned from posting.",
+      body: `Reason: ${reason}`,
+      tone: "banned",
+    };
+  }
+
+  const until = user?.suspended_until
+    ? ` until ${formatRestrictionDate(user.suspended_until)}`
+    : "";
+
+  return {
+    title: `Your account is suspended${until}.`,
+    body: `Reason: ${reason}`,
+    tone: "suspended",
+  };
+}
+
+function formatRestrictionDate(value: string) {
+  return new Intl.DateTimeFormat("en-IN", {
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    month: "short",
+    year: "numeric",
+  }).format(new Date(value));
+}
+
 function CroxAccountMenu() {
   const { signOut } = useClerk();
   const { user } = useUser();
+  const { user: croxUser } = useCurrentCroxUser();
+  const triggerRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const [isOpen, setIsOpen] = useState(false);
-  const displayName = user?.fullName ?? user?.firstName ?? "Crox user";
-  const email = user?.primaryEmailAddress?.emailAddress ?? "Signed in";
+  const [menuPosition, setMenuPosition] = useState<{ left: number; top: number } | null>(null);
+  const displayName = croxPublicDisplayName(
+    croxUser,
+    user?.fullName ?? user?.firstName ?? "Crox user",
+  );
+  const email = croxUser?.show_email_on_profile
+    ? user?.primaryEmailAddress?.emailAddress ?? "Signed in"
+    : "Email hidden";
+
+  function openMenu() {
+    const trigger = triggerRef.current;
+    if (!trigger) {
+      setIsOpen((value) => !value);
+      return;
+    }
+
+    const rect = trigger.getBoundingClientRect();
+    const menuWidth = 288;
+    setMenuPosition({
+      left: Math.max(12, Math.min(window.innerWidth - menuWidth - 12, rect.right - menuWidth)),
+      top: rect.bottom + 8,
+    });
+    setIsOpen((value) => !value);
+  }
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    function handlePointerDown(event: PointerEvent) {
+      const target = event.target as Node;
+      if (
+        triggerRef.current?.contains(target) ||
+        menuRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setIsOpen(false);
+    }
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setIsOpen(false);
+      }
+    }
+
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isOpen]);
 
   return (
-    <div className="relative">
+    <div ref={triggerRef} className="relative">
       <button
         type="button"
-        onClick={() => setIsOpen((value) => !value)}
+        onClick={openMenu}
         className="flex h-9 items-center gap-2 rounded-lg bg-muted/35 pl-1 pr-2.5 text-left ring-1 ring-border/25 transition hover:bg-muted/55 dark:ring-white/8"
         aria-expanded={isOpen}
         aria-label="Open account menu"
@@ -315,8 +476,12 @@ function CroxAccountMenu() {
         <Icon icon="material-symbols:keyboard-arrow-down-rounded" className="size-3.5 text-muted-foreground" aria-hidden="true" />
       </button>
 
-      {isOpen ? (
-        <div className="absolute right-0 top-11 z-50 w-72 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl bg-popover/92 shadow-xl ring-1 ring-border/35 backdrop-blur-xl dark:bg-popover/88 dark:ring-white/10">
+      {isOpen && menuPosition ? createPortal(
+        <div
+          ref={menuRef}
+          className="fixed z-[999] w-72 max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-xl bg-popover/92 shadow-xl ring-1 ring-border/35 backdrop-blur-xl dark:bg-popover/88 dark:ring-white/10"
+          style={{ left: menuPosition.left, top: menuPosition.top }}
+        >
           <div className="border-b border-border/25 p-3 dark:border-white/8">
             <div className="flex items-center gap-3">
               <UserAvatar imageUrl={user?.imageUrl} name={displayName} size="md" />
@@ -358,7 +523,8 @@ function CroxAccountMenu() {
               Log out
             </button>
           </div>
-        </div>
+        </div>,
+        document.body,
       ) : null}
     </div>
   );

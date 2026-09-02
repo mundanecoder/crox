@@ -33,7 +33,24 @@ export type AdminUserPage = {
   offset: number;
 };
 
+export type AdminUserRestrictionHistoryItem = {
+  id: string;
+  event_type: string;
+  actor_user_id: string;
+  actor_display_name: string | null;
+  actor_email: string | null;
+  target_user_id: string | null;
+  old_account_status: string | null;
+  new_account_status: string | null;
+  old_suspended_until: string | null;
+  suspended_until: string | null;
+  reason: string | null;
+  internal_note: string | null;
+  created_at: string;
+};
+
 export type AdminUserListParams = {
+  accountStatus?: CroxAccountStatus;
   limit?: number;
   offset?: number;
   platformRole?: CroxPlatformRole;
@@ -61,6 +78,10 @@ export async function listAdminUsers(
     searchParams.set("platform_role", params.platformRole);
   }
 
+  if (params.accountStatus) {
+    searchParams.set("account_status", params.accountStatus);
+  }
+
   const response = await croxApiFetch(`/api/v1/admin/users?${searchParams}`, {
     getToken,
   });
@@ -70,6 +91,27 @@ export async function listAdminUsers(
   }
 
   return (await response.json()) as AdminUserPage;
+}
+
+export async function listAdminUserRestrictionHistory(
+  userId: string,
+  getToken: GetToken,
+) {
+  const response = await croxApiFetch(
+    `/api/v1/admin/users/${userId}/restriction-history`,
+    { getToken },
+  );
+
+  if (!response.ok) {
+    throw new Error(
+      await croxApiErrorMessage(
+        response,
+        "Restriction history could not be loaded.",
+      ),
+    );
+  }
+
+  return (await response.json()) as AdminUserRestrictionHistoryItem[];
 }
 
 export async function listRoleCatalog(getToken: GetToken) {
