@@ -12,7 +12,6 @@ import {
   Megaphone,
   Newspaper,
   Scale,
-  ShieldCheck,
   Stethoscope,
   Users,
 } from "lucide-react";
@@ -22,6 +21,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 
+import { CroxLogoMark } from "@/components/app/crox-logo-mark";
 import { Button } from "@/components/ui/button";
 import { useCurrentCroxUser } from "@/hooks/current-crox-user-provider";
 import { croxApiErrorMessage, croxApiFetch } from "@/lib/crox-api";
@@ -382,9 +382,7 @@ export function CroxOnboarding() {
       <div className="relative z-10 mx-auto flex min-h-screen w-full max-w-[1280px] flex-col px-4 py-5 md:px-8 lg:py-7">
         <header className="flex items-center justify-between gap-4 rounded-2xl bg-background/58 px-4 py-3 backdrop-blur-xl ring-1 ring-border/25 dark:ring-white/8">
           <Link href="/" className="inline-flex items-center gap-2 text-lg font-bold">
-            <span className="flex size-8 items-center justify-center rounded-lg bg-brand text-primary-foreground shadow-md shadow-brand/15">
-              <ShieldCheck className="size-4" aria-hidden="true" />
-            </span>
+            <CroxLogoMark />
             Crox
           </Link>
           <span className="hidden truncate text-xs font-medium text-muted-foreground sm:block">

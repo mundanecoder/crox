@@ -6,6 +6,7 @@ from crox.admin.schemas import (
     AdminUserPageResponse,
     RoleCatalogResponse,
     RolePermissionsUpdateRequest,
+    UserRestrictionHistoryItemResponse,
     UserRestrictionUpdateRequest,
 )
 from crox.audit_logs.repository import AuditLogRepository
@@ -19,12 +20,14 @@ from crox.authz.policy import (
 )
 from crox.authz.repository import RolePermissionRepository
 from crox.core.database import get_db
-from crox.users.models import PlatformRole, User
+from crox.users.models import AccountStatus, PlatformRole, User
 from crox.users.repository import UserRepository
 from crox.users.schemas import PlatformRoleUpdateRequest
 from crox.users.service import UserService
 
 router = APIRouter(prefix="/admin", tags=["admin"])
+
+RESTRICTION_AUDIT_EVENTS = {"user.suspended", "user.banned", "user.restored"}
 
 
 @router.get("/ping")
@@ -38,6 +41,7 @@ def list_users(
     db: Session = Depends(get_db),
     search: str | None = Query(default=None, max_length=100),
     platform_role: PlatformRole | None = None,
+    account_status: AccountStatus | None = None,
     limit: int = Query(default=25, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
 ) -> AdminUserPageResponse:
@@ -46,6 +50,7 @@ def list_users(
         offset=offset,
         search=search,
         platform_role=platform_role,
+        account_status=account_status,
     )
     return AdminUserPageResponse(
         items=[AdminUserResponse.model_validate(user) for user in users],
@@ -53,6 +58,55 @@ def list_users(
         limit=limit,
         offset=offset,
     )
+
+
+@router.get(
+    "/users/{user_id}/restriction-history",
+    response_model=list[UserRestrictionHistoryItemResponse],
+)
+def list_user_restriction_history(
+    user_id: str,
+    _: ActorContext = Depends(require_admin),
+    db: Session = Depends(get_db),
+    limit: int = Query(default=20, ge=1, le=100),
+) -> list[UserRestrictionHistoryItemResponse]:
+    repository = UserRepository(db)
+    target_user = repository.get_by_id(user_id)
+    if target_user is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User not found.",
+        )
+
+    events = AuditLogRepository(db).list_target_events(
+        target_user_id=user_id,
+        event_types=RESTRICTION_AUDIT_EVENTS,
+        limit=limit,
+    )
+    actor_ids = {event.actor_user_id for event in events}
+    actors = {actor_id: repository.get_by_id(actor_id) for actor_id in actor_ids}
+    return [
+        UserRestrictionHistoryItemResponse(
+            id=event.id,
+            event_type=event.event_type,
+            actor_user_id=event.actor_user_id,
+            actor_display_name=actors[event.actor_user_id].display_name
+            if actors.get(event.actor_user_id) is not None
+            else None,
+            actor_email=actors[event.actor_user_id].email
+            if actors.get(event.actor_user_id) is not None
+            else None,
+            target_user_id=event.target_user_id,
+            old_account_status=event.metadata_json.get("old_account_status"),
+            new_account_status=event.metadata_json.get("new_account_status"),
+            old_suspended_until=event.metadata_json.get("old_suspended_until"),
+            suspended_until=event.metadata_json.get("suspended_until"),
+            reason=event.metadata_json.get("reason"),
+            internal_note=event.metadata_json.get("internal_note"),
+            created_at=event.created_at,
+        )
+        for event in events
+    ]
 
 
 @router.get("/roles", response_model=list[RoleCatalogResponse])

@@ -14,9 +14,11 @@ from crox.core.config import Settings
 from crox.core.rate_limit import NoopRateLimiter, RateLimiter
 from crox.issue_requests.models import IssueRequest
 from crox.issue_requests.models import IssueRequestAttachment
+from crox.notifications.service import NotificationService
 from crox.issues.models import (
     Issue,
     IssueComment,
+    IssueContentReportStatus,
     IssueCommentStatus,
     IssueHelpApplicationStatus,
     IssueSignal,
@@ -31,9 +33,12 @@ from crox.issues.schemas import (
     IssueChallengeReview,
     IssueCommentCreate,
     IssueCommentReview,
+    IssueContentReportTargetAction,
+    IssueContentReportReview,
     IssueHelpApplicationCreate,
     IssueHelpApplicationReview,
     IssueHelpAssignmentCreate,
+    IssueReportCreate,
     IssueSignalCreate,
     IssueStatusUpdate,
     IssueVideoUpdateCreate,
@@ -57,6 +62,7 @@ ALLOWED_VIDEO_UPDATE_CONTENT_TYPES = {
     "video/quicktime",
 }
 MAX_VIDEO_UPDATE_SIZE_BYTES = 200 * 1024 * 1024
+VIDEO_UPDATE_REVIEW_ESCALATION_REPORT_THRESHOLD = 5
 
 
 @dataclass(frozen=True, slots=True)
@@ -437,6 +443,46 @@ class IssueService:
         saved_comment = self._repository.save_comment(comment)
         return saved_comment, issue, author
 
+    def delete_comment_for_actor(
+        self,
+        *,
+        comment_id: str,
+        actor: ActorContext,
+    ):
+        row = self._repository.get_comment_with_issue(comment_id)
+        if row is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Comment not found.",
+            )
+        comment, issue, author = row
+        if comment.author_user_id != actor.user_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only the comment author can delete this comment.",
+            )
+        if comment.status in {IssueCommentStatus.HIDDEN, IssueCommentStatus.REJECTED}:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Comment not found.",
+            )
+        if comment.status != IssueCommentStatus.DELETED:
+            comment.status = IssueCommentStatus.DELETED
+            comment.review_reason = "Deleted by author."
+            comment.reviewed_at = datetime.now(UTC)
+            AuditLogRepository(self._repository.db).record(
+                event_type="issue_comment.deleted",
+                actor_user_id=actor.user_id,
+                target_user_id=author.id,
+                metadata_json={
+                    "issue_id": issue.id,
+                    "issue_slug": issue.slug,
+                    "comment_id": comment.id,
+                },
+            )
+        saved_comment = self._repository.save_comment(comment)
+        return saved_comment, issue, author
+
     def support_comment_for_actor(
         self,
         *,
@@ -588,6 +634,170 @@ class IssueService:
             status_filter=status_filter,
         )
 
+    def list_content_report_moderation_queue(
+        self,
+        *,
+        limit: int,
+        offset: int,
+        status_filter: IssueContentReportStatus | None,
+        target_type: str | None,
+    ):
+        self._validate_content_report_target_type(target_type)
+        return self._repository.list_content_report_moderation_page(
+            limit=limit,
+            offset=offset,
+            status_filter=status_filter,
+            target_type=target_type,
+        )
+
+    def get_content_report_moderation_item(
+        self,
+        *,
+        target_type: str,
+        report_id: str,
+    ):
+        self._validate_content_report_target_type(target_type)
+        items, _total = self._repository.list_content_report_moderation_page(
+            limit=1,
+            offset=0,
+            status_filter=None,
+            target_type=target_type,
+            report_id=report_id,
+        )
+        if not items:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Report not found.",
+            )
+        return items[0]
+
+    def review_content_report_for_actor(
+        self,
+        *,
+        target_type: str,
+        report_id: str,
+        reviewer: ActorContext,
+        payload: IssueContentReportReview,
+    ) -> None:
+        self._validate_content_report_target_type(target_type)
+        found = self._repository.resolve_content_report(
+            target_type=target_type,
+            report_id=report_id,
+            reviewer_user_id=reviewer.user_id,
+            status=payload.status,
+            review_reason=payload.review_reason,
+        )
+        if not found:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Report not found.",
+            )
+
+    def apply_content_report_action_for_actor(
+        self,
+        *,
+        target_type: str,
+        report_id: str,
+        reviewer: ActorContext,
+        payload: IssueContentReportTargetAction,
+    ) -> None:
+        self._validate_content_report_target_type(target_type)
+        action = payload.action
+        report_item = self.get_content_report_moderation_item(
+            target_type=target_type,
+            report_id=report_id,
+        )
+        reason = payload.reason.strip()
+        target_user_id: str | None = None
+        if action == "restore" and target_type != "video_update":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Only clips can be restored from the report queue.",
+            )
+
+        if target_type == "issue":
+            issue = self._repository.get_any_by_slug(str(report_item["issue_slug"]))
+            if issue is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Issue not found.",
+                )
+            issue.status = IssueStatus.ARCHIVED
+            target_user_id = issue.creator_user_id
+            self._repository.save_issue(issue)
+        elif target_type == "comment":
+            row = self._repository.get_comment_with_issue(str(report_item["target_id"]))
+            if row is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Comment not found.",
+                )
+            comment, _issue, author = row
+            comment.status = IssueCommentStatus.HIDDEN
+            comment.review_reason = reason
+            comment.reviewed_by_user_id = reviewer.user_id
+            comment.reviewed_at = datetime.now(UTC)
+            target_user_id = author.id
+            self._repository.save_comment(comment)
+        elif target_type == "video_update":
+            row = self._repository.get_video_update_with_issue(
+                str(report_item["target_id"])
+            )
+            if row is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Video update not found.",
+                )
+            video_update, _issue, creator = row
+            if action == "restore":
+                video_update.status = IssueVideoUpdateStatus.APPROVED
+            else:
+                video_update.status = IssueVideoUpdateStatus.HIDDEN
+            video_update.review_reason = reason
+            video_update.reviewed_by_user_id = reviewer.user_id
+            video_update.reviewed_at = datetime.now(UTC)
+            target_user_id = creator.id
+            self._repository.save_video_update(video_update)
+
+        found = self._repository.resolve_content_report(
+            target_type=target_type,
+            report_id=report_id,
+            reviewer_user_id=reviewer.user_id,
+            status=IssueContentReportStatus.ACTIONED,
+            review_reason=reason,
+        )
+        if not found:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Report not found.",
+            )
+
+        if action == "hide" and target_user_id is not None and target_user_id != reviewer.user_id:
+            NotificationService(self._repository.db).notify_reported_content_hidden(
+                user_id=target_user_id,
+                target_type=target_type,
+                target_id=str(report_item["target_id"]),
+                issue_slug=str(report_item["issue_slug"]),
+                issue_title=str(report_item["issue_title"]),
+                report_id=report_id,
+                reason=reason,
+            )
+
+        AuditLogRepository(self._repository.db).record(
+            event_type=f"content_report.target_{'restored' if action == 'restore' else 'hidden'}",
+            actor_user_id=reviewer.user_id,
+            target_user_id=target_user_id,
+            metadata_json={
+                "report_id": report_id,
+                "target_type": target_type,
+                "target_id": str(report_item["target_id"]),
+                "issue_id": str(report_item["issue_id"]),
+                "issue_slug": str(report_item["issue_slug"]),
+                "action": action,
+                "reason": reason,
+            },
+        )
+
     def create_video_update_upload_url(
         self,
         *,
@@ -597,6 +807,7 @@ class IssueService:
         storage_signer: StorageSigner,
     ):
         issue = self._get_public_issue_by_slug(slug)
+        self._require_video_upload_allowed(actor.user_id)
         self._validate_video_update_file(
             content_type=payload.content_type,
             size_bytes=payload.size_bytes,
@@ -627,6 +838,7 @@ class IssueService:
         payload: IssueVideoUpdateCreate,
     ) -> IssueVideoUpdate:
         issue = self._get_public_issue_by_slug(slug)
+        self._require_video_upload_allowed(actor.user_id)
         title = payload.title.strip()
         caption = payload.caption.strip()
         if not title:
@@ -674,20 +886,71 @@ class IssueService:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Video update not found.",
             )
-        video_update, issue, _creator = row
+        video_update, issue, creator = row
         if video_update.status != IssueVideoUpdateStatus.APPROVED:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Video update not found.",
             )
         reporter = self._require_user(actor.user_id)
+        if video_update.creator_user_id == actor.user_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="You cannot report your own clip.",
+            )
         report = self._repository.upsert_video_update_report(
             video_update_id=video_update.id,
             reporter_user_id=actor.user_id,
             reason=payload.reason,
             message=payload.message or None,
         )
+        self._escalate_reported_video_update_if_needed(
+            video_update=video_update,
+            issue=issue,
+            creator=creator,
+            triggered_by_user_id=actor.user_id,
+        )
         return report, video_update, issue, reporter
+
+    def report_issue_for_actor(
+        self,
+        *,
+        slug: str,
+        actor: ActorContext,
+        payload: IssueReportCreate,
+    ):
+        issue = self._get_public_issue_by_slug(slug)
+        reporter = self._require_user(actor.user_id)
+        report = self._repository.upsert_issue_report(
+            issue_id=issue.id,
+            reporter_user_id=actor.user_id,
+            reason=payload.reason,
+            message=payload.message or None,
+        )
+        return report, issue, reporter
+
+    def report_comment_for_actor(
+        self,
+        *,
+        comment_id: str,
+        actor: ActorContext,
+        payload: IssueReportCreate,
+    ):
+        row = self._repository.get_visible_comment_with_issue(comment_id)
+        if row is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Comment not found.",
+            )
+        comment, issue, _author = row
+        reporter = self._require_user(actor.user_id)
+        report = self._repository.upsert_comment_report(
+            comment_id=comment.id,
+            reporter_user_id=actor.user_id,
+            reason=payload.reason,
+            message=payload.message or None,
+        )
+        return report, comment, issue, reporter
 
     def review_video_update_for_actor(
         self,
@@ -837,6 +1100,83 @@ class IssueService:
             )
         return user
 
+    def _require_video_upload_allowed(self, user_id: str) -> None:
+        user = self._require_user(user_id)
+        now = datetime.now(UTC)
+        blocked_at = user.video_upload_blocked_at
+        paused_until = user.video_upload_paused_until
+        if blocked_at is not None:
+            reason = (
+                user.video_upload_restriction_reason
+                or "Video uploads are blocked pending moderator review."
+            )
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Video uploads are blocked. Reason: {reason}",
+            )
+        if paused_until is not None and paused_until.tzinfo is None:
+            paused_until = paused_until.replace(tzinfo=UTC)
+        if paused_until is not None and paused_until > now:
+            reason = (
+                user.video_upload_restriction_reason
+                or "Video uploads are paused pending moderator review."
+            )
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    "Video uploads are paused until "
+                    f"{paused_until.isoformat()}. Reason: {reason}"
+                ),
+            )
+
+    def _escalate_reported_video_update_if_needed(
+        self,
+        *,
+        video_update: IssueVideoUpdate,
+        issue: Issue,
+        creator: User,
+        triggered_by_user_id: str,
+    ) -> None:
+        if video_update.status != IssueVideoUpdateStatus.APPROVED:
+            return
+        report_count = self._repository.count_pending_video_update_reporters(
+            video_update.id
+        )
+        if report_count < VIDEO_UPDATE_REVIEW_ESCALATION_REPORT_THRESHOLD:
+            return
+        if video_update.report_escalated_at is not None:
+            return
+
+        now = datetime.now(UTC)
+        reason = (
+            f"Clip reached {report_count} public reports. "
+            "Moderator review is required."
+        )
+        video_update.report_escalated_at = now
+        video_update.report_escalation_reason = reason
+        video_update.report_escalation_count = report_count
+        self._repository.save_video_update(video_update)
+        NotificationService(self._repository.db).notify_moderators_clip_report_escalated(
+            creator_user_id=creator.id,
+            video_update_id=video_update.id,
+            issue_slug=issue.slug,
+            issue_title=issue.title,
+            reason=reason,
+            report_count=report_count,
+        )
+        AuditLogRepository(self._repository.db).record(
+            event_type="issue_video_update.report_escalated",
+            actor_user_id=triggered_by_user_id,
+            target_user_id=creator.id,
+            metadata_json={
+                "issue_id": issue.id,
+                "issue_slug": issue.slug,
+                "video_update_id": video_update.id,
+                "report_count": report_count,
+                "reason": reason,
+            },
+        )
+
     def _build_video_update_storage_key(self, *, issue_id: str, file_name: str) -> str:
         safe_name = PurePosixPath(file_name).name or "video-update"
         return f"issue-video-updates/{issue_id}/{uuid4()}-{safe_name}"
@@ -863,6 +1203,15 @@ class IssueService:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Video update aspect ratio is too tall.",
+            )
+
+    def _validate_content_report_target_type(self, target_type: str | None) -> None:
+        if target_type is None:
+            return
+        if target_type not in {"issue", "comment", "video_update"}:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Report target type must be issue, comment, or video_update.",
             )
 
 

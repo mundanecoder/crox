@@ -187,6 +187,7 @@ class UserService:
             user.username = next_username
             user.username_updated_at = datetime.now(UTC)
 
+        user.show_display_name_on_profile = payload.show_display_name_on_profile
         user.show_email_on_profile = payload.show_email_on_profile
         user.show_location_on_profile = payload.show_location_on_profile
         user.show_languages_on_profile = payload.show_languages_on_profile
@@ -291,7 +292,11 @@ class UserService:
         return PublicUserProfileResponse(
             id=user.id,
             handle=public_handle,
-            display_name=user.display_name or public_handle,
+            display_name=(
+                user.display_name
+                if user.show_display_name_on_profile and not is_private and user.display_name
+                else public_handle
+            ),
             avatar_url=user.avatar_url,
             username=user.username,
             email=user.email if user.show_email_on_profile and not is_private else None,
@@ -430,7 +435,11 @@ class UserService:
             requester_user_id=contact_request.requester_user_id,
             recipient_user_id=contact_request.recipient_user_id,
             requester_handle=requester_handle,
-            requester_display_name=requester.display_name or requester_handle,
+            requester_display_name=(
+                requester.display_name
+                if requester.show_display_name_on_profile and requester.display_name
+                else requester_handle
+            ),
             requester_avatar_url=requester.avatar_url,
             status=str(contact_request.status),
             message=contact_request.message,

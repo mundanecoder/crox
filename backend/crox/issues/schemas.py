@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -7,6 +8,7 @@ from crox.issue_requests.schemas import normalize_help_types
 from crox.issues.models import (
     IssueChallengeStatus,
     IssueCommentStatus,
+    IssueContentReportStatus,
     IssueHelpApplicationStatus,
     IssueHelpAssignmentStatus,
     IssueSignalType,
@@ -230,6 +232,9 @@ class IssueVideoUpdateResponse(BaseModel):
     status: IssueVideoUpdateStatus
     review_reason: str | None
     report_count: int = 0
+    report_escalated_at: datetime | None = None
+    report_escalation_reason: str | None = None
+    report_escalation_count: int = 0
     created_at: datetime
     updated_at: datetime
 
@@ -249,6 +254,92 @@ class IssueVideoUpdateReportCreate(BaseModel):
     @classmethod
     def strip_report_message(cls, value: str) -> str:
         return value.strip()
+
+
+IssueReportCreate = IssueVideoUpdateReportCreate
+
+
+class IssueContentReportReview(BaseModel):
+    status: IssueContentReportStatus
+    review_reason: str = Field(min_length=5, max_length=1200)
+
+    @field_validator("review_reason")
+    @classmethod
+    def strip_content_report_review_reason(cls, value: str) -> str:
+        return value.strip()
+
+    @model_validator(mode="after")
+    def require_final_report_status(self) -> "IssueContentReportReview":
+        if self.status == IssueContentReportStatus.PENDING_REVIEW:
+            raise ValueError("Report review status must be dismissed or actioned.")
+        return self
+
+
+class IssueContentReportTargetAction(BaseModel):
+    action: Literal["hide", "restore"]
+    reason: str = Field(min_length=5, max_length=1200)
+
+    @field_validator("reason")
+    @classmethod
+    def strip_content_report_action_reason(cls, value: str) -> str:
+        return value.strip()
+
+
+class IssueContentReportResponse(BaseModel):
+    id: str
+    target_type: str
+    target_id: str
+    issue_id: str
+    issue_slug: str
+    issue_title: str
+    target_title: str
+    target_excerpt: str
+    target_status: str
+    reporter_user_id: str
+    reporter_display_name: str
+    reporter_email: str | None
+    reason: IssueVideoUpdateReportReason
+    message: str | None
+    status: IssueContentReportStatus
+    created_at: datetime
+    updated_at: datetime
+    reviewed_by_user_id: str | None
+    review_reason: str | None
+    reviewed_at: datetime | None
+
+
+class IssueContentReportPageResponse(BaseModel):
+    items: list[IssueContentReportResponse]
+    total: int
+    limit: int
+    offset: int
+
+
+class IssueReportResponse(BaseModel):
+    id: str
+    issue_id: str
+    issue_slug: str
+    issue_title: str
+    reporter_user_id: str
+    reporter_display_name: str
+    reason: IssueVideoUpdateReportReason
+    message: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class IssueCommentReportResponse(BaseModel):
+    id: str
+    comment_id: str
+    issue_id: str
+    issue_slug: str
+    issue_title: str
+    reporter_user_id: str
+    reporter_display_name: str
+    reason: IssueVideoUpdateReportReason
+    message: str | None
+    created_at: datetime
+    updated_at: datetime
 
 
 class IssueVideoUpdateReportResponse(BaseModel):

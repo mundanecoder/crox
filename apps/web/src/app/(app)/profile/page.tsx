@@ -19,6 +19,7 @@ import {
   getMyParticipationSummary,
   type ParticipationSummary,
 } from "@/lib/crox-participation";
+import { croxPublicDisplayName } from "@/lib/crox-permissions";
 import { cn } from "@/lib/utils";
 
 type ProfileTab = "activity" | "credits";
@@ -58,13 +59,22 @@ export default function ProfilePage() {
   const [isCreditsLoading, setIsCreditsLoading] = useState(true);
   const [creditsError, setCreditsError] = useState<string | null>(null);
   const isLoading = !isClerkLoaded || isCroxUserLoading;
-  const displayName =
-    clerkUser?.fullName ??
-    clerkUser?.firstName ??
-    croxUser?.display_name ??
-    croxUser?.username ??
-    "Crox user";
-  const email = clerkUser?.primaryEmailAddress?.emailAddress ?? croxUser?.email ?? "";
+  const displayName = croxPublicDisplayName(
+    croxUser,
+    clerkUser?.fullName ?? clerkUser?.firstName ?? "Crox user",
+  );
+  const username = croxUser?.username ? `@${croxUser.username}` : null;
+  const shouldShowHandleUnderName = Boolean(
+    username && displayName.toLowerCase() !== username.replace("@", "").toLowerCase(),
+  );
+  const email =
+    croxUser?.show_email_on_profile
+      ? clerkUser?.primaryEmailAddress?.emailAddress ?? croxUser.email ?? ""
+      : "";
+  const location =
+    croxUser?.show_location_on_profile
+      ? [croxUser.district, croxUser.state].filter(Boolean).join(", ")
+      : "";
   const joinedAt = clerkUser?.createdAt
     ? new Intl.DateTimeFormat("en-IN", {
         day: "2-digit",
@@ -172,9 +182,11 @@ export default function ProfilePage() {
                   aria-hidden="true"
                 />
               </div>
-              <p className="truncate text-sm font-semibold text-muted-foreground">
-                {email || "Signed in Crox user"}
-              </p>
+              {shouldShowHandleUnderName ? (
+                <p className="truncate text-sm font-semibold text-muted-foreground">
+                  {username}
+                </p>
+              ) : null}
             </div>
           </div>
           <Button variant="secondary" asChild>
@@ -202,6 +214,59 @@ export default function ProfilePage() {
             value={String(croxUser?.following_count ?? 0)}
           />
         </div>
+
+        <div className="mt-3 grid gap-2 sm:grid-cols-2">
+          {username ? (
+            <ProfileFact
+              icon="material-symbols:alternate-email-rounded"
+              label="Username"
+              value={username}
+            />
+          ) : null}
+          {email ? (
+            <ProfileFact
+              icon="material-symbols:mail-rounded"
+              label="Email"
+              value={email}
+            />
+          ) : null}
+          {location ? (
+            <ProfileFact
+              icon="material-symbols:location-on-rounded"
+              label="Location"
+              value={location}
+            />
+          ) : null}
+          {croxUser?.show_languages_on_profile && croxUser.preferred_languages.length ? (
+            <ProfileFact
+              icon="material-symbols:translate-rounded"
+              label="Languages"
+              value={croxUser.preferred_languages.join(", ")}
+            />
+          ) : null}
+          {croxUser?.show_topics_on_profile && croxUser.interest_topics.length ? (
+            <ProfileFact
+              icon="material-symbols:interests-rounded"
+              label="Focus areas"
+              value={croxUser.interest_topics.join(", ")}
+            />
+          ) : null}
+          {croxUser?.show_participation_intent_on_profile &&
+          croxUser.participation_intent ? (
+            <ProfileFact
+              icon="material-symbols:volunteer-activism-rounded"
+              label="Participation"
+              value={croxUser.participation_intent}
+            />
+          ) : null}
+        </div>
+
+        {croxUser?.show_help_note_on_profile && croxUser.help_note ? (
+          <div className="mt-3 rounded-xl bg-muted/18 p-3 ring-1 ring-border/20 dark:ring-white/8">
+            <p className="text-xs font-semibold text-muted-foreground">Help note</p>
+            <p className="mt-1 text-sm font-semibold leading-6">{croxUser.help_note}</p>
+          </div>
+        ) : null}
       </header>
 
       <section

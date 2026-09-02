@@ -55,6 +55,7 @@ class User(Base):
     profile_visibility: Mapped[ProfileVisibility] = mapped_column(
         String, default=ProfileVisibility.PUBLIC.value
     )
+    show_display_name_on_profile: Mapped[bool] = mapped_column(Boolean, default=True)
     show_email_on_profile: Mapped[bool] = mapped_column(Boolean, default=False)
     show_location_on_profile: Mapped[bool] = mapped_column(Boolean, default=True)
     show_languages_on_profile: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -85,6 +86,15 @@ class User(Base):
     )
     restricted_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
+    )
+    video_upload_paused_until: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    video_upload_blocked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    video_upload_restriction_reason: Mapped[str | None] = mapped_column(
+        Text, nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC)

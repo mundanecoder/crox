@@ -6,6 +6,7 @@ import {
 import { Icon } from "@iconify/react";
 import Link from "next/link";
 
+import { ContentReportButton } from "@/components/app/content-report-button";
 import { FeedIssueActions } from "@/components/app/feed-issue-actions";
 import { IssueAttachmentCarousel } from "@/components/app/issue-attachment-carousel";
 import { IssueDiscussionThread } from "@/components/app/issue-discussion-thread";
@@ -20,7 +21,7 @@ export function IssueCard({ issue, compact = false }: { issue: IssueRoom; compac
   const comments = issue.comments ?? [];
 
   return (
-    <article className="group mx-3 my-4 rounded-2xl border border-border/30 bg-background px-5 py-5 transition hover:-translate-y-px hover:border-border/60 hover:bg-muted/10 dark:border-white/8 dark:hover:border-white/16 sm:mx-4 sm:px-6">
+    <article className="group border-t border-border/35 bg-background px-4 py-5 transition hover:bg-muted/10 dark:border-white/8 sm:px-6">
       <div className="flex items-start gap-3">
         <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground ring-1 ring-border/25 dark:ring-white/8">
           {issue.creatorProfileIsPublic && issue.createdByAvatarUrl ? (
@@ -82,6 +83,7 @@ export function IssueCard({ issue, compact = false }: { issue: IssueRoom; compac
                   <span className="sm:hidden">Create</span>
                 </Link>
               </Button>
+              <ContentReportButton compact targetId={issue.slug} targetType="issue" />
             </div>
           </div>
 

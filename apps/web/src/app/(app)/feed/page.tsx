@@ -116,22 +116,22 @@ export default async function FeedPage() {
           {evidencePosts.map(({ issue, file }) => (
             <article
               key={`evidence-${file.id}`}
-              className="group overflow-hidden rounded-2xl bg-muted/20 ring-1 ring-border/20 transition hover:bg-muted/30 dark:ring-white/8"
+              className="group border-t border-border/35 py-4 transition hover:bg-muted/10 dark:border-white/8"
             >
               <Link href={`/issues/${issue.slug}#evidence`} className="block">
                 {file.type === "image" && file.url ? (
                   <img
                     src={file.url}
                     alt={file.fileName}
-                    className="aspect-[16/9] w-full object-cover transition duration-500 group-hover:scale-[1.01]"
+                    className="aspect-[16/9] w-full rounded-xl object-cover transition duration-500 group-hover:scale-[1.01]"
                   />
                 ) : (
-                  <div className="flex aspect-[16/9] w-full items-center justify-center bg-brand/10 text-brand">
+                  <div className="flex aspect-[16/9] w-full items-center justify-center rounded-xl bg-brand/10 text-brand">
                     <FileText className="size-7" aria-hidden="true" />
                   </div>
                 )}
               </Link>
-              <div className="p-4">
+              <div className="pt-4">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
@@ -212,7 +212,7 @@ export default async function FeedPage() {
           {discussionItems.map(({ issue, comment, parentAuthor }) => (
             <article
               key={`discussion-${comment.id}`}
-              className="rounded-3xl bg-muted/20 p-4 ring-1 ring-border/20 dark:ring-white/8"
+              className="border-t border-border/35 py-4 dark:border-white/8"
             >
               <div className="flex items-start gap-3">
                 <Link
@@ -343,7 +343,7 @@ function EmptyFeedState({
 function PostEvidenceBadge({
   status,
 }: {
-  status: "Verified" | "Under review" | "Needs source";
+  status: "Verified" | "Under review" | "Needs source" | "Deleted";
 }) {
   if (status === "Verified") {
     return (
@@ -359,6 +359,15 @@ function PostEvidenceBadge({
       <span className="inline-flex items-center gap-1 rounded-full bg-destructive/10 px-2 py-0.5 font-semibold text-destructive">
         <AlertTriangle className="size-3" aria-hidden="true" />
         Needs source
+      </span>
+    );
+  }
+
+  if (status === "Deleted") {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-muted/55 px-2 py-0.5 font-semibold text-muted-foreground">
+        <FileText className="size-3" aria-hidden="true" />
+        Deleted
       </span>
     );
   }

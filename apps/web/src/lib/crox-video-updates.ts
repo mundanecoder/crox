@@ -34,6 +34,9 @@ export type IssueVideoUpdate = {
   status: IssueVideoUpdateStatus;
   review_reason: string | null;
   report_count: number;
+  report_escalated_at: string | null;
+  report_escalation_reason: string | null;
+  report_escalation_count: number;
   created_at: string;
   updated_at: string;
 };

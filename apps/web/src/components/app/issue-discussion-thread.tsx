@@ -1,18 +1,26 @@
 "use client";
 
 import { SignInButton, useAuth } from "@clerk/nextjs";
-import { ChevronDown, ChevronUp, MessageCircle, Reply, ThumbsDown } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronUp,
+  MessageCircle,
+  Reply,
+  ThumbsDown,
+  Trash2,
+} from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 
 import { Article19CommentGate } from "@/components/app/article-19-comment-gate";
+import { ContentReportButton } from "@/components/app/content-report-button";
 import { IssueSupportButton } from "@/components/app/issue-support-button";
 import { UserAvatar } from "@/components/app/user-avatar";
 import { useCurrentCroxUser } from "@/hooks/current-crox-user-provider";
 import type { IssueComment } from "@/lib/crox-data";
-import { createIssueComment } from "@/lib/crox-issues";
+import { createIssueComment, deleteIssueComment } from "@/lib/crox-issues";
 import { acknowledgeArticle19CommentRules } from "@/lib/crox-users";
 import { cn } from "@/lib/utils";
 
@@ -88,12 +96,15 @@ function DiscussionComment({
   const [isReplying, setIsReplying] = useState(false);
   const [replyBody, setReplyBody] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
   const [isGateOpen, setIsGateOpen] = useState(false);
   const [isAcknowledging, setIsAcknowledging] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [gateErrorMessage, setGateErrorMessage] = useState<string | null>(null);
   const replies = depth < maxDepth ? comment.replies ?? [] : [];
-  const canReply = depth < maxDepth;
+  const isDeleted = comment.status === "Deleted";
+  const canReply = depth < maxDepth && !isDeleted;
+  const canDelete = !isDeleted && croxUser?.id === comment.authorUserId;
 
   async function submitReply(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -153,6 +164,23 @@ function DiscussionComment({
     }
   }
 
+  async function deleteOwnComment() {
+    if (!window.confirm("Delete this comment?")) return;
+
+    setErrorMessage(null);
+    setIsDeleting(true);
+    try {
+      await deleteIssueComment(comment.id, getToken);
+      router.refresh();
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error ? error.message : "Comment could not be deleted.",
+      );
+    } finally {
+      setIsDeleting(false);
+    }
+  }
+
   return (
     <>
       <div
@@ -162,87 +190,147 @@ function DiscussionComment({
         )}
       >
         <div className="relative flex shrink-0 flex-col items-center">
-        <Link
-          href={`/profiles/${comment.authorHandle}`}
-          className={cn(
-            "flex shrink-0 items-center justify-center",
-            compact ? (depth > 1 ? "size-6" : "size-7") : depth > 1 ? "size-7" : "size-9",
+          {isDeleted ? (
+            <div
+              className={cn(
+                "flex shrink-0 items-center justify-center",
+                compact
+                  ? depth > 1
+                    ? "size-6"
+                    : "size-7"
+                  : depth > 1
+                    ? "size-7"
+                    : "size-9",
+              )}
+            >
+              <UserAvatar
+                name="Deleted comment"
+                size={compact || depth > 1 ? "sm" : "md"}
+                className={cn(depth > 1 && "size-7 rounded-full text-[10px]")}
+              />
+            </div>
+          ) : (
+            <Link
+              href={`/profiles/${comment.authorHandle}`}
+              className={cn(
+                "flex shrink-0 items-center justify-center",
+                compact
+                  ? depth > 1
+                    ? "size-6"
+                    : "size-7"
+                  : depth > 1
+                    ? "size-7"
+                    : "size-9",
+              )}
+            >
+              <UserAvatar
+                imageUrl={comment.authorAvatarUrl}
+                name={comment.author}
+                size={compact || depth > 1 ? "sm" : "md"}
+                className={cn(depth > 1 && "size-7 rounded-full text-[10px]")}
+              />
+            </Link>
           )}
-        >
-          <UserAvatar
-            imageUrl={comment.authorAvatarUrl}
-            name={comment.author}
-            size={compact || depth > 1 ? "sm" : "md"}
-            className={cn(depth > 1 && "size-7 rounded-full text-[10px]")}
-          />
-        </Link>
         </div>
 
         <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-          <Link
-            href={`/profiles/${comment.authorHandle}`}
-            className="text-xs font-black text-foreground transition hover:text-brand"
+          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            {isDeleted ? (
+              <span className="text-xs font-black text-muted-foreground">
+                Deleted comment
+              </span>
+            ) : (
+              <Link
+                href={`/profiles/${comment.authorHandle}`}
+                className="text-xs font-black text-foreground transition hover:text-brand"
+              >
+                @{comment.authorHandle}
+              </Link>
+            )}
+            <span className="text-xs font-semibold text-muted-foreground">
+              {comment.time}
+            </span>
+            {isDeleted ? null : (
+              <span className="text-xs text-muted-foreground">{comment.role}</span>
+            )}
+          </div>
+
+          <p
+            className={cn(
+              "mt-1 whitespace-pre-wrap font-semibold text-foreground",
+              compact ? "text-xs leading-5" : "text-sm leading-6",
+              isDeleted && "italic text-muted-foreground",
+            )}
           >
-            @{comment.authorHandle}
-          </Link>
-          <span className="text-xs font-semibold text-muted-foreground">
-            {comment.time}
-          </span>
-        </div>
-
-        <p
-          className={cn(
-            "mt-1 whitespace-pre-wrap font-semibold text-foreground",
-            compact ? "text-xs leading-5" : "text-sm leading-6",
-          )}
-        >
-          {comment.body}
-        </p>
-
-        {comment.evidenceRef ? (
-          <p className="mt-1 text-[11px] font-semibold text-muted-foreground">
-            Evidence: {comment.evidenceRef}
+            {comment.body}
           </p>
-        ) : null}
 
-        <div className="mt-2 flex flex-wrap items-center gap-3 text-xs font-black text-muted-foreground">
-          <IssueSupportButton
-            kind="comment"
-            targetId={comment.id}
-            initialCount={comment.support}
-            icon="thumb"
-            className="h-6 border-transparent bg-transparent px-1 text-xs hover:bg-muted hover:text-foreground"
-          />
-          <button
-            type="button"
-            className="inline-flex h-6 items-center gap-1 rounded-full px-1 transition hover:bg-muted hover:text-foreground"
-            aria-label="Dislike comment"
-            title="Dislike comment"
-          >
-            <ThumbsDown className="size-3.5" aria-hidden="true" />
-          </button>
-          {canReply && isSignedIn ? (
-            <button
-              type="button"
-              onClick={() => setIsReplying((current) => !current)}
-              className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-full px-1 transition hover:bg-muted hover:text-foreground"
-            >
-              <Reply className="size-3.5" aria-hidden="true" />
-              Reply
-            </button>
-          ) : canReply ? (
-            <SignInButton mode="redirect" forceRedirectUrl={`/issues/${slug}#discussion`}>
+          {comment.evidenceRef ? (
+            <p className="mt-1 text-[11px] font-semibold text-muted-foreground">
+              Evidence: {comment.evidenceRef}
+            </p>
+          ) : null}
+
+          {!isDeleted ? (
+            <div className="mt-2 flex flex-wrap items-center gap-3 text-xs font-black text-muted-foreground">
+              <IssueSupportButton
+                kind="comment"
+                targetId={comment.id}
+                initialCount={comment.support}
+                icon="thumb"
+                className="h-6 border-transparent bg-transparent px-1 text-xs hover:bg-muted hover:text-foreground"
+              />
               <button
                 type="button"
-                className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-full px-1 transition hover:bg-muted hover:text-foreground"
+                className="inline-flex h-6 items-center gap-1 rounded-full px-1 transition hover:bg-muted hover:text-foreground"
+                aria-label="Dislike comment"
+                title="Dislike comment"
               >
-                <Reply className="size-3.5" aria-hidden="true" />
-                Reply
+                <ThumbsDown className="size-3.5" aria-hidden="true" />
               </button>
-            </SignInButton>
+              <ContentReportButton compact targetId={comment.id} targetType="comment" />
+              {canDelete ? (
+                <button
+                  type="button"
+                  onClick={() => void deleteOwnComment()}
+                  disabled={isDeleting}
+                  className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-full px-1 text-destructive transition hover:bg-destructive/10 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <Trash2 className="size-3.5" aria-hidden="true" />
+                  {isDeleting ? "Deleting" : "Delete"}
+                </button>
+              ) : null}
+              {canReply && isSignedIn ? (
+                <button
+                  type="button"
+                  onClick={() => setIsReplying((current) => !current)}
+                  className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-full px-1 transition hover:bg-muted hover:text-foreground"
+                >
+                  <Reply className="size-3.5" aria-hidden="true" />
+                  Reply
+                </button>
+              ) : canReply ? (
+                <SignInButton
+                  mode="redirect"
+                  forceRedirectUrl={`/issues/${slug}#discussion`}
+                >
+                  <button
+                    type="button"
+                    className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-full px-1 transition hover:bg-muted hover:text-foreground"
+                  >
+                    <Reply className="size-3.5" aria-hidden="true" />
+                    Reply
+                  </button>
+                </SignInButton>
+              ) : null}
+            </div>
           ) : null}
-        </div>
+
+          {errorMessage && !isReplying ? (
+            <p className="mt-2 rounded-lg bg-destructive/10 px-3 py-2 text-xs font-semibold text-destructive">
+              {errorMessage}
+            </p>
+          ) : null}
 
         {isReplying ? (
           <form onSubmit={submitReply} className="mt-3 grid gap-2">

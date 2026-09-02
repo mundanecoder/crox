@@ -22,6 +22,11 @@ export const metadata: Metadata = {
   title: "Crox | Public issues. Public accountability.",
   description:
     "Crox turns public issues into rooms for evidence, expert help, discussion, and accountable action.",
+  icons: {
+    icon: "/crox-mark.svg",
+    shortcut: "/crox-mark.svg",
+    apple: "/crox-mark.svg",
+  },
 };
 
 const themeInitScript = `
