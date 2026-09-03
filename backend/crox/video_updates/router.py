@@ -13,6 +13,7 @@ from crox.issues.models import IssueVideoUpdateStatus
 from crox.issues.router import video_update_report_response, video_update_response
 from crox.issues.schemas import (
     IssueVideoUpdateDelete,
+    IssueVideoUpdateFinalize,
     IssueVideoUpdatePageResponse,
     IssueVideoUpdateReportCreate,
     IssueVideoUpdateReportResponse,
@@ -98,6 +99,37 @@ def list_video_update_review_queue(
     )
 
 
+@router.get("/my", response_model=IssueVideoUpdatePageResponse)
+def list_my_video_updates(
+    actor: ActorContext = Depends(get_actor_context),
+    db: Session = Depends(get_db),
+    storage_signer: StorageSigner = Depends(get_storage_signer),
+    limit: int = Query(default=10, ge=1, le=50),
+    offset: int = Query(default=0, ge=0),
+) -> IssueVideoUpdatePageResponse:
+    issue_service = IssueService(db)
+    items, total = issue_service.list_my_video_updates(
+        actor=actor,
+        limit=limit,
+        offset=offset,
+    )
+    return IssueVideoUpdatePageResponse(
+        items=[
+            video_update_response(
+                video_update=video_update,
+                issue=issue,
+                creator=creator,
+                storage_signer=storage_signer,
+                report_count=issue_service.count_video_update_reports(video_update.id),
+            )
+            for video_update, issue, creator in items
+        ],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
+
+
 @router.patch("/moderation/{video_update_id}", response_model=IssueVideoUpdateResponse)
 def review_video_update(
     video_update_id: str,
@@ -141,6 +173,27 @@ def delete_video_update(
         video_update_id=video_update_id,
         reviewer=reviewer,
         payload=payload,
+    )
+
+
+@router.post("/{video_update_id}/finalize", response_model=IssueVideoUpdateResponse)
+def finalize_video_update(
+    video_update_id: str,
+    payload: IssueVideoUpdateFinalize,
+    actor: ActorContext = Depends(get_unrestricted_actor_context),
+    db: Session = Depends(get_db),
+    storage_signer: StorageSigner = Depends(get_storage_signer),
+) -> IssueVideoUpdateResponse:
+    video_update, issue, creator = IssueService(db).finalize_video_update_for_actor(
+        video_update_id=video_update_id,
+        actor=actor,
+        payload=payload,
+    )
+    return video_update_response(
+        video_update=video_update,
+        issue=issue,
+        creator=creator,
+        storage_signer=storage_signer,
     )
 
 

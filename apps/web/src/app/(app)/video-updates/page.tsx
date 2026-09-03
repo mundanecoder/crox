@@ -3,7 +3,7 @@
 import { useAuth } from "@clerk/nextjs";
 import { Icon } from "@iconify/react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import {
   type ChangeEvent,
   type FormEvent,
@@ -19,7 +19,8 @@ import { useCurrentCroxUser } from "@/hooks/current-crox-user-provider";
 import type { CroxUser } from "@/lib/crox-permissions";
 import { listPublicIssues, type Issue } from "@/lib/crox-issues";
 import {
-  createIssueVideoUpdate,
+  finalizeIssueVideoUpdate,
+  listMyVideoUpdates,
   listVideoUpdates,
   readVideoDimensions,
   uploadIssueVideoUpdate,
@@ -29,17 +30,17 @@ import {
 import { cn } from "@/lib/utils";
 
 const allowedVideoTypes = ["video/mp4", "video/webm", "video/quicktime"];
-const maxVideoSizeBytes = 200 * 1024 * 1024;
+const maxVideoSizeBytes = 10 * 1024 * 1024;
 
 export default function VideoUpdatesPage() {
   const { getToken } = useAuth();
   const { user: croxUser } = useCurrentCroxUser();
-  const router = useRouter();
   const searchParams = useSearchParams();
   const issueFromQuery = searchParams.get("issue") ?? "";
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [issues, setIssues] = useState<Issue[]>([]);
   const [updates, setUpdates] = useState<IssueVideoUpdate[]>([]);
+  const [myUploads, setMyUploads] = useState<IssueVideoUpdate[]>([]);
   const [selectedIssueSlug, setSelectedIssueSlug] = useState("");
   const [title, setTitle] = useState("");
   const [caption, setCaption] = useState("");
@@ -59,13 +60,20 @@ export default function VideoUpdatesPage() {
       setIsLoading(true);
       setErrorMessage(null);
       try {
-        const [issueRows, updatePage] = await Promise.all([
+        const [issueRows, updatePage, myUploadPage] = await Promise.all([
           listPublicIssues(),
           listVideoUpdates({ limit: 30 }),
+          listMyVideoUpdates(getToken, { limit: 8 }).catch(() => ({
+            items: [],
+            total: 0,
+            limit: 8,
+            offset: 0,
+          })),
         ]);
         if (!alive) return;
         setIssues(issueRows);
         setUpdates(updatePage.items);
+        setMyUploads(myUploadPage.items);
         setSelectedIssueSlug((current) => {
           if (current) return current;
           if (issueRows.some((issue) => issue.slug === issueFromQuery)) {
@@ -87,7 +95,7 @@ export default function VideoUpdatesPage() {
     return () => {
       alive = false;
     };
-  }, [issueFromQuery]);
+  }, [getToken, issueFromQuery]);
 
   const selectedIssue = useMemo(
     () => issues.find((issue) => issue.slug === selectedIssueSlug) ?? null,
@@ -135,20 +143,12 @@ export default function VideoUpdatesPage() {
       return;
     }
     if (selectedFile.size > maxVideoSizeBytes) {
-      setErrorMessage("Video updates must be 200 MB or smaller.");
+      setErrorMessage("Video updates must be 10 MB or smaller.");
       return;
     }
 
     try {
       const nextDimensions = await readVideoDimensions(selectedFile);
-      if (nextDimensions.width >= nextDimensions.height) {
-        setErrorMessage("Choose a vertical portrait video.");
-        return;
-      }
-      if (nextDimensions.height / nextDimensions.width > 2.4) {
-        setErrorMessage("This video is too tall for the update feed.");
-        return;
-      }
       setFile(selectedFile);
       setDimensions(nextDimensions);
       setPreviewUrl(URL.createObjectURL(selectedFile));
@@ -177,7 +177,7 @@ export default function VideoUpdatesPage() {
       return;
     }
     if (!file || !dimensions) {
-      setErrorMessage("Choose a vertical video before submitting.");
+      setErrorMessage("Choose a video before submitting.");
       return;
     }
 
@@ -191,20 +191,18 @@ export default function VideoUpdatesPage() {
         getToken,
         setUploadPercent,
       );
-      await createIssueVideoUpdate(
-        selectedIssue.slug,
+      await finalizeIssueVideoUpdate(
+        uploaded.video_update_id,
         {
           title: title.trim(),
           caption: caption.trim(),
-          video_storage_key: uploaded.storage_key,
-          video_file_name: uploaded.file_name,
-          video_content_type: uploaded.content_type,
-          video_size_bytes: uploaded.size_bytes,
           video_width: uploaded.video_width,
           video_height: uploaded.video_height,
         },
         getToken,
       );
+      const myUploadPage = await listMyVideoUpdates(getToken, { limit: 8 });
+      setMyUploads(myUploadPage.items);
       setTitle("");
       setCaption("");
       setFile(null);
@@ -214,8 +212,7 @@ export default function VideoUpdatesPage() {
         return null;
       });
       setUploadPercent(0);
-      setStatusMessage("Video update published to Feed.");
-      router.push("/feed");
+      setStatusMessage("Video uploaded and queued for processing.");
     } catch (error) {
       setErrorMessage(
         error instanceof Error ? error.message : "Video update could not be submitted.",
@@ -252,7 +249,7 @@ export default function VideoUpdatesPage() {
             <div>
               <h2 className="text-sm font-bold">Create content</h2>
               <p className="mt-1 text-sm leading-6 text-muted-foreground">
-                Publish a vertical video update linked to an approved issue.
+                Upload a short video update linked to an approved issue.
               </p>
             </div>
             <span className="rounded-full bg-brand/10 px-2.5 py-1 text-[11px] font-black uppercase tracking-[0.12em] text-brand">
@@ -343,7 +340,7 @@ export default function VideoUpdatesPage() {
 
             <label className="block">
               <span className="text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">
-                Vertical video
+                Video
               </span>
               <input
                 ref={fileInputRef}
@@ -364,14 +361,14 @@ export default function VideoUpdatesPage() {
                     muted
                     playsInline
                     preload="metadata"
-                    className="h-full w-full bg-black object-cover"
+                    className="h-full w-full bg-black object-contain"
                   />
                 ) : (
                   <div className="flex h-full flex-col items-center justify-center gap-2 px-4 text-center text-muted-foreground">
                     <Icon icon="material-symbols:smart-display-rounded" className="size-7 text-brand" aria-hidden="true" />
                     <p className="text-xs font-bold">Preview appears here</p>
                     <p className="text-[11px] leading-5">
-                      Choose a portrait video to check framing before upload.
+                      Choose a short video. Landscape and square clips will be adjusted to vertical.
                     </p>
                   </div>
                 )}
@@ -447,6 +444,104 @@ export default function VideoUpdatesPage() {
               </Button>
             </div>
           </form>
+        </section>
+
+        <section className="rounded-xl border border-border/30 bg-background p-4 dark:border-white/8">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-bold">Your recent uploads</h2>
+              <p className="mt-1 text-xs leading-5 text-muted-foreground">
+                Clips appear in Feed only after processing and safety checks.
+              </p>
+            </div>
+            <span className="rounded-full bg-muted px-2.5 py-1 text-[11px] font-black uppercase tracking-[0.12em] text-muted-foreground">
+              {myUploads.length} tracked
+            </span>
+          </div>
+
+          {isLoading ? (
+            <div className="mt-4 space-y-3">
+              {Array.from({ length: 2 }).map((_, index) => (
+                <div
+                  key={index}
+                  className="h-20 animate-pulse rounded-lg bg-muted/30"
+                />
+              ))}
+            </div>
+          ) : null}
+
+          {!isLoading && myUploads.length === 0 ? (
+            <div className="mt-4 rounded-lg bg-muted/20 px-3 py-4 text-sm text-muted-foreground">
+              Your uploaded clips and review status will appear here.
+            </div>
+          ) : null}
+
+          {!isLoading && myUploads.length > 0 ? (
+            <div className="mt-4 divide-y divide-border/25 dark:divide-white/8">
+              {myUploads.map((upload) => {
+                const statusMeta = getUploadStatusMeta(upload);
+                return (
+                  <article
+                    key={upload.id}
+                    className="flex flex-col gap-3 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={cn(
+                            "inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-[11px] font-black uppercase tracking-[0.12em]",
+                            statusMeta.className,
+                          )}
+                        >
+                          <Icon icon={statusMeta.icon} className="size-3.5" aria-hidden="true" />
+                          {statusMeta.label}
+                        </span>
+                        <span className="text-xs font-semibold text-muted-foreground">
+                          {formatDate(upload.created_at)}
+                        </span>
+                      </div>
+                      <h3 className="mt-2 truncate text-sm font-bold">
+                        {upload.title || upload.video_file_name}
+                      </h3>
+                      <p className="mt-1 line-clamp-2 text-xs leading-5 text-muted-foreground">
+                        {statusMeta.description}
+                      </p>
+                      {upload.review_reason || upload.moderation_reason || upload.processing_error ? (
+                        <p className="mt-2 line-clamp-2 text-xs font-semibold text-muted-foreground">
+                          {upload.review_reason || upload.moderation_reason || upload.processing_error}
+                        </p>
+                      ) : null}
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        className="h-8 rounded-lg px-2.5 text-xs"
+                        asChild
+                      >
+                        <Link href={`/issues/${upload.issue_slug}`}>
+                          <Icon icon="material-symbols:forum-rounded" className="size-3.5" aria-hidden="true" />
+                          Room
+                        </Link>
+                      </Button>
+                      {upload.status === "published" || upload.status === "approved" ? (
+                        <Button
+                          size="sm"
+                          className="h-8 rounded-lg bg-brand px-2.5 text-xs text-primary-foreground hover:bg-brand/90"
+                          asChild
+                        >
+                          <Link href="/feed">
+                            <Icon icon="material-symbols:play-circle-rounded" className="size-3.5" aria-hidden="true" />
+                            Feed
+                          </Link>
+                        </Button>
+                      ) : null}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          ) : null}
         </section>
 
         <section>
@@ -560,6 +655,79 @@ function ContentChoice({
       {label}
     </button>
   );
+}
+
+function getUploadStatusMeta(upload: IssueVideoUpdate) {
+  if (upload.status === "uploading") {
+    return {
+      label: "Uploading",
+      icon: "material-symbols:cloud-upload-rounded",
+      className: "bg-sky-500/10 text-sky-300",
+      description: "Upload started. Finish the upload to begin processing.",
+    };
+  }
+  if (upload.status === "processing") {
+    return {
+      label: "Processing",
+      icon: "material-symbols:progress-activity-rounded",
+      className: "bg-brand/10 text-brand",
+      description: "We are preparing this clip. It will appear publicly after checks.",
+    };
+  }
+  if (upload.status === "moderating") {
+    return {
+      label: "Checking",
+      icon: "material-symbols:shield-rounded",
+      className: "bg-amber-500/10 text-amber-300",
+      description: "Safety checks are running before this clip can be published.",
+    };
+  }
+  if (upload.status === "review_required") {
+    return {
+      label: "Needs review",
+      icon: "material-symbols:rate-review-rounded",
+      className: "bg-amber-500/10 text-amber-300",
+      description: "A moderator needs to review this clip before it appears publicly.",
+    };
+  }
+  if (upload.status === "rejected") {
+    return {
+      label: "Rejected",
+      icon: "material-symbols:block-rounded",
+      className: "bg-destructive/10 text-destructive",
+      description: "This clip was not published. Check the reason below.",
+    };
+  }
+  if (upload.status === "hidden") {
+    return {
+      label: "Hidden",
+      icon: "material-symbols:visibility-off-rounded",
+      className: "bg-destructive/10 text-destructive",
+      description: "This clip is hidden from public view.",
+    };
+  }
+  if (upload.status === "processing_failed") {
+    return {
+      label: "Failed",
+      icon: "material-symbols:error-rounded",
+      className: "bg-destructive/10 text-destructive",
+      description: "The clip could not be prepared. Check the reason below.",
+    };
+  }
+  if (upload.status === "published" || upload.status === "approved") {
+    return {
+      label: "Published",
+      icon: "material-symbols:check-circle-rounded",
+      className: "bg-emerald-500/10 text-emerald-300",
+      description: "This clip is public and can appear in Feed and Clips.",
+    };
+  }
+  return {
+    label: "Queued",
+    icon: "material-symbols:schedule-rounded",
+    className: "bg-muted text-muted-foreground",
+    description: "This clip is queued for the next step.",
+  };
 }
 
 function getVideoUploadRestriction(user: CroxUser | null) {

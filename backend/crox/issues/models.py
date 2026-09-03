@@ -60,10 +60,17 @@ class IssueSignalType(StrEnum):
 
 
 class IssueVideoUpdateStatus(StrEnum):
+    UPLOADING = "uploading"
+    PROCESSING = "processing"
+    MODERATING = "moderating"
+    PUBLISHED = "published"
+    REVIEW_REQUIRED = "review_required"
     SUBMITTED = "submitted"
     APPROVED = "approved"
     REJECTED = "rejected"
     HIDDEN = "hidden"
+    DELETED = "deleted"
+    PROCESSING_FAILED = "processing_failed"
 
 
 class IssueVideoUpdateReportReason(StrEnum):
@@ -286,14 +293,30 @@ class IssueVideoUpdate(Base):
     title: Mapped[str] = mapped_column(String(160))
     caption: Mapped[str] = mapped_column(Text, default="")
     video_storage_key: Mapped[str] = mapped_column(String(512), index=True)
+    raw_object_key: Mapped[str | None] = mapped_column(String(512), nullable=True, index=True)
+    processed_object_key: Mapped[str | None] = mapped_column(
+        String(512), nullable=True, index=True
+    )
+    thumbnail_object_key: Mapped[str | None] = mapped_column(
+        String(512), nullable=True
+    )
+    cdn_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     video_file_name: Mapped[str] = mapped_column(String(255))
     video_content_type: Mapped[str] = mapped_column(String(160))
     video_size_bytes: Mapped[int] = mapped_column(Integer)
+    source_size_bytes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    processed_size_bytes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     video_width: Mapped[int] = mapped_column(Integer)
     video_height: Mapped[int] = mapped_column(Integer)
+    duration_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
     status: Mapped[IssueVideoUpdateStatus] = mapped_column(
-        String(40), default=IssueVideoUpdateStatus.SUBMITTED.value, index=True
+        String(40), default=IssueVideoUpdateStatus.UPLOADING.value, index=True
     )
+    moderation_status: Mapped[str | None] = mapped_column(
+        String(40), nullable=True, index=True
+    )
+    moderation_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    processing_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     reviewed_by_user_id: Mapped[str | None] = mapped_column(
         String, ForeignKey("users.id"), nullable=True, index=True
     )
@@ -306,6 +329,9 @@ class IssueVideoUpdate(Base):
     )
     report_escalation_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     report_escalation_count: Mapped[int] = mapped_column(Integer, default=0)
+    published_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True
     )

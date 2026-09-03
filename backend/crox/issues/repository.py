@@ -780,6 +780,7 @@ class IssueRepository:
         video_size_bytes: int,
         video_width: int,
         video_height: int,
+        duration_seconds: int | None,
     ) -> IssueVideoUpdate:
         video_update = IssueVideoUpdate(
             issue_id=issue.id,
@@ -787,12 +788,45 @@ class IssueRepository:
             title=title,
             caption=caption,
             video_storage_key=video_storage_key,
+            raw_object_key=video_storage_key,
             video_file_name=video_file_name,
             video_content_type=video_content_type,
             video_size_bytes=video_size_bytes,
+            source_size_bytes=video_size_bytes,
             video_width=video_width,
             video_height=video_height,
-            status=IssueVideoUpdateStatus.APPROVED,
+            duration_seconds=duration_seconds,
+            status=IssueVideoUpdateStatus.PROCESSING,
+        )
+        self._db.add(video_update)
+        self._db.flush()
+        self._db.refresh(video_update)
+        return video_update
+
+    def create_video_update_upload_session(
+        self,
+        *,
+        issue: Issue,
+        creator_user_id: str,
+        raw_object_key: str,
+        video_file_name: str,
+        video_content_type: str,
+        source_size_bytes: int,
+    ) -> IssueVideoUpdate:
+        video_update = IssueVideoUpdate(
+            issue_id=issue.id,
+            creator_user_id=creator_user_id,
+            title="",
+            caption="",
+            video_storage_key=raw_object_key,
+            raw_object_key=raw_object_key,
+            video_file_name=video_file_name,
+            video_content_type=video_content_type,
+            video_size_bytes=source_size_bytes,
+            source_size_bytes=source_size_bytes,
+            video_width=1,
+            video_height=1,
+            status=IssueVideoUpdateStatus.UPLOADING,
         )
         self._db.add(video_update)
         self._db.flush()
@@ -805,7 +839,7 @@ class IssueRepository:
         limit: int,
         offset: int,
     ) -> tuple[list[tuple[IssueVideoUpdate, Issue, User]], int]:
-        filters = [IssueVideoUpdate.status == IssueVideoUpdateStatus.APPROVED]
+        filters = [IssueVideoUpdate.status.in_(self._public_video_update_statuses())]
         total = (
             self._db.scalar(
                 select(func.count())
@@ -838,10 +872,16 @@ class IssueRepository:
                 .join(User, User.id == IssueVideoUpdate.creator_user_id)
                 .where(
                     IssueVideoUpdate.issue_id == issue.id,
-                    IssueVideoUpdate.status == IssueVideoUpdateStatus.APPROVED,
+                    IssueVideoUpdate.status.in_(self._public_video_update_statuses()),
                 )
                 .order_by(desc(IssueVideoUpdate.created_at))
             ).all()
+        )
+
+    def _public_video_update_statuses(self) -> tuple[IssueVideoUpdateStatus, ...]:
+        return (
+            IssueVideoUpdateStatus.APPROVED,
+            IssueVideoUpdateStatus.PUBLISHED,
         )
 
     def get_video_update_with_issue(
@@ -884,6 +924,43 @@ class IssueRepository:
             ).all()
         )
         return rows, total
+
+    def list_video_updates_for_creator_page(
+        self,
+        *,
+        creator_user_id: str,
+        limit: int,
+        offset: int,
+    ) -> tuple[list[tuple[IssueVideoUpdate, Issue, User]], int]:
+        filters = [IssueVideoUpdate.creator_user_id == creator_user_id]
+        total = (
+            self._db.scalar(
+                select(func.count()).select_from(IssueVideoUpdate).where(*filters)
+            )
+            or 0
+        )
+        rows = list(
+            self._db.execute(
+                select(IssueVideoUpdate, Issue, User)
+                .join(Issue, Issue.id == IssueVideoUpdate.issue_id)
+                .join(User, User.id == IssueVideoUpdate.creator_user_id)
+                .where(*filters)
+                .order_by(desc(IssueVideoUpdate.created_at))
+                .limit(limit)
+                .offset(offset)
+            ).all()
+        )
+        return rows, total
+
+    def list_processing_video_update_ids(self, *, limit: int) -> list[str]:
+        return list(
+            self._db.scalars(
+                select(IssueVideoUpdate.id)
+                .where(IssueVideoUpdate.status == IssueVideoUpdateStatus.PROCESSING)
+                .order_by(IssueVideoUpdate.created_at)
+                .limit(limit)
+            ).all()
+        )
 
     def list_content_report_moderation_page(
         self,
