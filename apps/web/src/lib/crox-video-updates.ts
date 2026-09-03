@@ -7,10 +7,17 @@ import {
 type GetToken = () => Promise<string | null>;
 
 export type IssueVideoUpdateStatus =
+  | "uploading"
+  | "processing"
+  | "moderating"
+  | "published"
+  | "review_required"
   | "submitted"
   | "approved"
   | "rejected"
-  | "hidden";
+  | "hidden"
+  | "deleted"
+  | "processing_failed";
 
 export type IssueVideoUpdate = {
   id: string;
@@ -28,11 +35,22 @@ export type IssueVideoUpdate = {
   video_file_name: string;
   video_content_type: string;
   video_size_bytes: number;
+  raw_object_key: string | null;
+  processed_object_key: string | null;
+  thumbnail_object_key: string | null;
+  cdn_url: string | null;
+  source_size_bytes: number | null;
+  processed_size_bytes: number | null;
   video_width: number;
   video_height: number;
+  duration_seconds: number | null;
   video_url: string | null;
   status: IssueVideoUpdateStatus;
+  moderation_status: string | null;
+  moderation_reason: string | null;
+  processing_error: string | null;
   review_reason: string | null;
+  published_at: string | null;
   report_count: number;
   report_escalated_at: string | null;
   report_escalation_reason: string | null;
@@ -71,6 +89,7 @@ export type IssueVideoUpdatePage = {
 };
 
 export type IssueVideoUpdateUpload = {
+  video_update_id: string;
   upload_url: string;
   method: "PUT";
   headers: Record<string, string>;
@@ -95,6 +114,28 @@ export async function listVideoUpdates(params: { limit?: number; offset?: number
   if (!response.ok) {
     throw new Error(
       await croxApiErrorMessage(response, "Video updates could not be loaded."),
+    );
+  }
+
+  return (await response.json()) as IssueVideoUpdatePage;
+}
+
+export async function listMyVideoUpdates(
+  getToken: GetToken,
+  params: { limit?: number; offset?: number } = {},
+) {
+  const searchParams = new URLSearchParams();
+  searchParams.set("limit", String(params.limit ?? 10));
+  searchParams.set("offset", String(params.offset ?? 0));
+
+  const response = await croxApiFetch(`/api/v1/video-updates/my?${searchParams}`, {
+    cache: "no-store",
+    getToken,
+  });
+
+  if (!response.ok) {
+    throw new Error(
+      await croxApiErrorMessage(response, "Your uploads could not be loaded."),
     );
   }
 
@@ -149,6 +190,7 @@ export async function uploadIssueVideoUpdate(
   }
 
   return {
+    video_update_id: upload.video_update_id,
     storage_key: upload.storage_key,
     file_name: file.name,
     content_type: contentType,
@@ -185,25 +227,25 @@ export async function createIssueVideoUpdateUploadUrl(
   return (await response.json()) as IssueVideoUpdateUpload;
 }
 
-export async function createIssueVideoUpdate(
-  slug: string,
+export async function finalizeIssueVideoUpdate(
+  videoUpdateId: string,
   payload: {
     title: string;
     caption: string;
-    video_storage_key: string;
-    video_file_name: string;
-    video_content_type: string;
-    video_size_bytes: number;
     video_width: number;
     video_height: number;
+    duration_seconds?: number;
   },
   getToken: GetToken,
 ) {
-  const response = await croxApiFetch(`/api/v1/issues/${slug}/video-updates`, {
-    method: "POST",
-    getToken,
-    body: JSON.stringify(payload),
-  });
+  const response = await croxApiFetch(
+    `/api/v1/video-updates/${videoUpdateId}/finalize`,
+    {
+      method: "POST",
+      getToken,
+      body: JSON.stringify(payload),
+    },
+  );
 
   if (!response.ok) {
     throw new Error(
