@@ -4085,7 +4085,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
             {"visible-public-issue", "archived-public-issue"},
         )
 
-    async def test_user_can_prepare_and_publish_vertical_video_update(self) -> None:
+    async def test_user_can_start_and_finalize_video_update_for_processing(self) -> None:
         session_factory = self.app.state.db_session_factory
         with session_factory() as db:
             normal_user = UserRepository(db).create_clerk_user(
@@ -4118,35 +4118,132 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
             headers={"Authorization": "Bearer valid-user"},
         )
         self.assertEqual(upload_response.status_code, 200)
-        storage_key = upload_response.json()["storage_key"]
+        upload_body = upload_response.json()
+        storage_key = upload_body["storage_key"]
+        video_update_id = upload_body["video_update_id"]
         self.assertTrue(storage_key.startswith("issue-video-updates/"))
+        with session_factory() as db:
+            upload_row = db.get(IssueVideoUpdate, video_update_id)
+            self.assertIsNotNone(upload_row)
+            assert upload_row is not None
+            self.assertEqual(upload_row.status, IssueVideoUpdateStatus.UPLOADING)
+            self.assertEqual(upload_row.raw_object_key, storage_key)
+            self.assertEqual(upload_row.source_size_bytes, 1024)
 
-        create_response = await self.client.post(
-            "/api/v1/issues/video-update-issue/video-updates",
+        other_user_response = await self.client.post(
+            f"/api/v1/video-updates/{video_update_id}/finalize",
             json={
                 "title": "Water still standing after repair",
                 "caption": "Short update from the road edge.",
-                "video_storage_key": storage_key,
-                "video_file_name": "road-update.mp4",
-                "video_content_type": "video/mp4",
-                "video_size_bytes": 1024,
                 "video_width": 720,
                 "video_height": 1280,
+                "duration_seconds": 45,
+            },
+            headers={"Authorization": "Bearer other-user"},
+        )
+        self.assertEqual(other_user_response.status_code, 404)
+
+        finalize_response = await self.client.post(
+            f"/api/v1/video-updates/{video_update_id}/finalize",
+            json={
+                "title": "Water still standing after repair",
+                "caption": "Short update from the road edge.",
+                "video_width": 720,
+                "video_height": 1280,
+                "duration_seconds": 45,
             },
             headers={"Authorization": "Bearer valid-user"},
         )
         public_response = await self.client.get("/api/v1/video-updates")
-
-        self.assertEqual(create_response.status_code, 201)
-        self.assertEqual(create_response.json()["status"], "approved")
-        self.assertEqual(public_response.status_code, 200)
-        self.assertEqual(public_response.json()["total"], 1)
-        self.assertEqual(
-            public_response.json()["items"][0]["title"],
-            "Water still standing after repair",
+        my_uploads_response = await self.client.get(
+            "/api/v1/video-updates/my",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        other_uploads_response = await self.client.get(
+            "/api/v1/video-updates/my",
+            headers={"Authorization": "Bearer other-user"},
         )
 
-    async def test_video_update_rejects_landscape_dimensions(self) -> None:
+        self.assertEqual(finalize_response.status_code, 200)
+        body = finalize_response.json()
+        self.assertEqual(body["id"], video_update_id)
+        self.assertEqual(body["status"], "processing")
+        self.assertIsNone(body["video_url"])
+        self.assertEqual(body["raw_object_key"], storage_key)
+        self.assertEqual(body["source_size_bytes"], 1024)
+        self.assertIsNone(body["processed_object_key"])
+        self.assertIsNone(body["thumbnail_object_key"])
+        self.assertIsNone(body["cdn_url"])
+        self.assertEqual(body["duration_seconds"], 45)
+        self.assertIsNone(body["processed_size_bytes"])
+        self.assertIsNone(body["moderation_status"])
+        self.assertIsNone(body["moderation_reason"])
+        self.assertIsNone(body["processing_error"])
+        self.assertIsNone(body["published_at"])
+        self.assertEqual(public_response.status_code, 200)
+        self.assertEqual(public_response.json()["total"], 0)
+        self.assertEqual(my_uploads_response.status_code, 200)
+        self.assertEqual(my_uploads_response.json()["total"], 1)
+        self.assertEqual(my_uploads_response.json()["items"][0]["id"], video_update_id)
+        self.assertEqual(my_uploads_response.json()["items"][0]["status"], "processing")
+        self.assertEqual(other_uploads_response.status_code, 200)
+        self.assertEqual(other_uploads_response.json()["total"], 0)
+
+        repeat_response = await self.client.post(
+            f"/api/v1/video-updates/{video_update_id}/finalize",
+            json={
+                "title": "Water still standing after repair",
+                "caption": "Short update from the road edge.",
+                "video_width": 720,
+                "video_height": 1280,
+                "duration_seconds": 45,
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        self.assertEqual(repeat_response.status_code, 409)
+
+    async def test_video_update_upload_session_rejects_product_hunt_source_size_cap(
+        self,
+    ) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            db.add(
+                Issue(
+                    creator_user_id=normal_user.id,
+                    slug="video-size-cap-issue",
+                    title="Video size cap issue",
+                    description="Approved issue room that enforces Product Hunt clip caps.",
+                    topic="roads",
+                    scope="District",
+                    location="Guwahati, Assam",
+                    evidence_note="",
+                    status=IssueStatus.OPEN,
+                )
+            )
+            db.commit()
+
+        response = await self.client.post(
+            "/api/v1/issues/video-size-cap-issue/video-updates/upload-url",
+            json={
+                "file_name": "too-large.mp4",
+                "content_type": "video/mp4",
+                "size_bytes": (10 * 1024 * 1024) + 1,
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            response.json()["detail"],
+            "Video updates must be 10 MB or smaller for the Product Hunt launch cap.",
+        )
+
+    async def test_video_update_accepts_landscape_dimensions_for_processing(self) -> None:
         session_factory = self.app.state.db_session_factory
         with session_factory() as db:
             normal_user = UserRepository(db).create_clerk_user(
@@ -4158,7 +4255,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 creator_user_id=normal_user.id,
                 slug="landscape-video-issue",
                 title="Landscape video issue",
-                description="Approved issue room that rejects non-portrait videos.",
+                description="Approved issue room that accepts landscape videos for processing.",
                 topic="roads",
                 scope="District",
                 location="Guwahati, Assam",
@@ -4180,15 +4277,18 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 "video_size_bytes": 1024,
                 "video_width": 1280,
                 "video_height": 720,
+                "duration_seconds": 30,
             },
             headers={"Authorization": "Bearer valid-user"},
         )
 
-        self.assertEqual(response.status_code, 400)
-        self.assertEqual(
-            response.json()["detail"],
-            "Video updates must be vertical portrait videos.",
-        )
+        self.assertEqual(response.status_code, 201)
+        body = response.json()
+        self.assertEqual(body["status"], "processing")
+        self.assertEqual(body["video_width"], 1280)
+        self.assertEqual(body["video_height"], 720)
+        self.assertEqual(body["duration_seconds"], 30)
+        self.assertIsNone(body["video_url"])
 
     async def test_public_video_update_feed_only_lists_approved_updates(self) -> None:
         session_factory = self.app.state.db_session_factory

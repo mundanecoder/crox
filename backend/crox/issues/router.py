@@ -22,6 +22,7 @@ from crox.issues.models import (
     IssueStatus,
     IssueVideoUpdate,
     IssueVideoUpdateReport,
+    IssueVideoUpdateStatus,
 )
 from crox.issues.schemas import (
     IssueActivityResponse,
@@ -796,17 +797,18 @@ def create_issue_video_update_upload_url(
     db: Session = Depends(get_db),
     storage_signer: StorageSigner = Depends(get_storage_signer),
 ) -> IssueVideoUpdateUploadResponse:
-    presigned, storage_key = IssueService(db).create_video_update_upload_url(
+    presigned, video_update = IssueService(db).create_video_update_upload_url(
         slug=slug,
         actor=actor,
         payload=payload,
         storage_signer=storage_signer,
     )
     return IssueVideoUpdateUploadResponse(
+        video_update_id=video_update.id,
         upload_url=presigned.upload_url,
         method=presigned.method,
         headers=presigned.headers,
-        storage_key=storage_key,
+        storage_key=video_update.raw_object_key or video_update.video_storage_key,
         expires_in_seconds=presigned.expires_in_seconds,
     )
 
@@ -1151,12 +1153,24 @@ def video_update_response(
         and getattr(creator, "profile_visibility", ProfileVisibility.PUBLIC)
         == ProfileVisibility.PUBLIC
     )
-    try:
-        video_url = storage_signer.create_download_url(
-            storage_key=video_update.video_storage_key,
-            expires_in_seconds=900,
-        )
-    except StorageConfigurationError:
+    public_statuses = {
+        IssueVideoUpdateStatus.APPROVED,
+        IssueVideoUpdateStatus.PUBLISHED,
+    }
+    playback_storage_key = (
+        video_update.processed_object_key or video_update.video_storage_key
+    )
+    if video_update.status in public_statuses and video_update.cdn_url:
+        video_url = video_update.cdn_url
+    elif video_update.status in public_statuses:
+        try:
+            video_url = storage_signer.create_download_url(
+                storage_key=playback_storage_key,
+                expires_in_seconds=900,
+            )
+        except StorageConfigurationError:
+            video_url = None
+    else:
         video_url = None
     return IssueVideoUpdateResponse(
         id=video_update.id,
@@ -1180,11 +1194,22 @@ def video_update_response(
         video_file_name=video_update.video_file_name,
         video_content_type=video_update.video_content_type,
         video_size_bytes=video_update.video_size_bytes,
+        raw_object_key=video_update.raw_object_key,
+        processed_object_key=video_update.processed_object_key,
+        thumbnail_object_key=video_update.thumbnail_object_key,
+        cdn_url=video_update.cdn_url,
+        source_size_bytes=video_update.source_size_bytes,
+        processed_size_bytes=video_update.processed_size_bytes,
         video_width=video_update.video_width,
         video_height=video_update.video_height,
+        duration_seconds=video_update.duration_seconds,
         video_url=video_url,
         status=video_update.status,
+        moderation_status=video_update.moderation_status,
+        moderation_reason=video_update.moderation_reason,
+        processing_error=video_update.processing_error,
         review_reason=video_update.review_reason,
+        published_at=video_update.published_at,
         report_count=report_count,
         report_escalated_at=video_update.report_escalated_at,
         report_escalation_reason=video_update.report_escalation_reason,

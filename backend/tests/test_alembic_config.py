@@ -15,7 +15,7 @@ class AlembicConfigTest(unittest.TestCase):
         config = Config("alembic.ini")
         script = ScriptDirectory.from_config(config)
 
-        self.assertEqual(script.get_heads(), ["20260903_0040"])
+        self.assertEqual(script.get_heads(), ["20260903_0041"])
 
     def test_initial_migration_creates_auth_foundation_tables(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -141,9 +141,20 @@ class AlembicConfigTest(unittest.TestCase):
             self.assertIn("creator_user_id", video_update_columns)
             self.assertIn("title", video_update_columns)
             self.assertIn("video_storage_key", video_update_columns)
+            self.assertIn("raw_object_key", video_update_columns)
+            self.assertIn("processed_object_key", video_update_columns)
+            self.assertIn("thumbnail_object_key", video_update_columns)
+            self.assertIn("cdn_url", video_update_columns)
             self.assertIn("video_width", video_update_columns)
             self.assertIn("video_height", video_update_columns)
+            self.assertIn("duration_seconds", video_update_columns)
+            self.assertIn("source_size_bytes", video_update_columns)
+            self.assertIn("processed_size_bytes", video_update_columns)
             self.assertIn("status", video_update_columns)
+            self.assertIn("moderation_status", video_update_columns)
+            self.assertIn("moderation_reason", video_update_columns)
+            self.assertIn("processing_error", video_update_columns)
+            self.assertIn("published_at", video_update_columns)
             self.assertIn("report_escalated_at", video_update_columns)
             self.assertIn("report_escalation_reason", video_update_columns)
             self.assertIn("report_escalation_count", video_update_columns)

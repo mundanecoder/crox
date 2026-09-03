@@ -187,6 +187,7 @@ class IssueVideoUpdateUploadCreate(BaseModel):
 
 
 class IssueVideoUpdateUploadResponse(BaseModel):
+    video_update_id: str
     upload_url: str
     method: str
     headers: dict[str, str]
@@ -194,19 +195,28 @@ class IssueVideoUpdateUploadResponse(BaseModel):
     expires_in_seconds: int
 
 
-class IssueVideoUpdateCreate(BaseModel):
+class IssueVideoUpdateFinalize(BaseModel):
     title: str = Field(min_length=3, max_length=160)
     caption: str = Field(default="", max_length=1200)
+    video_width: int = Field(ge=1)
+    video_height: int = Field(ge=1)
+    duration_seconds: int | None = Field(default=None, ge=1, le=60)
+
+    @field_validator("title", "caption")
+    @classmethod
+    def strip_video_update_text(cls, value: str) -> str:
+        return value.strip()
+
+
+class IssueVideoUpdateCreate(IssueVideoUpdateFinalize):
     video_storage_key: str = Field(min_length=1, max_length=512)
     video_file_name: str = Field(min_length=1, max_length=255)
     video_content_type: str = Field(min_length=1, max_length=160)
     video_size_bytes: int = Field(ge=1)
-    video_width: int = Field(ge=1)
-    video_height: int = Field(ge=1)
 
-    @field_validator("title", "caption", "video_storage_key", "video_file_name", "video_content_type")
+    @field_validator("video_storage_key", "video_file_name", "video_content_type")
     @classmethod
-    def strip_video_update_text(cls, value: str) -> str:
+    def strip_video_create_text(cls, value: str) -> str:
         return value.strip()
 
 
@@ -226,11 +236,22 @@ class IssueVideoUpdateResponse(BaseModel):
     video_file_name: str
     video_content_type: str
     video_size_bytes: int
+    raw_object_key: str | None
+    processed_object_key: str | None
+    thumbnail_object_key: str | None
+    cdn_url: str | None
+    source_size_bytes: int | None
+    processed_size_bytes: int | None
     video_width: int
     video_height: int
+    duration_seconds: int | None
     video_url: str | None
     status: IssueVideoUpdateStatus
+    moderation_status: str | None
+    moderation_reason: str | None
+    processing_error: str | None
     review_reason: str | None
+    published_at: datetime | None
     report_count: int = 0
     report_escalated_at: datetime | None = None
     report_escalation_reason: str | None = None
@@ -367,8 +388,15 @@ class IssueVideoUpdateReview(BaseModel):
 
     @model_validator(mode="after")
     def require_final_video_status(self) -> "IssueVideoUpdateReview":
-        if self.status == IssueVideoUpdateStatus.SUBMITTED:
-            raise ValueError("Video update review status must be approved, rejected, or hidden.")
+        if self.status in {
+            IssueVideoUpdateStatus.UPLOADING,
+            IssueVideoUpdateStatus.PROCESSING,
+            IssueVideoUpdateStatus.MODERATING,
+            IssueVideoUpdateStatus.REVIEW_REQUIRED,
+            IssueVideoUpdateStatus.SUBMITTED,
+            IssueVideoUpdateStatus.PROCESSING_FAILED,
+        }:
+            raise ValueError("Video update review status must be published, approved, rejected, or hidden.")
         if self.status in {
             IssueVideoUpdateStatus.REJECTED,
             IssueVideoUpdateStatus.HIDDEN,

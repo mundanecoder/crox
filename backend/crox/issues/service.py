@@ -43,6 +43,7 @@ from crox.issues.schemas import (
     IssueStatusUpdate,
     IssueVideoUpdateCreate,
     IssueVideoUpdateDelete,
+    IssueVideoUpdateFinalize,
     IssueVideoUpdateReportCreate,
     IssueVideoUpdateReview,
     IssueVideoUpdateUploadCreate,
@@ -61,8 +62,15 @@ ALLOWED_VIDEO_UPDATE_CONTENT_TYPES = {
     "video/webm",
     "video/quicktime",
 }
-MAX_VIDEO_UPDATE_SIZE_BYTES = 200 * 1024 * 1024
+MAX_VIDEO_UPDATE_SOURCE_SIZE_BYTES = 10 * 1024 * 1024
+MAX_VIDEO_UPDATE_PUBLISHED_SIZE_BYTES = 8 * 1024 * 1024
+MAX_VIDEO_UPDATE_DURATION_SECONDS = 60
+VIDEO_UPDATE_PUBLISHED_MAX_HEIGHT = 480
 VIDEO_UPDATE_REVIEW_ESCALATION_REPORT_THRESHOLD = 5
+PUBLIC_VIDEO_UPDATE_STATUSES = {
+    IssueVideoUpdateStatus.APPROVED,
+    IssueVideoUpdateStatus.PUBLISHED,
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -634,6 +642,19 @@ class IssueService:
             status_filter=status_filter,
         )
 
+    def list_my_video_updates(
+        self,
+        *,
+        actor: ActorContext,
+        limit: int,
+        offset: int,
+    ):
+        return self._repository.list_video_updates_for_creator_page(
+            creator_user_id=actor.user_id,
+            limit=limit,
+            offset=offset,
+        )
+
     def list_content_report_moderation_queue(
         self,
         *,
@@ -816,7 +837,14 @@ class IssueService:
             issue_id=issue.id,
             file_name=payload.file_name,
         )
-        del actor
+        video_update = self._repository.create_video_update_upload_session(
+            issue=issue,
+            creator_user_id=actor.user_id,
+            raw_object_key=storage_key,
+            video_file_name=payload.file_name.strip(),
+            video_content_type=payload.content_type.strip(),
+            source_size_bytes=payload.size_bytes,
+        )
         try:
             presigned = storage_signer.create_upload_url(
                 storage_key=storage_key,
@@ -828,7 +856,61 @@ class IssueService:
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail=str(exc),
             ) from exc
-        return presigned, storage_key
+        return presigned, video_update
+
+    def finalize_video_update_for_actor(
+        self,
+        *,
+        video_update_id: str,
+        actor: ActorContext,
+        payload: IssueVideoUpdateFinalize,
+    ):
+        row = self._repository.get_video_update_with_issue(video_update_id)
+        if row is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Video update not found.",
+            )
+        video_update, issue, creator = row
+        if video_update.creator_user_id != actor.user_id:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Video update not found.",
+            )
+        if video_update.status != IssueVideoUpdateStatus.UPLOADING:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Video update upload has already been finalized.",
+            )
+
+        title = payload.title.strip()
+        caption = payload.caption.strip()
+        if not title:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Video update title is required.",
+            )
+        self._validate_video_update_dimensions(
+            width=payload.video_width,
+            height=payload.video_height,
+        )
+        if (
+            payload.duration_seconds is not None
+            and payload.duration_seconds > MAX_VIDEO_UPDATE_DURATION_SECONDS
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Video updates must be 60 seconds or shorter.",
+            )
+
+        video_update.title = title
+        video_update.caption = caption
+        video_update.video_width = payload.video_width
+        video_update.video_height = payload.video_height
+        video_update.duration_seconds = payload.duration_seconds
+        video_update.status = IssueVideoUpdateStatus.PROCESSING
+        self._repository.save_video_update(video_update)
+        return video_update, issue, creator
 
     def create_video_update_for_actor(
         self,
@@ -854,6 +936,14 @@ class IssueService:
             width=payload.video_width,
             height=payload.video_height,
         )
+        if (
+            payload.duration_seconds is not None
+            and payload.duration_seconds > MAX_VIDEO_UPDATE_DURATION_SECONDS
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Video updates must be 60 seconds or shorter.",
+            )
         expected_prefix = f"issue-video-updates/{issue.id}/"
         if not payload.video_storage_key.startswith(expected_prefix):
             raise HTTPException(
@@ -871,6 +961,7 @@ class IssueService:
             video_size_bytes=payload.video_size_bytes,
             video_width=payload.video_width,
             video_height=payload.video_height,
+            duration_seconds=payload.duration_seconds,
         )
 
     def report_video_update_for_actor(
@@ -887,7 +978,7 @@ class IssueService:
                 detail="Video update not found.",
             )
         video_update, issue, creator = row
-        if video_update.status != IssueVideoUpdateStatus.APPROVED:
+        if video_update.status not in PUBLIC_VIDEO_UPDATE_STATUSES:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Video update not found.",
@@ -970,6 +1061,8 @@ class IssueService:
         video_update.review_reason = payload.review_reason or None
         video_update.reviewed_by_user_id = reviewer.user_id
         video_update.reviewed_at = datetime.now(UTC)
+        if payload.status in PUBLIC_VIDEO_UPDATE_STATUSES:
+            video_update.published_at = video_update.published_at or datetime.now(UTC)
         self._repository.save_video_update(video_update)
         return video_update, issue, creator
 
@@ -1137,7 +1230,7 @@ class IssueService:
         creator: User,
         triggered_by_user_id: str,
     ) -> None:
-        if video_update.status != IssueVideoUpdateStatus.APPROVED:
+        if video_update.status not in PUBLIC_VIDEO_UPDATE_STATUSES:
             return
         report_count = self._repository.count_pending_video_update_reporters(
             video_update.id
@@ -1187,22 +1280,17 @@ class IssueService:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Video updates must be MP4, WebM, or MOV files.",
             )
-        if size_bytes > MAX_VIDEO_UPDATE_SIZE_BYTES:
+        if size_bytes > MAX_VIDEO_UPDATE_SOURCE_SIZE_BYTES:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Video updates must be 200 MB or smaller.",
+                detail="Video updates must be 10 MB or smaller for the Product Hunt launch cap.",
             )
 
     def _validate_video_update_dimensions(self, *, width: int, height: int) -> None:
-        if width >= height:
+        if width <= 0 or height <= 0:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Video updates must be vertical portrait videos.",
-            )
-        if height / width > 2.4:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Video update aspect ratio is too tall.",
+                detail="Video dimensions could not be read.",
             )
 
     def _validate_content_report_target_type(self, target_type: str | None) -> None:
