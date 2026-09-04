@@ -100,6 +100,7 @@ class VideoUpdateProcessingTest(unittest.TestCase):
             self.db,
             object_store=self.object_store,
             transcoder=FakeTranscoder(),
+            cdn_base_url="https://cdn.crox.test/media/",
         )
 
         processed = service.process_one(video_update_id=video_update.id)
@@ -117,6 +118,10 @@ class VideoUpdateProcessingTest(unittest.TestCase):
         self.assertIsNotNone(video_update.thumbnail_object_key)
         assert video_update.processed_object_key is not None
         assert video_update.thumbnail_object_key is not None
+        self.assertEqual(
+            video_update.cdn_url,
+            f"https://cdn.crox.test/media/{video_update.processed_object_key}",
+        )
         self.assertEqual(
             self.object_store.objects[video_update.processed_object_key],
             b"processed-video",

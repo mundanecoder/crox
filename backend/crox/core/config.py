@@ -86,6 +86,9 @@ class Settings:
     b2_application_key: str | None = field(
         default_factory=lambda: os.getenv("CROX_B2_APPLICATION_KEY")
     )
+    video_cdn_base_url: str | None = field(
+        default_factory=lambda: os.getenv("CROX_VIDEO_CDN_BASE_URL")
+    )
     upstash_redis_rest_url: str | None = field(
         default_factory=lambda: os.getenv("CROX_UPSTASH_REDIS_REST_URL")
     )

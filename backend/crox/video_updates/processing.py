@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import tempfile
 from typing import Protocol
+from urllib.parse import quote
 from urllib.request import urlopen
 
 from sqlalchemy.orm import Session
@@ -279,11 +280,13 @@ class VideoUpdateProcessingService:
         object_store: VideoObjectStore,
         transcoder: VideoTranscoder | None = None,
         safety_scanner: SimpleVideoSafetyScanner | None = None,
+        cdn_base_url: str | None = None,
     ) -> None:
         self._repository = IssueRepository(db)
         self._object_store = object_store
         self._transcoder = transcoder or FFmpegVideoTranscoder()
         self._safety_scanner = safety_scanner or SimpleVideoSafetyScanner()
+        self._cdn_base_url = cdn_base_url.strip().rstrip("/") if cdn_base_url else None
 
     def process_pending(self, *, limit: int = 5) -> int:
         processed = 0
@@ -351,6 +354,7 @@ class VideoUpdateProcessingService:
         video_update.video_storage_key = processed_key
         video_update.processed_object_key = processed_key
         video_update.thumbnail_object_key = thumbnail_key
+        video_update.cdn_url = self._cdn_url(processed_key)
         video_update.video_content_type = PROCESSED_VIDEO_CONTENT_TYPE
         video_update.video_width = result.width
         video_update.video_height = result.height
@@ -363,3 +367,8 @@ class VideoUpdateProcessingService:
         video_update.published_at = datetime.now(UTC)
         self._repository.save_video_update(video_update)
         return True
+
+    def _cdn_url(self, storage_key: str) -> str | None:
+        if not self._cdn_base_url:
+            return None
+        return f"{self._cdn_base_url}/{quote(storage_key, safe='/-_.~')}"
