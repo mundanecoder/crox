@@ -27,6 +27,7 @@ def main() -> None:
             processed_count = VideoUpdateProcessingService(
                 db,
                 object_store=object_store,
+                cdn_base_url=settings.video_cdn_base_url,
             ).process_pending(limit=args.limit)
             db.commit()
 
