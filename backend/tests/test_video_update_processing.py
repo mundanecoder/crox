@@ -57,6 +57,24 @@ class FakeTranscoder:
         )
 
 
+class FakeFrameSampler:
+    def sample_frames(
+        self,
+        *,
+        video_path: Path,
+        output_dir: Path,
+    ) -> list[Path]:
+        video_path.read_bytes()
+        frame_paths = [
+            output_dir / "frame-001.jpg",
+            output_dir / "frame-002.jpg",
+            output_dir / "frame-003.jpg",
+        ]
+        for index, frame_path in enumerate(frame_paths, start=1):
+            frame_path.write_bytes(f"frame-{index}".encode())
+        return frame_paths
+
+
 class VideoUpdateProcessingTest(unittest.TestCase):
     def setUp(self) -> None:
         self._tmpdir = tempfile.TemporaryDirectory()
@@ -100,6 +118,7 @@ class VideoUpdateProcessingTest(unittest.TestCase):
             self.db,
             object_store=self.object_store,
             transcoder=FakeTranscoder(),
+            frame_sampler=FakeFrameSampler(),
             cdn_base_url="https://cdn.crox.test/media/",
         )
 
@@ -112,12 +131,22 @@ class VideoUpdateProcessingTest(unittest.TestCase):
         self.assertEqual(video_update.duration_seconds, 37)
         self.assertEqual(video_update.processed_size_bytes, len(b"processed-video"))
         self.assertEqual(video_update.video_size_bytes, len(b"processed-video"))
-        self.assertEqual(video_update.moderation_status, "passed_basic_text_check")
+        self.assertEqual(video_update.moderation_status, "passed_basic_safety_check")
+        self.assertEqual(
+            video_update.moderation_reason,
+            "Basic text safety passed. 3 sampled frames were stored for review.",
+        )
         self.assertIsNotNone(video_update.published_at)
         self.assertIsNotNone(video_update.processed_object_key)
         self.assertIsNotNone(video_update.thumbnail_object_key)
+        self.assertEqual(len(video_update.safety_frame_object_keys), 3)
         assert video_update.processed_object_key is not None
         assert video_update.thumbnail_object_key is not None
+        for index, frame_key in enumerate(video_update.safety_frame_object_keys, start=1):
+            self.assertEqual(
+                self.object_store.objects[frame_key],
+                f"frame-{index}".encode(),
+            )
         self.assertEqual(
             video_update.cdn_url,
             f"https://cdn.crox.test/media/{video_update.processed_object_key}",

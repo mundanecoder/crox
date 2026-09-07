@@ -239,6 +239,7 @@ class IssueVideoUpdateResponse(BaseModel):
     raw_object_key: str | None
     processed_object_key: str | None
     thumbnail_object_key: str | None
+    safety_frame_object_keys: list[str]
     cdn_url: str | None
     source_size_bytes: int | None
     processed_size_bytes: int | None
@@ -316,6 +317,8 @@ class IssueContentReportResponse(BaseModel):
     target_title: str
     target_excerpt: str
     target_status: str
+    safety_frame_object_keys: list[str] = Field(default_factory=list)
+    safety_frame_urls: list[str] = Field(default_factory=list)
     reporter_user_id: str
     reporter_display_name: str
     reporter_email: str | None

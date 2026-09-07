@@ -4553,6 +4553,10 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 title="Clip that crosses report threshold",
                 caption="This clip should stay live but require moderator review.",
                 video_storage_key=f"issue-video-updates/{issue.id}/threshold.mp4",
+                safety_frame_object_keys=[
+                    f"processed-video-updates/{issue.id}/review-frames/frame-001.jpg",
+                    f"processed-video-updates/{issue.id}/review-frames/frame-002.jpg",
+                ],
                 video_file_name="threshold.mp4",
                 video_content_type="video/mp4",
                 video_size_bytes=2048,
@@ -4605,6 +4609,10 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
             headers={"Authorization": "Bearer fifth-user"},
         )
         after_threshold_response = await self.client.get("/api/v1/video-updates")
+        report_queue_response = await self.client.get(
+            "/api/v1/issues/moderation/reports?target_type=video_update",
+            headers={"Authorization": "Bearer moderator"},
+        )
         upload_response = await self.client.post(
             "/api/v1/issues/reported-video-escalation-issue/video-updates/upload-url",
             json={
@@ -4618,6 +4626,11 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(threshold_response.status_code, 201)
         self.assertEqual(after_threshold_response.status_code, 200)
         self.assertEqual(after_threshold_response.json()["total"], 1)
+        self.assertEqual(report_queue_response.status_code, 200)
+        report_item = report_queue_response.json()["items"][0]
+        self.assertEqual(len(report_item["safety_frame_object_keys"]), 2)
+        self.assertEqual(len(report_item["safety_frame_urls"]), 2)
+        self.assertTrue(report_item["safety_frame_urls"][0].startswith("https://download.test/"))
         self.assertEqual(
             after_threshold_response.json()["items"][0]["status"],
             "approved",
