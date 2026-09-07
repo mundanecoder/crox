@@ -996,6 +996,7 @@ class IssueRepository:
                     IssueReport.reviewed_by_user_id.label("reviewed_by_user_id"),
                     IssueReport.review_reason.label("review_reason"),
                     IssueReport.reviewed_at.label("reviewed_at"),
+                    literal(None).label("safety_frame_object_keys"),
                 )
                 .join(Issue, Issue.id == IssueReport.issue_id)
                 .join(User, User.id == IssueReport.reporter_user_id)
@@ -1032,6 +1033,7 @@ class IssueRepository:
                     IssueCommentReport.reviewed_by_user_id.label("reviewed_by_user_id"),
                     IssueCommentReport.review_reason.label("review_reason"),
                     IssueCommentReport.reviewed_at.label("reviewed_at"),
+                    literal(None).label("safety_frame_object_keys"),
                 )
                 .join(IssueComment, IssueComment.id == IssueCommentReport.comment_id)
                 .join(Issue, Issue.id == IssueComment.issue_id)
@@ -1073,6 +1075,9 @@ class IssueRepository:
                     IssueVideoUpdateReport.reviewed_by_user_id.label("reviewed_by_user_id"),
                     IssueVideoUpdateReport.review_reason.label("review_reason"),
                     IssueVideoUpdateReport.reviewed_at.label("reviewed_at"),
+                    IssueVideoUpdate.safety_frame_object_keys.label(
+                        "safety_frame_object_keys"
+                    ),
                 )
                 .join(
                     IssueVideoUpdate,

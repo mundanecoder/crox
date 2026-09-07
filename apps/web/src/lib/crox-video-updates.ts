@@ -38,6 +38,7 @@ export type IssueVideoUpdate = {
   raw_object_key: string | null;
   processed_object_key: string | null;
   thumbnail_object_key: string | null;
+  safety_frame_object_keys: string[];
   cdn_url: string | null;
   source_size_bytes: number | null;
   processed_size_bytes: number | null;
