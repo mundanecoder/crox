@@ -26,9 +26,11 @@ export async function croxApiFetch(path: string, options: CroxApiFetchOptions) {
   const token = await options.getToken();
   const headers = new Headers(options.headers);
 
-  if (token) {
-    headers.set("Authorization", `Bearer ${token}`);
+  if (!token) {
+    throw new Error("Your sign-in session is not ready. Refresh and sign in again.");
   }
+
+  headers.set("Authorization", `Bearer ${token}`);
 
   if (!headers.has("Content-Type") && options.body) {
     headers.set("Content-Type", "application/json");
