@@ -48,6 +48,34 @@ class ParticipationService:
         self._repository = ParticipationRepository(db)
         self._policy = ParticipationPolicy()
 
+    def ensure_policy_catalog(self) -> None:
+        version = self._ensure_policy_version()
+        for configured in COMMENT_POLICIES.values():
+            stored = self._repository.get_allowance_policy(
+                policy_version_id=version.id,
+                trust_level=configured.trust_level,
+                action_category=configured.action_category,
+            )
+            if stored is None:
+                stored = ParticipationAllowancePolicy(
+                    policy_version_id=version.id,
+                    trust_level=configured.trust_level,
+                    action_category=configured.action_category,
+                    mode=configured.mode,
+                    capacity_units=configured.capacity_units,
+                    refill_units=configured.refill_units,
+                    refill_period_seconds=configured.refill_period_seconds,
+                    action_cost_units=configured.action_cost_units,
+                )
+                if not self._repository.add_allowance_policy(stored):
+                    stored = self._repository.get_allowance_policy(
+                        policy_version_id=version.id,
+                        trust_level=configured.trust_level,
+                        action_category=configured.action_category,
+                    )
+                    if stored is None:
+                        raise RuntimeError("allowance policy could not be initialized")
+
     def get_my_summary(self, *, user_id: str, now: datetime | None = None) -> ParticipationSummary:
         now = _as_utc(now or datetime.now(UTC))
         profile, account, policy = self._ensure_comment_account(user_id=user_id, now=now)
@@ -248,17 +276,8 @@ class ParticipationService:
     def _ensure_comment_account(
         self, *, user_id: str, now: datetime
     ) -> tuple[ParticipationProfile, ParticipationAccount, AllowancePolicy]:
-        version = self._repository.get_policy_version(CURRENT_POLICY_VERSION)
-        if version is None:
-            version = ParticipationPolicyVersion(
-                version=CURRENT_POLICY_VERSION,
-                status=PolicyVersionStatus.DRAFT,
-                change_reason="Current private-UAT Civic credits policy.",
-            )
-            if not self._repository.add_policy_version(version):
-                version = self._repository.get_policy_version(CURRENT_POLICY_VERSION)
-                if version is None:
-                    raise RuntimeError("participation policy version could not be initialized")
+        self.ensure_policy_catalog()
+        version = self._ensure_policy_version()
 
         profile = self._repository.get_profile(user_id)
         if profile is None:
@@ -346,6 +365,24 @@ class ParticipationService:
                 "participation profile requires an explicit policy-version transition"
             )
         return profile, account, policy
+
+    def _ensure_policy_version(self) -> ParticipationPolicyVersion:
+        version = self._repository.get_policy_version(CURRENT_POLICY_VERSION)
+        if version is not None:
+            return version
+
+        version = ParticipationPolicyVersion(
+            version=CURRENT_POLICY_VERSION,
+            status=PolicyVersionStatus.DRAFT,
+            change_reason="Current private-UAT Civic credits policy.",
+        )
+        if self._repository.add_policy_version(version):
+            return version
+
+        version = self._repository.get_policy_version(CURRENT_POLICY_VERSION)
+        if version is None:
+            raise RuntimeError("participation policy version could not be initialized")
+        return version
 
 
 def _description(entry_type: LedgerEntryType) -> str:

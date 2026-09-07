@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from crox.admin.router import router as admin_router
 from crox.auth.clerk import ClerkAuthMiddleware, ClerkTokenVerifier, SDKClerkTokenVerifier
+from crox.bootstrap import seed_database
 from crox.core.config import Settings, get_settings
 from crox.core.database import create_engine_and_sessionmaker
 from crox.core.rate_limit import RateLimiter, create_rate_limiter
@@ -33,6 +34,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        seed_database(app.state.db_session_factory)
         yield
 
     app = FastAPI(title="Crox API", version="0.1.0", lifespan=lifespan)
@@ -41,6 +43,12 @@ def create_app(
     app.state.db_session_factory = session_factory
     app.state.storage_signer = storage_signer or create_storage_signer(app_settings)
     app.state.rate_limiter = rate_limiter or create_rate_limiter(app_settings)
+
+    app.add_middleware(
+        ClerkAuthMiddleware,
+        settings=app_settings,
+        verifier=clerk_verifier or SDKClerkTokenVerifier(app_settings),
+    )
 
     if app_settings.cors_origins:
         app.add_middleware(
@@ -58,12 +66,6 @@ def create_app(
                 "Idempotency-Replayed",
             ],
         )
-
-    app.add_middleware(
-        ClerkAuthMiddleware,
-        settings=app_settings,
-        verifier=clerk_verifier or SDKClerkTokenVerifier(app_settings),
-    )
 
     @app.get("/health")
     def health() -> dict[str, str]:
