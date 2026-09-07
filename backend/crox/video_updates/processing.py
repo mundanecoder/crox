@@ -26,6 +26,9 @@ PROCESSED_VIDEO_CONTENT_TYPE = "video/mp4"
 THUMBNAIL_CONTENT_TYPE = "image/jpeg"
 PUBLISHED_VIDEO_WIDTH = 480
 PUBLISHED_VIDEO_HEIGHT = 854
+SAFETY_FRAME_INTERVAL_SECONDS = 5
+SAFETY_FRAME_LIMIT = 6
+SAFETY_FRAME_CONTENT_TYPE = "image/jpeg"
 
 
 class VideoProcessingError(RuntimeError):
@@ -48,6 +51,16 @@ class VideoTranscoder(Protocol):
         output_path: Path,
         thumbnail_path: Path,
     ) -> VideoTranscodeResult:
+        ...
+
+
+class VideoFrameSampler(Protocol):
+    def sample_frames(
+        self,
+        *,
+        video_path: Path,
+        output_dir: Path,
+    ) -> list[Path]:
         ...
 
 
@@ -272,6 +285,47 @@ class FFmpegVideoTranscoder:
             raise VideoProcessingError("Video thumbnail could not be generated.")
 
 
+class FFmpegVideoFrameSampler:
+    def sample_frames(
+        self,
+        *,
+        video_path: Path,
+        output_dir: Path,
+    ) -> list[Path]:
+        self._ensure_tool("ffmpeg")
+        output_dir.mkdir(parents=True, exist_ok=True)
+        output_pattern = output_dir / "frame-%03d.jpg"
+        result = subprocess.run(
+            [
+                "ffmpeg",
+                "-y",
+                "-i",
+                str(video_path),
+                "-vf",
+                f"fps=1/{SAFETY_FRAME_INTERVAL_SECONDS},scale=320:-1",
+                "-frames:v",
+                str(SAFETY_FRAME_LIMIT),
+                "-q:v",
+                "3",
+                str(output_pattern),
+            ],
+            capture_output=True,
+            check=False,
+            text=True,
+        )
+        if result.returncode != 0:
+            raise VideoProcessingError("Video safety frames could not be generated.")
+
+        frame_paths = sorted(output_dir.glob("frame-*.jpg"))
+        if not frame_paths:
+            raise VideoProcessingError("Video safety frames could not be generated.")
+        return frame_paths
+
+    def _ensure_tool(self, tool_name: str) -> None:
+        if shutil.which(tool_name) is None:
+            raise VideoProcessingError(f"{tool_name} is not installed.")
+
+
 class VideoUpdateProcessingService:
     def __init__(
         self,
@@ -279,12 +333,14 @@ class VideoUpdateProcessingService:
         *,
         object_store: VideoObjectStore,
         transcoder: VideoTranscoder | None = None,
+        frame_sampler: VideoFrameSampler | None = None,
         safety_scanner: SimpleVideoSafetyScanner | None = None,
         cdn_base_url: str | None = None,
     ) -> None:
         self._repository = IssueRepository(db)
         self._object_store = object_store
         self._transcoder = transcoder or FFmpegVideoTranscoder()
+        self._frame_sampler = frame_sampler or FFmpegVideoFrameSampler()
         self._safety_scanner = safety_scanner or SimpleVideoSafetyScanner()
         self._cdn_base_url = cdn_base_url.strip().rstrip("/") if cdn_base_url else None
 
@@ -319,6 +375,10 @@ class VideoUpdateProcessingService:
         raw_object_key = video_update.raw_object_key or video_update.video_storage_key
         processed_key = f"processed-video-updates/{issue.id}/{video_update.id}/video-480p.mp4"
         thumbnail_key = f"processed-video-updates/{issue.id}/{video_update.id}/thumbnail.jpg"
+        safety_frame_prefix = (
+            f"processed-video-updates/{issue.id}/{video_update.id}/safety-frames"
+        )
+        safety_frame_object_keys: list[str] = []
 
         try:
             with tempfile.TemporaryDirectory() as tmpdir:
@@ -326,6 +386,7 @@ class VideoUpdateProcessingService:
                 source_path = tmp / "source"
                 output_path = tmp / "video-480p.mp4"
                 thumbnail_path = tmp / "thumbnail.jpg"
+                safety_frame_dir = tmp / "safety-frames"
                 self._object_store.download_to_path(
                     storage_key=raw_object_key,
                     destination_path=source_path,
@@ -345,6 +406,21 @@ class VideoUpdateProcessingService:
                     source_path=thumbnail_path,
                     content_type=THUMBNAIL_CONTENT_TYPE,
                 )
+                safety_frame_dir.mkdir(parents=True, exist_ok=True)
+                for index, frame_path in enumerate(
+                    self._frame_sampler.sample_frames(
+                        video_path=output_path,
+                        output_dir=safety_frame_dir,
+                    ),
+                    start=1,
+                ):
+                    frame_key = f"{safety_frame_prefix}/frame-{index:03d}.jpg"
+                    self._object_store.upload_from_path(
+                        storage_key=frame_key,
+                        source_path=frame_path,
+                        content_type=SAFETY_FRAME_CONTENT_TYPE,
+                    )
+                    safety_frame_object_keys.append(frame_key)
         except (OSError, VideoProcessingError) as exc:
             video_update.status = IssueVideoUpdateStatus.PROCESSING_FAILED
             video_update.processing_error = str(exc)
@@ -354,6 +430,7 @@ class VideoUpdateProcessingService:
         video_update.video_storage_key = processed_key
         video_update.processed_object_key = processed_key
         video_update.thumbnail_object_key = thumbnail_key
+        video_update.safety_frame_object_keys = safety_frame_object_keys
         video_update.cdn_url = self._cdn_url(processed_key)
         video_update.video_content_type = PROCESSED_VIDEO_CONTENT_TYPE
         video_update.video_width = result.width
@@ -361,8 +438,11 @@ class VideoUpdateProcessingService:
         video_update.duration_seconds = result.duration_seconds
         video_update.processed_size_bytes = result.size_bytes
         video_update.video_size_bytes = result.size_bytes
-        video_update.moderation_status = safety_decision.moderation_status
-        video_update.moderation_reason = safety_decision.reason
+        video_update.moderation_status = "passed_basic_safety_check"
+        video_update.moderation_reason = (
+            "Basic text safety passed. "
+            f"{len(safety_frame_object_keys)} sampled frames were stored for review."
+        )
         video_update.status = IssueVideoUpdateStatus.PUBLISHED
         video_update.published_at = datetime.now(UTC)
         self._repository.save_video_update(video_update)

@@ -15,7 +15,7 @@ class AlembicConfigTest(unittest.TestCase):
         config = Config("alembic.ini")
         script = ScriptDirectory.from_config(config)
 
-        self.assertEqual(script.get_heads(), ["20260903_0041"])
+        self.assertEqual(script.get_heads(), ["20260908_0042"])
 
     def test_initial_migration_creates_auth_foundation_tables(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -144,6 +144,7 @@ class AlembicConfigTest(unittest.TestCase):
             self.assertIn("raw_object_key", video_update_columns)
             self.assertIn("processed_object_key", video_update_columns)
             self.assertIn("thumbnail_object_key", video_update_columns)
+            self.assertIn("safety_frame_object_keys", video_update_columns)
             self.assertIn("cdn_url", video_update_columns)
             self.assertIn("video_width", video_update_columns)
             self.assertIn("video_height", video_update_columns)

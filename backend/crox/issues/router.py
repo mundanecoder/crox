@@ -187,6 +187,7 @@ def list_content_report_review_queue(
         )
     ),
     db: Session = Depends(get_db),
+    storage_signer: StorageSigner = Depends(get_storage_signer),
     limit: int = Query(default=25, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     status_filter: IssueContentReportStatus | None = Query(
@@ -203,7 +204,10 @@ def list_content_report_review_queue(
         target_type=target_type,
     )
     return IssueContentReportPageResponse(
-        items=[content_report_item_response(item) for item in items],
+        items=[
+            content_report_item_response(item, storage_signer=storage_signer)
+            for item in items
+        ],
         total=total,
         limit=limit,
         offset=offset,
@@ -225,6 +229,7 @@ def review_content_report(
         )
     ),
     db: Session = Depends(get_db),
+    storage_signer: StorageSigner = Depends(get_storage_signer),
 ) -> IssueContentReportResponse:
     issue_service = IssueService(db)
     issue_service.review_content_report_for_actor(
@@ -237,7 +242,8 @@ def review_content_report(
         issue_service.get_content_report_moderation_item(
             target_type=target_type,
             report_id=report_id,
-        )
+        ),
+        storage_signer=storage_signer,
     )
 
 
@@ -256,6 +262,7 @@ def apply_content_report_target_action(
         )
     ),
     db: Session = Depends(get_db),
+    storage_signer: StorageSigner = Depends(get_storage_signer),
 ) -> IssueContentReportResponse:
     issue_service = IssueService(db)
     issue_service.apply_content_report_action_for_actor(
@@ -268,7 +275,8 @@ def apply_content_report_target_action(
         issue_service.get_content_report_moderation_item(
             target_type=target_type,
             report_id=report_id,
-        )
+        ),
+        storage_signer=storage_signer,
     )
 
 
@@ -1197,6 +1205,7 @@ def video_update_response(
         raw_object_key=video_update.raw_object_key,
         processed_object_key=video_update.processed_object_key,
         thumbnail_object_key=video_update.thumbnail_object_key,
+        safety_frame_object_keys=video_update.safety_frame_object_keys or [],
         cdn_url=video_update.cdn_url,
         source_size_bytes=video_update.source_size_bytes,
         processed_size_bytes=video_update.processed_size_bytes,
@@ -1219,13 +1228,18 @@ def video_update_response(
     )
 
 
-def content_report_item_response(item: dict[str, object]) -> IssueContentReportResponse:
+def content_report_item_response(
+    item: dict[str, object],
+    *,
+    storage_signer: StorageSigner,
+) -> IssueContentReportResponse:
     reporter_display_name = (
         item.get("reporter_display_name")
         or item.get("reporter_username")
         or item.get("reporter_email")
         or "Crox user"
     )
+    safety_frame_object_keys = _string_list(item.get("safety_frame_object_keys"))
     return IssueContentReportResponse(
         id=str(item["id"]),
         target_type=str(item["target_type"]),
@@ -1236,6 +1250,11 @@ def content_report_item_response(item: dict[str, object]) -> IssueContentReportR
         target_title=str(item["target_title"]),
         target_excerpt=str(item.get("target_excerpt") or ""),
         target_status=str(item["target_status"]),
+        safety_frame_object_keys=safety_frame_object_keys,
+        safety_frame_urls=_signed_safety_frame_urls(
+            safety_frame_object_keys,
+            storage_signer=storage_signer,
+        ),
         reporter_user_id=str(item["reporter_user_id"]),
         reporter_display_name=str(reporter_display_name),
         reporter_email=item.get("reporter_email"),
@@ -1248,6 +1267,31 @@ def content_report_item_response(item: dict[str, object]) -> IssueContentReportR
         review_reason=item.get("review_reason"),
         reviewed_at=item.get("reviewed_at"),
     )
+
+
+def _string_list(value: object) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, str)]
+
+
+def _signed_safety_frame_urls(
+    storage_keys: list[str],
+    *,
+    storage_signer: StorageSigner,
+) -> list[str]:
+    urls: list[str] = []
+    for storage_key in storage_keys:
+        try:
+            urls.append(
+                storage_signer.create_download_url(
+                    storage_key=storage_key,
+                    expires_in_seconds=900,
+                )
+            )
+        except StorageConfigurationError:
+            return []
+    return urls
 
 
 def video_update_report_response(

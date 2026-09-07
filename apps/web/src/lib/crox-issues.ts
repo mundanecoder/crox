@@ -235,6 +235,8 @@ export type IssueContentReport = {
   target_title: string;
   target_excerpt: string;
   target_status: string;
+  safety_frame_object_keys: string[];
+  safety_frame_urls: string[];
   reporter_user_id: string;
   reporter_display_name: string;
   reporter_email: string | null;

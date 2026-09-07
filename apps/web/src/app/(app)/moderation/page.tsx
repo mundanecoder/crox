@@ -1,3 +1,4 @@
+/* eslint-disable @next/next/no-img-element -- Safety frames use short-lived signed storage URLs. */
 "use client";
 
 import { useAuth } from "@clerk/nextjs";
@@ -1620,6 +1621,7 @@ function ReportedContentSection({
                             <p className="mt-1 line-clamp-2 text-xs leading-5 text-muted-foreground">
                               {report.target_excerpt || report.issue_title}
                             </p>
+                            <ReportSafetyFrames report={report} />
                           </div>
                         </div>
                       </td>
@@ -2066,6 +2068,48 @@ function contentReportHref(report: IssueContentReport) {
   if (report.target_type === "comment") return `/issues/${report.issue_slug}#discussion`;
   if (report.target_type === "video_update") return `/issues/${report.issue_slug}#clips`;
   return `/issues/${report.issue_slug}`;
+}
+
+function ReportSafetyFrames({ report }: { report: IssueContentReport }) {
+  const safetyFrameUrls = report.safety_frame_urls ?? [];
+  if (report.target_type !== "video_update" || safetyFrameUrls.length === 0) {
+    return null;
+  }
+
+  return (
+    <div className="mt-3">
+      <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.1em] text-muted-foreground">
+        <Icon
+          icon="material-symbols:frame-inspect-rounded"
+          className="size-3.5 text-brand"
+          aria-hidden="true"
+        />
+        Safety frames
+      </div>
+      <div className="flex max-w-[24rem] gap-1.5 overflow-x-auto pb-1">
+        {safetyFrameUrls.map((url, index) => (
+          <a
+            key={`${report.id}-safety-frame-${index}`}
+            href={url}
+            target="_blank"
+            rel="noreferrer"
+            className="group relative block h-16 w-24 shrink-0 overflow-hidden rounded-md bg-background ring-1 ring-border/35 transition hover:ring-brand/60 dark:ring-white/10"
+            aria-label={`Open safety frame ${index + 1}`}
+          >
+            <img
+              src={url}
+              alt=""
+              className="h-full w-full object-cover transition group-hover:scale-105"
+              loading="lazy"
+            />
+            <span className="absolute bottom-1 left-1 rounded bg-background/80 px-1.5 py-0.5 text-[10px] font-bold text-foreground backdrop-blur">
+              {index + 1}
+            </span>
+          </a>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 function contentReportReasonLabel(reason: IssueContentReport["reason"]) {

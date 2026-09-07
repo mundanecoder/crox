@@ -300,6 +300,7 @@ class IssueVideoUpdate(Base):
     thumbnail_object_key: Mapped[str | None] = mapped_column(
         String(512), nullable=True
     )
+    safety_frame_object_keys: Mapped[list[str]] = mapped_column(JSON, default=list)
     cdn_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     video_file_name: Mapped[str] = mapped_column(String(255))
     video_content_type: Mapped[str] = mapped_column(String(160))
