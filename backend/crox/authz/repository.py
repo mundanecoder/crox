@@ -12,7 +12,7 @@ class RolePermissionRepository:
         self._db = db
 
     def list_by_role(self, role: PlatformRole) -> frozenset[PermissionTuple]:
-        self._seed_defaults_if_empty()
+        self.seed_defaults_if_empty()
         rows = list(
             self._db.scalars(
                 select(RolePermission).where(RolePermission.platform_role == role.value)
@@ -33,7 +33,7 @@ class RolePermissionRepository:
     def replace_role_permissions(
         self, role: PlatformRole, permissions: set[PermissionTuple]
     ) -> frozenset[PermissionTuple]:
-        self._seed_defaults_if_empty()
+        self.seed_defaults_if_empty()
         self._db.execute(
             delete(RolePermission).where(RolePermission.platform_role == role.value)
         )
@@ -50,7 +50,7 @@ class RolePermissionRepository:
         self._db.flush()
         return frozenset(permissions)
 
-    def _seed_defaults_if_empty(self) -> None:
+    def seed_defaults_if_empty(self) -> None:
         has_rows = self._db.scalar(select(RolePermission.id).limit(1)) is not None
         if has_rows:
             return

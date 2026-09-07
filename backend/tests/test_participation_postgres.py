@@ -16,6 +16,7 @@ from crox.issues.models import Issue, IssueComment
 from crox.issues.schemas import IssueCommentCreate
 from crox.issues.service import IssueService
 from crox.participation.models import (
+    ActionCategory,
     LedgerEntry,
     LedgerEntryType,
     AllowanceMode,
@@ -23,6 +24,7 @@ from crox.participation.models import (
     ParticipationAllowancePolicy,
     ParticipationPolicyVersion,
     ParticipationProfile,
+    TrustLevel,
 )
 from crox.participation.service import ParticipationService
 from crox.users.models import PlatformRole, User
@@ -72,9 +74,9 @@ class ParticipationPostgresConcurrencyTest(unittest.TestCase):
             balances = list(executor.map(initialize, user_ids))
 
         with self.sessions() as db:
-            self.assertEqual(balances, [6_000, 6_000])
+            self.assertEqual(balances, [24_000, 24_000])
             self.assertEqual(db.scalar(select(func.count()).select_from(ParticipationPolicyVersion)), 1)
-            self.assertEqual(db.scalar(select(func.count()).select_from(ParticipationAllowancePolicy)), 1)
+            self.assertEqual(db.scalar(select(func.count()).select_from(ParticipationAllowancePolicy)), 4)
             self.assertEqual(db.scalar(select(func.count()).select_from(ParticipationProfile)), 2)
             self.assertEqual(db.scalar(select(func.count()).select_from(ParticipationAccount)), 2)
             self.assertEqual(db.scalar(select(func.count()).select_from(LedgerEntry)), 2)
@@ -152,7 +154,12 @@ class ParticipationPostgresConcurrencyTest(unittest.TestCase):
             account = db.scalar(
                 select(ParticipationAccount).where(ParticipationAccount.user_id == user_id)
             )
-            policy = db.scalar(select(ParticipationAllowancePolicy))
+            policy = db.scalar(
+                select(ParticipationAllowancePolicy).where(
+                    ParticipationAllowancePolicy.trust_level == TrustLevel.NEW,
+                    ParticipationAllowancePolicy.action_category == ActionCategory.COMMENT,
+                )
+            )
             assert account is not None
             assert policy is not None
             account.base_balance_units = 1_000
@@ -209,7 +216,12 @@ class ParticipationPostgresConcurrencyTest(unittest.TestCase):
                 )
         finally:
             with self.sessions() as db:
-                policy = db.scalar(select(ParticipationAllowancePolicy))
+                policy = db.scalar(
+                    select(ParticipationAllowancePolicy).where(
+                        ParticipationAllowancePolicy.trust_level == TrustLevel.NEW,
+                        ParticipationAllowancePolicy.action_category == ActionCategory.COMMENT,
+                    )
+                )
                 assert policy is not None
                 policy.mode = AllowanceMode.OBSERVE
                 db.commit()

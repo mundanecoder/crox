@@ -6,11 +6,13 @@ from pathlib import Path
 
 from fastapi import Request
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from svix.webhooks import Webhook
 
 from crox.audit_logs.models import AuditLog
 from crox.auth.clerk import ClerkIdentity, ClerkTokenVerifier
+from crox.authz.models import RolePermission
+from crox.authz.policy import DEFAULT_ROLE_PERMISSIONS
 from crox.core.config import Settings
 from crox.core.database import create_all_for_tests
 from crox.core.rate_limit import RateLimitResult
@@ -37,10 +39,14 @@ from crox.issues.models import (
 from crox.main import create_app
 from crox.notifications.models import Notification
 from crox.participation.models import (
+    ActionCategory,
     AllowanceMode,
     ParticipationAccount,
     ParticipationAllowancePolicy,
+    ParticipationPolicyVersion,
+    TrustLevel,
 )
+from crox.participation.config import COMMENT_POLICIES, CURRENT_POLICY_VERSION
 from crox.storage import PresignedUpload
 from crox.users.models import AccountStatus, PlatformRole, ProfileFollow, User
 from crox.users.repository import UserRepository
@@ -261,6 +267,51 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self.verifier.calls, 0)
 
+    async def test_startup_seeds_permission_and_participation_policy_catalogs(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            db.execute(delete(ParticipationAllowancePolicy))
+            db.execute(delete(ParticipationPolicyVersion))
+            db.execute(delete(RolePermission))
+            db.commit()
+
+        async with self.app.router.lifespan_context(self.app):
+            pass
+        async with self.app.router.lifespan_context(self.app):
+            pass
+
+        with session_factory() as db:
+            role_permissions = list(db.scalars(select(RolePermission)))
+            expected_role_permission_count = sum(
+                len(permissions) for permissions in DEFAULT_ROLE_PERMISSIONS.values()
+            )
+            version = db.scalar(
+                select(ParticipationPolicyVersion).where(
+                    ParticipationPolicyVersion.version == CURRENT_POLICY_VERSION
+                )
+            )
+            assert version is not None
+            allowance_policies = list(
+                db.scalars(
+                    select(ParticipationAllowancePolicy).where(
+                        ParticipationAllowancePolicy.policy_version_id == version.id
+                    )
+                )
+            )
+
+        self.assertEqual(len(role_permissions), expected_role_permission_count)
+        self.assertEqual(len(allowance_policies), len(COMMENT_POLICIES))
+        self.assertEqual(
+            {
+                (policy.trust_level, policy.action_category)
+                for policy in allowance_policies
+            },
+            {
+                (policy.trust_level, policy.action_category)
+                for policy in COMMENT_POLICIES.values()
+            },
+        )
+
     async def test_clerk_webhook_endpoint_is_public(self) -> None:
         body, headers = self._signed_clerk_payload(
             {
@@ -292,6 +343,19 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         response = await self.client.get("/api/v1/users/me")
 
         self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.json()["detail"], "Missing bearer token.")
+
+    async def test_protected_route_auth_failure_includes_cors_header(self) -> None:
+        response = await self.client.post(
+            "/api/v1/issue-requests",
+            headers={"Origin": "http://localhost:3000"},
+        )
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(
+            response.headers["access-control-allow-origin"],
+            "http://localhost:3000",
+        )
         self.assertEqual(response.json()["detail"], "Missing bearer token.")
 
     async def test_protected_route_rejects_malformed_authorization_header(self) -> None:
@@ -6018,7 +6082,12 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         )
         with session_factory() as db:
             account = db.scalar(select(ParticipationAccount))
-            policy = db.scalar(select(ParticipationAllowancePolicy))
+            policy = db.scalar(
+                select(ParticipationAllowancePolicy).where(
+                    ParticipationAllowancePolicy.trust_level == TrustLevel.NEW,
+                    ParticipationAllowancePolicy.action_category == ActionCategory.COMMENT,
+                )
+            )
             assert account is not None
             assert policy is not None
             account.base_balance_units = 0
