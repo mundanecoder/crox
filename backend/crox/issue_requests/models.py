@@ -12,6 +12,7 @@ class IssueRequestStatus(StrEnum):
     SUBMITTED = "submitted"
     APPROVED = "approved"
     REJECTED = "rejected"
+    DUPLICATE_REDIRECTED = "duplicate_redirected"
 
 
 class DuplicateCheckStatus(StrEnum):
@@ -47,6 +48,8 @@ class IssueRequest(Base):
     description: Mapped[str] = mapped_column(Text)
     topic: Mapped[str] = mapped_column(String(80), index=True)
     scope: Mapped[str] = mapped_column(String(40), index=True)
+    state: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
+    district: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
     location: Mapped[str] = mapped_column(String(160))
     latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
     longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
@@ -60,6 +63,12 @@ class IssueRequest(Base):
     duplicate_filter_bits: Mapped[str | None] = mapped_column(String(128), nullable=True)
     possible_duplicate_issue_request_id: Mapped[str | None] = mapped_column(
         String, nullable=True, index=True
+    )
+    duplicate_of_issue_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("issues.id"), nullable=True, index=True
+    )
+    duplicate_redirected_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )
     status: Mapped[IssueRequestStatus] = mapped_column(
         String(40), default=IssueRequestStatus.SUBMITTED.value, index=True
@@ -78,6 +87,8 @@ class IssueRequest(Base):
     pending_description: Mapped[str | None] = mapped_column(Text, nullable=True)
     pending_topic: Mapped[str | None] = mapped_column(String(80), nullable=True)
     pending_scope: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    pending_state: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    pending_district: Mapped[str | None] = mapped_column(String(80), nullable=True)
     pending_location: Mapped[str | None] = mapped_column(String(160), nullable=True)
     pending_latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
     pending_longitude: Mapped[float | None] = mapped_column(Float, nullable=True)

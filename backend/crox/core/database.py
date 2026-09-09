@@ -34,8 +34,10 @@ def create_engine_and_sessionmaker(database_url: str) -> tuple[Engine, sessionma
 def create_all_for_tests(engine: Engine) -> None:
     from crox.authz import models as authz_models  # noqa: F401
     from crox.audit_logs import models as audit_log_models  # noqa: F401
+    from crox.capabilities import models as capability_models  # noqa: F401
     from crox.issue_requests import models as issue_request_models  # noqa: F401
     from crox.issues import models as issue_models  # noqa: F401
+    from crox.moderators import models as moderator_models  # noqa: F401
     from crox.news import models as news_models  # noqa: F401
     from crox.notifications import models as notification_models  # noqa: F401
     from crox.participation import models as participation_models  # noqa: F401

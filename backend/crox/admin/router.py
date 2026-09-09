@@ -1,10 +1,11 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
 
 from crox.admin.schemas import (
     AdminUserResponse,
     AdminUserPageResponse,
     RoleCatalogResponse,
+    UserClipUploadAccessUpdateRequest,
     RolePermissionsUpdateRequest,
     UserRestrictionHistoryItemResponse,
     UserRestrictionUpdateRequest,
@@ -19,7 +20,16 @@ from crox.authz.policy import (
     serialize_permissions,
 )
 from crox.authz.repository import RolePermissionRepository
+from crox.capabilities.models import UserCapability
+from crox.capabilities.repository import CapabilityRepository
 from crox.core.database import get_db
+from crox.issues.models import Issue, IssueStatus
+from crox.moderators.schemas import (
+    ModeratorInvitationCreate,
+    ModeratorInvitationResponse,
+    ModeratorInvitationReview,
+)
+from crox.moderators.service import ModeratorService
 from crox.users.models import AccountStatus, PlatformRole, User
 from crox.users.repository import UserRepository
 from crox.users.schemas import PlatformRoleUpdateRequest
@@ -52,8 +62,21 @@ def list_users(
         platform_role=platform_role,
         account_status=account_status,
     )
+    capability_repository = CapabilityRepository(db)
+    user_ids = [user.id for user in users]
+    active_capabilities = capability_repository.list_active_capability_values_for_users(
+        user_ids
+    )
+    active_grants = capability_repository.list_active_grants_for_users(user_ids)
     return AdminUserPageResponse(
-        items=[AdminUserResponse.model_validate(user) for user in users],
+        items=[
+            _admin_user_response(
+                user,
+                active_capabilities=active_capabilities,
+                active_grants=active_grants,
+            )
+            for user in users
+        ],
         total=total,
         limit=limit,
         offset=offset,
@@ -124,6 +147,54 @@ def list_role_catalog(
     ]
 
 
+@router.get(
+    "/moderator-invitations",
+    response_model=list[ModeratorInvitationResponse],
+)
+def list_moderator_invitations(
+    _: ActorContext = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> list[ModeratorInvitationResponse]:
+    return [
+        ModeratorInvitationResponse.model_validate(invitation)
+        for invitation in ModeratorService(db).list_invitations()
+    ]
+
+
+@router.post(
+    "/moderator-invitations",
+    response_model=ModeratorInvitationResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_moderator_invitation(
+    payload: ModeratorInvitationCreate,
+    request: Request,
+    actor: ActorContext = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    return ModeratorService(
+        db,
+        email_sender=getattr(request.app.state, "email_sender", None),
+    ).create_invitation(actor=actor, payload=payload)
+
+
+@router.patch(
+    "/moderator-invitations/{invitation_id}/review",
+    response_model=ModeratorInvitationResponse,
+)
+def review_moderator_invitation(
+    invitation_id: str,
+    payload: ModeratorInvitationReview,
+    actor: ActorContext = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    return ModeratorService(db).review_invitation(
+        invitation_id=invitation_id,
+        actor=actor,
+        payload=payload,
+    )
+
+
 @router.put("/roles/{role}/permissions", response_model=RoleCatalogResponse)
 def update_role_permissions(
     role: PlatformRole,
@@ -185,7 +256,7 @@ def update_user_platform_role(
     payload: PlatformRoleUpdateRequest,
     actor: ActorContext = Depends(require_admin),
     db: Session = Depends(get_db),
-) -> User:
+) -> AdminUserResponse:
     if user_id == actor.user_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -211,7 +282,7 @@ def update_user_platform_role(
             "new_platform_role": str(updated_user.platform_role),
         },
     )
-    return updated_user
+    return _admin_user_response_for_user(db, updated_user)
 
 
 @router.patch("/users/{user_id}/restriction", response_model=AdminUserResponse)
@@ -220,12 +291,113 @@ def update_user_restriction(
     payload: UserRestrictionUpdateRequest,
     actor: ActorContext = Depends(require_admin),
     db: Session = Depends(get_db),
-) -> User:
-    return UserService(db).update_account_restriction(
+) -> AdminUserResponse:
+    updated_user = UserService(db).update_account_restriction(
         target_user_id=user_id,
         actor=actor,
         account_status=payload.account_status,
         reason=payload.reason,
         suspended_until=payload.suspended_until,
         internal_note=payload.internal_note,
+    )
+    return _admin_user_response_for_user(db, updated_user)
+
+
+@router.patch(
+    "/users/{user_id}/clip-upload-access",
+    response_model=AdminUserResponse,
+)
+def update_user_clip_upload_access(
+    user_id: str,
+    payload: UserClipUploadAccessUpdateRequest,
+    actor: ActorContext = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> AdminUserResponse:
+    repository = UserRepository(db)
+    target_user = repository.get_by_id(user_id)
+    if target_user is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User not found.",
+        )
+
+    if payload.enabled and payload.scope_type.value == "issue":
+        issue = db.get(Issue, payload.issue_id)
+        if issue is None or issue.status == IssueStatus.ARCHIVED:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Issue room not found.",
+            )
+
+    capability_repository = CapabilityRepository(db)
+    if payload.enabled:
+        grant = capability_repository.set_grant(
+            user_id=target_user.id,
+            capability=UserCapability.ISSUE_VIDEO_CREATE,
+            enabled=True,
+            admin_user_id=actor.user_id,
+            reason=payload.reason,
+            expires_at=payload.expires_at,
+            scope_type=payload.scope_type,
+            state=payload.state,
+            district=payload.district,
+            issue_id=payload.issue_id,
+        )
+        grant_ids = [grant.id] if grant is not None else []
+    else:
+        revoked_grants = capability_repository.revoke_active_grants(
+            user_id=target_user.id,
+            capability=UserCapability.ISSUE_VIDEO_CREATE,
+            admin_user_id=actor.user_id,
+            reason=payload.reason,
+        )
+        grant = None
+        grant_ids = [revoked_grant.id for revoked_grant in revoked_grants]
+    AuditLogRepository(db).record(
+        event_type="user.capability_changed",
+        actor_user_id=actor.user_id,
+        target_user_id=target_user.id,
+        metadata_json={
+            "capability": UserCapability.ISSUE_VIDEO_CREATE.value,
+            "enabled": payload.enabled,
+            "scope_type": payload.scope_type.value,
+            "state": payload.state,
+            "district": payload.district,
+            "issue_id": payload.issue_id,
+            "grant_id": grant.id if grant is not None else None,
+            "grant_ids": grant_ids,
+            "reason": payload.reason,
+            "expires_at": payload.expires_at.isoformat()
+            if payload.expires_at is not None
+            else None,
+        },
+    )
+    return _admin_user_response_for_user(db, target_user)
+
+
+def _admin_user_response_for_user(db: Session, user: User) -> AdminUserResponse:
+    capability_repository = CapabilityRepository(db)
+    active_capabilities = capability_repository.list_active_capability_values_for_users(
+        [user.id]
+    )
+    active_grants = capability_repository.list_active_grants_for_users([user.id])
+    return _admin_user_response(
+        user,
+        active_capabilities=active_capabilities,
+        active_grants=active_grants,
+    )
+
+
+def _admin_user_response(
+    user: User,
+    *,
+    active_capabilities: dict[str, list[str]],
+    active_grants: dict[str, list],
+) -> AdminUserResponse:
+    return AdminUserResponse.model_validate(
+        {
+            **user.__dict__,
+            "active_capabilities": active_capabilities.get(user.id, []),
+            "active_capability_grants": active_grants.get(user.id, []),
+        }
     )

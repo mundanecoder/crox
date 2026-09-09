@@ -40,6 +40,8 @@ class IssueRequestCreate(BaseModel):
     description: str = Field(min_length=20, max_length=3000)
     topic: str = Field(min_length=2, max_length=80)
     scope: str = Field(min_length=2, max_length=40)
+    state: str | None = Field(default=None, max_length=80)
+    district: str | None = Field(default=None, max_length=80)
     location: str = Field(min_length=2, max_length=160)
     latitude: float = Field(ge=-90, le=90)
     longitude: float = Field(ge=-180, le=180)
@@ -66,6 +68,8 @@ class IssueRequestResponse(BaseModel):
     description: str
     topic: str
     scope: str
+    state: str | None
+    district: str | None
     location: str
     latitude: float | None
     longitude: float | None
@@ -75,6 +79,8 @@ class IssueRequestResponse(BaseModel):
     approved_help_types: list[str] = Field(default_factory=list)
     duplicate_check_status: DuplicateCheckStatus
     possible_duplicate_issue_request_id: str | None
+    duplicate_of_issue_id: str | None
+    duplicate_redirected_at: datetime | None
     status: IssueRequestStatus
     reviewed_by_user_id: str | None
     assigned_reviewer_user_id: str | None
@@ -84,6 +90,8 @@ class IssueRequestResponse(BaseModel):
     pending_description: str | None
     pending_topic: str | None
     pending_scope: str | None
+    pending_state: str | None
+    pending_district: str | None
     pending_location: str | None
     pending_latitude: float | None
     pending_longitude: float | None
@@ -108,6 +116,7 @@ class IssueRequestReview(BaseModel):
     status: IssueRequestStatus
     review_reason: str = Field(default="", max_length=1200)
     approved_help_types: list[str] | None = Field(default=None, max_length=8)
+    duplicate_of_issue_id: str | None = Field(default=None, max_length=80)
 
     @field_validator("approved_help_types")
     @classmethod
@@ -117,11 +126,16 @@ class IssueRequestReview(BaseModel):
         return normalize_help_types(values)
 
     @model_validator(mode="after")
-    def require_rejection_reason(self) -> "IssueRequestReview":
+    def require_final_review_fields(self) -> "IssueRequestReview":
         if self.status == IssueRequestStatus.REJECTED and not self.review_reason.strip():
             raise ValueError("A rejection reason is required.")
+        if self.status == IssueRequestStatus.DUPLICATE_REDIRECTED:
+            if not self.review_reason.strip():
+                raise ValueError("A duplicate redirect reason is required.")
+            if not self.duplicate_of_issue_id:
+                raise ValueError("A duplicate issue room is required.")
         if self.status == IssueRequestStatus.SUBMITTED:
-            raise ValueError("Review status must be approved or rejected.")
+            raise ValueError("Review status must be approved, rejected, or duplicate redirected.")
         return self
 
 

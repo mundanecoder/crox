@@ -1361,6 +1361,8 @@ class IssueRepository:
             description=issue_request.description,
             topic=issue_request.topic,
             scope=issue_request.scope,
+            state=issue_request.state,
+            district=issue_request.district,
             location=issue_request.location,
             latitude=issue_request.latitude,
             longitude=issue_request.longitude,
@@ -1385,6 +1387,8 @@ class IssueRepository:
         issue.description = issue_request.description
         issue.topic = issue_request.topic
         issue.scope = issue_request.scope
+        issue.state = issue_request.state
+        issue.district = issue_request.district
         issue.location = issue_request.location
         issue.latitude = issue_request.latitude
         issue.longitude = issue_request.longitude

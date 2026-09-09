@@ -15,7 +15,7 @@ class AlembicConfigTest(unittest.TestCase):
         config = Config("alembic.ini")
         script = ScriptDirectory.from_config(config)
 
-        self.assertEqual(script.get_heads(), ["20260908_0042"])
+        self.assertEqual(script.get_heads(), ["20260910_0046"])
 
     def test_initial_migration_creates_auth_foundation_tables(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -75,6 +75,12 @@ class AlembicConfigTest(unittest.TestCase):
             self.assertIn("duplicate_check_status", issue_request_columns)
             self.assertIn("duplicate_filter_bits", issue_request_columns)
             self.assertIn("possible_duplicate_issue_request_id", issue_request_columns)
+            self.assertIn("duplicate_of_issue_id", issue_request_columns)
+            self.assertIn("duplicate_redirected_at", issue_request_columns)
+            self.assertIn("state", issue_request_columns)
+            self.assertIn("district", issue_request_columns)
+            self.assertIn("pending_state", issue_request_columns)
+            self.assertIn("pending_district", issue_request_columns)
             self.assertIn("assigned_reviewer_user_id", issue_request_columns)
             self.assertIn("pending_title", issue_request_columns)
             self.assertIn("pending_description", issue_request_columns)
@@ -89,6 +95,8 @@ class AlembicConfigTest(unittest.TestCase):
             self.assertIn("approved_by_user_id", issue_columns)
             self.assertIn("latitude", issue_columns)
             self.assertIn("longitude", issue_columns)
+            self.assertIn("state", issue_columns)
+            self.assertIn("district", issue_columns)
             self.assertIn("watcher_count", issue_columns)
             self.assertIn("affected_count", issue_columns)
             self.assertIn("primary_image_storage_key", issue_columns)
@@ -118,6 +126,19 @@ class AlembicConfigTest(unittest.TestCase):
             self.assertIn("participation_allowance_policies", tables)
             self.assertIn("participation_profiles", tables)
             self.assertIn("participation_accounts", tables)
+            self.assertIn("moderator_invitations", tables)
+            self.assertIn("moderator_assignments", tables)
+            self.assertIn("user_capability_grants", tables)
+
+            capability_grant_columns = {
+                column["name"]
+                for column in inspect(engine).get_columns("user_capability_grants")
+            }
+            self.assertIn("user_id", capability_grant_columns)
+            self.assertIn("capability", capability_grant_columns)
+            self.assertIn("scope_type", capability_grant_columns)
+            self.assertIn("granted_by_admin_id", capability_grant_columns)
+            self.assertIn("revoked_at", capability_grant_columns)
             self.assertIn("participation_ledger_entries", tables)
 
             news_columns = {

@@ -2,9 +2,11 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from crox.auth.dependencies import get_current_user, get_unrestricted_current_user
+from crox.capabilities.repository import CapabilityRepository
 from crox.authz.repository import RolePermissionRepository
 from crox.authz.policy import serialize_permissions
 from crox.core.database import get_db
+from crox.moderators.repository import ModeratorRepository
 from crox.users.models import PlatformRole, User
 from crox.users.repository import UserRepository
 from crox.users.schemas import (
@@ -145,6 +147,19 @@ def current_user_response(user: User, db: Session) -> CurrentUserResponse:
     response.permissions = serialize_permissions(
         RolePermissionRepository(db).list_by_role(PlatformRole(user.platform_role))
     )
+    capability_repository = CapabilityRepository(db)
+    response.active_capabilities = (
+        capability_repository.list_active_capability_values_for_users([user.id]).get(
+            user.id,
+            [],
+        )
+    )
+    response.active_capability_grants = (
+        capability_repository.list_active_grants_for_users([user.id]).get(user.id, [])
+    )
+    response.moderator_assignments = ModeratorRepository(
+        db
+    ).list_active_assignments_for_user(user.id)
     response.follower_count = repository.count_followers(user)
     response.following_count = repository.count_following(user)
     return response

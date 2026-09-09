@@ -190,6 +190,8 @@ class Issue(Base):
     description: Mapped[str] = mapped_column(Text)
     topic: Mapped[str] = mapped_column(String(80), index=True)
     scope: Mapped[str] = mapped_column(String(40), index=True)
+    state: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
+    district: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
     location: Mapped[str] = mapped_column(String(160))
     latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
     longitude: Mapped[float | None] = mapped_column(Float, nullable=True)

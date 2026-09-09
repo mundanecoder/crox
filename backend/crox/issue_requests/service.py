@@ -30,6 +30,8 @@ from crox.issue_requests.schemas import (
     IssueRequestUpdate,
 )
 from crox.issues.service import IssueService
+from crox.moderators.models import ModeratorAction
+from crox.moderators.repository import ModeratorRepository
 from crox.notifications.service import NotificationService
 from crox.storage import StorageConfigurationError, StorageSigner
 from crox.users.models import PlatformRole
@@ -41,6 +43,7 @@ class IssueRequestService:
         self._repository = IssueRequestRepository(db)
 
     def create_for_actor(self, actor: ActorContext, payload: IssueRequestCreate):
+        self._ensure_actor_can_create_for_scope(actor=actor, payload=payload)
         duplicate_filter_bits = build_issue_bloom_filter(
             IssueDuplicateInput(
                 title=payload.title,
@@ -70,6 +73,8 @@ class IssueRequestService:
             description=payload.description,
             topic=payload.topic,
             scope=payload.scope,
+            state=payload.state,
+            district=payload.district,
             location=payload.location,
             latitude=payload.latitude,
             longitude=payload.longitude,
@@ -80,6 +85,24 @@ class IssueRequestService:
             duplicate_filter_bits=duplicate_filter_bits,
             possible_duplicate_issue_request_id=possible_duplicate_issue_request_id,
         )
+        if self._should_auto_approve_on_create(
+            actor=actor,
+            duplicate_check_status=duplicate_check_status,
+        ):
+            issue_request.status = IssueRequestStatus.APPROVED
+            issue_request.reviewed_by_user_id = actor.user_id
+            issue_request.review_reason = "Auto-approved by issue creation policy."
+            issue_request.reviewed_at = datetime.now(UTC)
+            issue_request.approved_help_types = []
+            issue_request = self._repository.save(issue_request)
+            IssueService(self._repository.db).publish_from_issue_request(
+                issue_request=issue_request,
+                reviewer=actor,
+            )
+            NotificationService(self._repository.db).notify_issue_request_reviewed(
+                issue_request=issue_request,
+            )
+            return issue_request
         NotificationService(self._repository.db).notify_issue_request_submitted(
             issue_request=issue_request,
         )
@@ -166,6 +189,7 @@ class IssueRequestService:
             if possible_duplicate_issue_request_id
             else DuplicateCheckStatus.CLEAR
         )
+        self._ensure_actor_can_create_for_scope(actor=actor, payload=payload)
 
         if issue_request.status == IssueRequestStatus.APPROVED:
             self._set_pending_update(
@@ -184,12 +208,17 @@ class IssueRequestService:
             duplicate_check_status=duplicate_check_status,
             possible_duplicate_issue_request_id=possible_duplicate_issue_request_id,
         )
-        if issue_request.status == IssueRequestStatus.REJECTED:
+        if issue_request.status in {
+            IssueRequestStatus.REJECTED,
+            IssueRequestStatus.DUPLICATE_REDIRECTED,
+        }:
             issue_request.status = IssueRequestStatus.SUBMITTED
             issue_request.reviewed_by_user_id = None
             issue_request.review_reason = None
             issue_request.reviewed_at = None
             issue_request.assigned_reviewer_user_id = None
+            issue_request.duplicate_of_issue_id = None
+            issue_request.duplicate_redirected_at = None
 
         return self._repository.save(issue_request)
 
@@ -385,6 +414,10 @@ class IssueRequestService:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Issue request not found.",
             )
+        self._ensure_actor_can_review_request_scope(
+            actor=reviewer,
+            issue_request=issue_request,
+        )
         attachment = self._repository.get_attachment_by_id(attachment_id)
         if attachment is None or attachment.issue_request_id != issue_request_id:
             raise HTTPException(
@@ -431,6 +464,7 @@ class IssueRequestService:
         duplicate_check_status: DuplicateCheckStatus | None = None,
     ):
         assigned_to_user_id = actor.user_id if actor and assigned_to == "me" else None
+        review_scope_filters = self._review_scope_filters_for_actor(actor)
         return self._repository.list_review_queue_page(
             limit=limit,
             offset=offset,
@@ -441,6 +475,7 @@ class IssueRequestService:
             scope=scope,
             created_after=created_after,
             duplicate_check_status=duplicate_check_status,
+            review_scope_filters=review_scope_filters,
         )
 
     def assign_reviewer(
@@ -456,6 +491,10 @@ class IssueRequestService:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Issue request not found.",
             )
+        self._ensure_actor_can_review_request_scope(
+            actor=actor,
+            issue_request=issue_request,
+        )
 
         if issue_request.status != IssueRequestStatus.SUBMITTED:
             raise HTTPException(
@@ -476,6 +515,11 @@ class IssueRequestService:
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Reviewer must be a moderator or admin.",
                 )
+            self._ensure_reviewer_can_be_assigned_to_request(
+                reviewer_user_id=reviewer.id,
+                reviewer_role=reviewer.platform_role,
+                issue_request=issue_request,
+            )
 
         previous_reviewer_id = issue_request.assigned_reviewer_user_id
         issue_request.assigned_reviewer_user_id = reviewer_id
@@ -508,12 +552,21 @@ class IssueRequestService:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Issue request not found.",
             )
+        self._ensure_actor_can_review_request_scope(
+            actor=reviewer,
+            issue_request=issue_request,
+        )
 
         if (
             issue_request.status == IssueRequestStatus.APPROVED
             and issue_request.pending_update_created_at is not None
         ):
             reviewed_at = datetime.now(UTC)
+            if payload.status == IssueRequestStatus.DUPLICATE_REDIRECTED:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Approved issue room edits cannot be duplicate redirected.",
+                )
             if payload.status == IssueRequestStatus.APPROVED:
                 self._apply_pending_update(issue_request)
                 issue_request.approved_help_types = _approved_help_types_for_review(
@@ -557,6 +610,36 @@ class IssueRequestService:
             return saved_request
 
         reviewed_at = datetime.now(UTC)
+        if payload.status == IssueRequestStatus.DUPLICATE_REDIRECTED:
+            duplicate_issue = self._repository.get_active_public_issue_by_id(
+                payload.duplicate_of_issue_id or ""
+            )
+            if duplicate_issue is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Duplicate issue room not found.",
+                )
+
+            issue_request.status = IssueRequestStatus.DUPLICATE_REDIRECTED
+            issue_request.reviewed_by_user_id = reviewer.user_id
+            issue_request.review_reason = payload.review_reason.strip()
+            issue_request.reviewed_at = reviewed_at
+            issue_request.duplicate_of_issue_id = duplicate_issue.id
+            issue_request.duplicate_redirected_at = reviewed_at
+            issue_request.assigned_reviewer_user_id = None
+            self._repository.review_submitted_attachments(
+                issue_request_id=issue_request.id,
+                status=IssueRequestAttachmentStatus.REJECTED,
+                reviewer_user_id=reviewer.user_id,
+                reviewed_at=reviewed_at,
+                review_reason=issue_request.review_reason,
+            )
+            saved_request = self._repository.save(issue_request)
+            NotificationService(self._repository.db).notify_issue_request_reviewed(
+                issue_request=saved_request,
+            )
+            return saved_request
+
         if (
             issue_request.status != IssueRequestStatus.APPROVED
             and payload.status == IssueRequestStatus.APPROVED
@@ -609,6 +692,8 @@ class IssueRequestService:
         issue_request.description = payload.description
         issue_request.topic = payload.topic
         issue_request.scope = payload.scope
+        issue_request.state = payload.state
+        issue_request.district = payload.district
         issue_request.location = payload.location
         issue_request.latitude = payload.latitude
         issue_request.longitude = payload.longitude
@@ -634,6 +719,8 @@ class IssueRequestService:
         issue_request.pending_description = payload.description
         issue_request.pending_topic = payload.topic
         issue_request.pending_scope = payload.scope
+        issue_request.pending_state = payload.state
+        issue_request.pending_district = payload.district
         issue_request.pending_location = payload.location
         issue_request.pending_latitude = payload.latitude
         issue_request.pending_longitude = payload.longitude
@@ -655,6 +742,8 @@ class IssueRequestService:
         issue_request.pending_description = issue_request.description
         issue_request.pending_topic = issue_request.topic
         issue_request.pending_scope = issue_request.scope
+        issue_request.pending_state = issue_request.state
+        issue_request.pending_district = issue_request.district
         issue_request.pending_location = issue_request.location
         issue_request.pending_latitude = issue_request.latitude
         issue_request.pending_longitude = issue_request.longitude
@@ -678,6 +767,8 @@ class IssueRequestService:
         issue_request.description = issue_request.pending_description or ""
         issue_request.topic = issue_request.pending_topic or issue_request.topic
         issue_request.scope = issue_request.pending_scope or issue_request.scope
+        issue_request.state = issue_request.pending_state
+        issue_request.district = issue_request.pending_district
         issue_request.location = issue_request.pending_location or issue_request.location
         issue_request.latitude = issue_request.pending_latitude
         issue_request.longitude = issue_request.pending_longitude
@@ -703,6 +794,8 @@ class IssueRequestService:
         issue_request.pending_description = None
         issue_request.pending_topic = None
         issue_request.pending_scope = None
+        issue_request.pending_state = None
+        issue_request.pending_district = None
         issue_request.pending_location = None
         issue_request.pending_latitude = None
         issue_request.pending_longitude = None
@@ -720,6 +813,8 @@ class IssueRequestService:
             (issue_request.description, issue_request.pending_description),
             (issue_request.topic, issue_request.pending_topic),
             (issue_request.scope, issue_request.pending_scope),
+            (issue_request.state, issue_request.pending_state),
+            (issue_request.district, issue_request.pending_district),
             (issue_request.location, issue_request.pending_location),
             (issue_request.latitude, issue_request.pending_latitude),
             (issue_request.longitude, issue_request.pending_longitude),
@@ -763,6 +858,127 @@ class IssueRequestService:
             ):
                 return candidate.id
         return None
+
+    def _ensure_actor_can_create_for_scope(
+        self,
+        *,
+        actor: ActorContext,
+        payload: IssueRequestCreate,
+    ) -> None:
+        actor_role = PlatformRole(actor.platform_role)
+        if actor_role == PlatformRole.ADMIN:
+            return
+        if actor_role != PlatformRole.MODERATOR:
+            return
+        if not payload.state or not payload.state.strip():
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Moderator issue creation requires an assigned state.",
+            )
+        allowed = ModeratorRepository(self._repository.db).can_user_perform_in_state(
+            user_id=actor.user_id,
+            action=ModeratorAction.CREATE_ISSUE_REQUESTS,
+            state=payload.state,
+            district=payload.district,
+            topic=payload.topic,
+        )
+        if not allowed:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You can only create issue requests inside your moderator assignment.",
+            )
+
+    def _should_auto_approve_on_create(
+        self,
+        *,
+        actor: ActorContext,
+        duplicate_check_status: DuplicateCheckStatus,
+    ) -> bool:
+        if duplicate_check_status != DuplicateCheckStatus.CLEAR:
+            return False
+        return checker.can(
+            actor,
+            AuthzFeature.ISSUE_REQUEST,
+            AuthzAction.AUTO_APPROVE,
+            self._repository.db,
+        )
+
+    def _review_scope_filters_for_actor(
+        self, actor: ActorContext | None
+    ) -> list[dict[str, object]] | None:
+        if actor is None or PlatformRole(actor.platform_role) != PlatformRole.MODERATOR:
+            return None
+
+        assignments = [
+            assignment
+            for assignment in ModeratorRepository(
+                self._repository.db
+            ).list_active_assignments_for_user(actor.user_id)
+            if ModeratorAction.REVIEW_ISSUE_REQUESTS.value
+            in (assignment.allowed_actions or [])
+        ]
+        if not assignments:
+            return []
+
+        return [
+            {
+                "state": assignment.state,
+                "district": assignment.district,
+                "topics": assignment.topics or [],
+            }
+            for assignment in assignments
+        ]
+
+    def _ensure_actor_can_review_request_scope(
+        self,
+        *,
+        actor: ActorContext,
+        issue_request,
+    ) -> None:
+        if PlatformRole(actor.platform_role) != PlatformRole.MODERATOR:
+            return
+        self._ensure_user_can_review_request_scope(
+            user_id=actor.user_id,
+            issue_request=issue_request,
+        )
+
+    def _ensure_reviewer_can_be_assigned_to_request(
+        self,
+        *,
+        reviewer_user_id: str,
+        reviewer_role: PlatformRole,
+        issue_request,
+    ) -> None:
+        if reviewer_role != PlatformRole.MODERATOR:
+            return
+        self._ensure_user_can_review_request_scope(
+            user_id=reviewer_user_id,
+            issue_request=issue_request,
+        )
+
+    def _ensure_user_can_review_request_scope(
+        self,
+        *,
+        user_id: str,
+        issue_request,
+    ) -> None:
+        if not issue_request.state or not issue_request.state.strip():
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This issue request is missing state scope for moderator review.",
+            )
+        allowed = ModeratorRepository(self._repository.db).can_user_perform_in_state(
+            user_id=user_id,
+            action=ModeratorAction.REVIEW_ISSUE_REQUESTS,
+            state=issue_request.state,
+            district=issue_request.district,
+            topic=issue_request.topic,
+        )
+        if not allowed:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You can only review issue requests inside your moderator assignment.",
+            )
 
     def _require_minimum_image_evidence(self, issue_request_id: str) -> None:
         image_count = self._repository.count_reviewable_image_attachments(
