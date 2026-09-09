@@ -3,7 +3,7 @@ import time
 
 from crox.core.config import get_settings
 from crox.core.database import create_engine_and_sessionmaker
-from crox.storage import create_storage_signer
+from crox.storage import create_storage_signer, create_video_processed_storage_signer
 from crox.video_updates.processing import (
     SignedUrlVideoObjectStore,
     VideoUpdateProcessingService,
@@ -21,12 +21,16 @@ def main() -> None:
     _engine, session_factory = create_engine_and_sessionmaker(settings.database_url)
     storage_signer = create_storage_signer(settings)
     object_store = SignedUrlVideoObjectStore(storage_signer)
+    processed_object_store = SignedUrlVideoObjectStore(
+        create_video_processed_storage_signer(settings)
+    )
 
     while True:
         with session_factory() as db:
             processed_count = VideoUpdateProcessingService(
                 db,
                 object_store=object_store,
+                processed_object_store=processed_object_store,
                 cdn_base_url=settings.video_cdn_base_url,
             ).process_pending(limit=args.limit)
             db.commit()

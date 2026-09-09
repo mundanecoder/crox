@@ -79,6 +79,9 @@ class Settings:
     b2_bucket_name: str | None = field(
         default_factory=lambda: os.getenv("CROX_B2_BUCKET_NAME")
     )
+    b2_processed_bucket_name: str | None = field(
+        default_factory=lambda: os.getenv("CROX_B2_PROCESSED_BUCKET_NAME")
+    )
     b2_endpoint_url: str | None = field(
         default_factory=lambda: os.getenv("CROX_B2_ENDPOINT_URL")
     )

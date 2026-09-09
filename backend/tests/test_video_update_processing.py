@@ -160,6 +160,41 @@ class VideoUpdateProcessingTest(unittest.TestCase):
             b"thumbnail",
         )
 
+    def test_processing_can_publish_processed_media_to_separate_store(self) -> None:
+        video_update = self._add_processing_video_update(
+            title="Drain overflow update",
+            caption="Water level has reduced.",
+        )
+        processed_store = FakeObjectStore()
+        service = VideoUpdateProcessingService(
+            self.db,
+            object_store=self.object_store,
+            processed_object_store=processed_store,
+            transcoder=FakeTranscoder(),
+            frame_sampler=FakeFrameSampler(),
+            cdn_base_url="https://cdn.crox.test/file/processed-media/",
+        )
+
+        processed = service.process_one(video_update_id=video_update.id)
+
+        self.assertTrue(processed)
+        self.assertEqual(video_update.status, IssueVideoUpdateStatus.PUBLISHED)
+        assert video_update.processed_object_key is not None
+        assert video_update.thumbnail_object_key is not None
+        self.assertNotIn(video_update.processed_object_key, self.object_store.objects)
+        self.assertEqual(
+            processed_store.objects[video_update.processed_object_key],
+            b"processed-video",
+        )
+        self.assertEqual(
+            processed_store.objects[video_update.thumbnail_object_key],
+            b"thumbnail",
+        )
+        self.assertEqual(
+            video_update.cdn_url,
+            f"https://cdn.crox.test/file/processed-media/{video_update.processed_object_key}",
+        )
+
     def test_processing_unsafe_text_goes_to_review_without_transcoding(self) -> None:
         video_update = self._add_processing_video_update(
             title="Threat at worksite",

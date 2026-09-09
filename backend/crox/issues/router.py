@@ -1,3 +1,5 @@
+from urllib.parse import quote
+
 from fastapi import APIRouter, Depends, Header, Query, Request, Response, status
 from sqlalchemy.orm import Session
 
@@ -113,6 +115,7 @@ def list_moderation_issues(
     ),
     db: Session = Depends(get_db),
     storage_signer: StorageSigner = Depends(get_storage_signer),
+    settings: Settings = Depends(get_settings),
     limit: int = Query(default=25, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     search: str | None = Query(default=None, min_length=1, max_length=120),
@@ -188,6 +191,7 @@ def list_content_report_review_queue(
     ),
     db: Session = Depends(get_db),
     storage_signer: StorageSigner = Depends(get_storage_signer),
+    settings: Settings = Depends(get_settings),
     limit: int = Query(default=25, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     status_filter: IssueContentReportStatus | None = Query(
@@ -205,7 +209,11 @@ def list_content_report_review_queue(
     )
     return IssueContentReportPageResponse(
         items=[
-            content_report_item_response(item, storage_signer=storage_signer)
+            content_report_item_response(
+                item,
+                storage_signer=storage_signer,
+                video_cdn_base_url=settings.video_cdn_base_url,
+            )
             for item in items
         ],
         total=total,
@@ -230,6 +238,7 @@ def review_content_report(
     ),
     db: Session = Depends(get_db),
     storage_signer: StorageSigner = Depends(get_storage_signer),
+    settings: Settings = Depends(get_settings),
 ) -> IssueContentReportResponse:
     issue_service = IssueService(db)
     issue_service.review_content_report_for_actor(
@@ -244,6 +253,7 @@ def review_content_report(
             report_id=report_id,
         ),
         storage_signer=storage_signer,
+        video_cdn_base_url=settings.video_cdn_base_url,
     )
 
 
@@ -263,6 +273,7 @@ def apply_content_report_target_action(
     ),
     db: Session = Depends(get_db),
     storage_signer: StorageSigner = Depends(get_storage_signer),
+    settings: Settings = Depends(get_settings),
 ) -> IssueContentReportResponse:
     issue_service = IssueService(db)
     issue_service.apply_content_report_action_for_actor(
@@ -277,6 +288,7 @@ def apply_content_report_target_action(
             report_id=report_id,
         ),
         storage_signer=storage_signer,
+        video_cdn_base_url=settings.video_cdn_base_url,
     )
 
 
@@ -1232,6 +1244,7 @@ def content_report_item_response(
     item: dict[str, object],
     *,
     storage_signer: StorageSigner,
+    video_cdn_base_url: str | None = None,
 ) -> IssueContentReportResponse:
     reporter_display_name = (
         item.get("reporter_display_name")
@@ -1251,9 +1264,10 @@ def content_report_item_response(
         target_excerpt=str(item.get("target_excerpt") or ""),
         target_status=str(item["target_status"]),
         safety_frame_object_keys=safety_frame_object_keys,
-        safety_frame_urls=_signed_safety_frame_urls(
+        safety_frame_urls=_safety_frame_urls(
             safety_frame_object_keys,
             storage_signer=storage_signer,
+            video_cdn_base_url=video_cdn_base_url,
         ),
         reporter_user_id=str(item["reporter_user_id"]),
         reporter_display_name=str(reporter_display_name),
@@ -1275,11 +1289,19 @@ def _string_list(value: object) -> list[str]:
     return [item for item in value if isinstance(item, str)]
 
 
-def _signed_safety_frame_urls(
+def _safety_frame_urls(
     storage_keys: list[str],
     *,
     storage_signer: StorageSigner,
+    video_cdn_base_url: str | None,
 ) -> list[str]:
+    if video_cdn_base_url:
+        base_url = video_cdn_base_url.strip().rstrip("/")
+        return [
+            f"{base_url}/{quote(storage_key, safe='/-_.~')}"
+            for storage_key in storage_keys
+        ]
+
     urls: list[str] = []
     for storage_key in storage_keys:
         try:

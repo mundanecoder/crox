@@ -133,6 +133,23 @@ NEXT_PUBLIC_CROX_API_BASE_URL=https://your-api-domain
 10. Confirm the clip moves from `PROCESSING` to `PUBLISHED`, `REVIEW_REQUIRED`,
     or `PROCESSING_FAILED`.
 
+## Video CDN
+
+Keep raw uploads private. For CDN playback, create a separate public processed-media
+bucket and configure the worker to write processed videos, thumbnails and safety
+frames there:
+
+```bash
+CROX_B2_BUCKET_NAME=624785
+CROX_B2_PROCESSED_BUCKET_NAME=YOUR_PUBLIC_PROCESSED_BUCKET
+CROX_VIDEO_CDN_BASE_URL=https://cdn.croxz.in/file/YOUR_PUBLIC_PROCESSED_BUCKET
+```
+
+If `CROX_B2_PROCESSED_BUCKET_NAME` is not set, processed media stays in
+`CROX_B2_BUCKET_NAME`. In that case, only use `CROX_VIDEO_CDN_BASE_URL` when that
+bucket is publicly readable through the CDN; otherwise browsers receive a
+Backblaze error response instead of `video/mp4`.
+
 ## Current Limitation
 
 Cloudflare CDN publishing is the next stage. Until CDN URLs are configured, the

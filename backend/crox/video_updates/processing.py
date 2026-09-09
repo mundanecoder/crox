@@ -332,6 +332,7 @@ class VideoUpdateProcessingService:
         db: Session,
         *,
         object_store: VideoObjectStore,
+        processed_object_store: VideoObjectStore | None = None,
         transcoder: VideoTranscoder | None = None,
         frame_sampler: VideoFrameSampler | None = None,
         safety_scanner: SimpleVideoSafetyScanner | None = None,
@@ -339,6 +340,7 @@ class VideoUpdateProcessingService:
     ) -> None:
         self._repository = IssueRepository(db)
         self._object_store = object_store
+        self._processed_object_store = processed_object_store or object_store
         self._transcoder = transcoder or FFmpegVideoTranscoder()
         self._frame_sampler = frame_sampler or FFmpegVideoFrameSampler()
         self._safety_scanner = safety_scanner or SimpleVideoSafetyScanner()
@@ -396,12 +398,12 @@ class VideoUpdateProcessingService:
                     output_path=output_path,
                     thumbnail_path=thumbnail_path,
                 )
-                self._object_store.upload_from_path(
+                self._processed_object_store.upload_from_path(
                     storage_key=processed_key,
                     source_path=output_path,
                     content_type=PROCESSED_VIDEO_CONTENT_TYPE,
                 )
-                self._object_store.upload_from_path(
+                self._processed_object_store.upload_from_path(
                     storage_key=thumbnail_key,
                     source_path=thumbnail_path,
                     content_type=THUMBNAIL_CONTENT_TYPE,
@@ -415,7 +417,7 @@ class VideoUpdateProcessingService:
                     start=1,
                 ):
                     frame_key = f"{safety_frame_prefix}/frame-{index:03d}.jpg"
-                    self._object_store.upload_from_path(
+                    self._processed_object_store.upload_from_path(
                         storage_key=frame_key,
                         source_path=frame_path,
                         content_type=SAFETY_FRAME_CONTENT_TYPE,

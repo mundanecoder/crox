@@ -51,8 +51,9 @@ class StorageConfigurationError(RuntimeError):
 
 
 class B2S3StorageSigner:
-    def __init__(self, settings: Settings) -> None:
-        if not settings.b2_bucket_name:
+    def __init__(self, settings: Settings, *, bucket_name: str | None = None) -> None:
+        resolved_bucket_name = (bucket_name or settings.b2_bucket_name or "").strip()
+        if not resolved_bucket_name:
             raise StorageConfigurationError("CROX_B2_BUCKET_NAME is not configured.")
         if not settings.b2_endpoint_url:
             raise StorageConfigurationError("CROX_B2_ENDPOINT_URL is not configured.")
@@ -61,7 +62,7 @@ class B2S3StorageSigner:
         if not settings.b2_application_key:
             raise StorageConfigurationError("CROX_B2_APPLICATION_KEY is not configured.")
 
-        self._bucket_name = settings.b2_bucket_name.strip()
+        self._bucket_name = resolved_bucket_name
         self._endpoint_url = settings.b2_endpoint_url.strip().rstrip("/")
         self._access_key = settings.b2_key_id.strip()
         self._secret_key = settings.b2_application_key.strip()
@@ -272,10 +273,23 @@ class DisabledStorageSigner:
         raise StorageConfigurationError("Object storage is not configured.")
 
 
-def create_storage_signer(settings: Settings) -> StorageSigner:
+def create_storage_signer(
+    settings: Settings,
+    *,
+    bucket_name: str | None = None,
+) -> StorageSigner:
     if settings.storage_provider != "b2":
         return DisabledStorageSigner()
     try:
-        return B2S3StorageSigner(settings)
+        return B2S3StorageSigner(settings, bucket_name=bucket_name)
     except StorageConfigurationError:
         return DisabledStorageSigner()
+
+
+def create_video_processed_storage_signer(settings: Settings) -> StorageSigner:
+    if settings.b2_processed_bucket_name and settings.video_cdn_base_url:
+        return create_storage_signer(
+            settings,
+            bucket_name=settings.b2_processed_bucket_name,
+        )
+    return create_storage_signer(settings)
