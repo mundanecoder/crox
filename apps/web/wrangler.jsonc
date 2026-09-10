@@ -1,6 +1,6 @@
 {
 	"$schema": "node_modules/wrangler/config-schema.json",
-	"name": "web",
+	"name": "crox",
 	"compatibility_date": "2026-09-10",
 	"compatibility_flags": [
 		"nodejs_compat"
