@@ -10,6 +10,8 @@
     "test:web-auth": "node scripts/test-web-auth-routes.mjs",
     "test:web-profile": "node scripts/test-web-profile-activity.mjs",
     "build": "pnpm --dir apps/web build",
+    "build:cloudflare": "pnpm --dir apps/web run build:vinext",
+    "deploy:cloudflare": "pnpm --dir apps/web run upload:vinext",
     "lint": "pnpm --dir apps/web lint",
     "typecheck": "pnpm --dir apps/web exec tsc --noEmit",
     "test:web-onboarding": "node scripts/test-web-onboarding-flow.mjs"
