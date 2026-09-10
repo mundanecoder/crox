@@ -19,6 +19,8 @@ export type IssueRoom = {
   topic: string;
   status: IssueStatus;
   scope: string;
+  state?: string;
+  district?: string;
   location: string;
   coordinates: string;
   lngLat: [number, number];

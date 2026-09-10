@@ -35,6 +35,12 @@ const statusMeta = {
     className: "bg-destructive/10 text-destructive ring-destructive/20",
     next: "Review the reason and submit a stronger request.",
   },
+  duplicate_redirected: {
+    label: "Redirected",
+    icon: "material-symbols:call-merge-rounded",
+    className: "bg-sky-500/10 text-sky-700 ring-sky-500/20 dark:text-sky-300",
+    next: "A similar issue room already exists. Contribute there so attention stays focused.",
+  },
 } satisfies Record<
   IssueRequestStatus,
   { label: string; icon: string; className: string; next: string }
@@ -90,7 +96,12 @@ export default function RequestsPage() {
         current[getRequestTrackerStatus(request, issueByRequestId.get(request.id))] += 1;
         return current;
       },
-      { submitted: 0, approved: 0, rejected: 0 } satisfies Record<IssueRequestStatus, number>,
+      {
+        submitted: 0,
+        approved: 0,
+        rejected: 0,
+        duplicate_redirected: 0,
+      } satisfies Record<IssueRequestStatus, number>,
     );
   }, [issueByRequestId, requests]);
 
@@ -119,7 +130,10 @@ export default function RequestsPage() {
         <div className="grid gap-2 sm:grid-cols-3">
           <RequestCountCard label="Under review" value={counts.submitted} />
           <RequestCountCard label="Approved" value={counts.approved} />
-          <RequestCountCard label="Rejected" value={counts.rejected} />
+          <RequestCountCard
+            label="Redirected / rejected"
+            value={counts.duplicate_redirected + counts.rejected}
+          />
         </div>
 
         {errorMessage ? (
@@ -310,6 +324,7 @@ function getRequestTrackerStatus(
   request: IssueRequest,
   publishedIssue?: Issue,
 ): IssueRequestStatus {
+  if (request.status === "duplicate_redirected") return "duplicate_redirected";
   if (request.status === "rejected") return "rejected";
   if (request.status === "approved" || publishedIssue) return "approved";
   return "submitted";

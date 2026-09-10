@@ -10,10 +10,13 @@ from sqlalchemy.orm import Session
 
 from crox.audit_logs.repository import AuditLogRepository
 from crox.authz.context import ActorContext
+from crox.capabilities.repository import CapabilityRepository
 from crox.core.config import Settings
 from crox.core.rate_limit import NoopRateLimiter, RateLimiter
 from crox.issue_requests.models import IssueRequest
 from crox.issue_requests.models import IssueRequestAttachment
+from crox.moderators.models import ModeratorAction
+from crox.moderators.repository import ModeratorRepository
 from crox.notifications.service import NotificationService
 from crox.issues.models import (
     Issue,
@@ -54,7 +57,7 @@ from crox.participation.service import (
     ParticipationService,
 )
 from crox.storage import StorageConfigurationError, StorageSigner
-from crox.users.models import ProfileVisibility, User
+from crox.users.models import PlatformRole, ProfileVisibility, User
 
 
 ALLOWED_VIDEO_UPDATE_CONTENT_TYPES = {
@@ -828,7 +831,7 @@ class IssueService:
         storage_signer: StorageSigner,
     ):
         issue = self._get_public_issue_by_slug(slug)
-        self._require_video_upload_allowed(actor.user_id)
+        self._require_video_upload_allowed(actor=actor, issue=issue)
         self._validate_video_update_file(
             content_type=payload.content_type,
             size_bytes=payload.size_bytes,
@@ -920,7 +923,7 @@ class IssueService:
         payload: IssueVideoUpdateCreate,
     ) -> IssueVideoUpdate:
         issue = self._get_public_issue_by_slug(slug)
-        self._require_video_upload_allowed(actor.user_id)
+        self._require_video_upload_allowed(actor=actor, issue=issue)
         title = payload.title.strip()
         caption = payload.caption.strip()
         if not title:
@@ -1193,8 +1196,8 @@ class IssueService:
             )
         return user
 
-    def _require_video_upload_allowed(self, user_id: str) -> None:
-        user = self._require_user(user_id)
+    def _require_video_upload_allowed(self, *, actor: ActorContext, issue: Issue) -> None:
+        user = self._require_user(actor.user_id)
         now = datetime.now(UTC)
         blocked_at = user.video_upload_blocked_at
         paused_until = user.video_upload_paused_until
@@ -1221,6 +1224,38 @@ class IssueService:
                     f"{paused_until.isoformat()}. Reason: {reason}"
                 ),
             )
+
+        actor_role = PlatformRole(actor.platform_role)
+        if actor_role == PlatformRole.ADMIN:
+            return
+        if actor_role == PlatformRole.MODERATOR:
+            if not issue.state:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="This issue room is missing state scope for moderator clip uploads.",
+                )
+            allowed = ModeratorRepository(self._repository.db).can_user_perform_in_state(
+                user_id=actor.user_id,
+                action=ModeratorAction.CREATE_ISSUE_REQUESTS,
+                state=issue.state,
+                district=issue.district,
+                topic=issue.topic,
+            )
+            if allowed:
+                return
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You can only upload clips inside your moderator assignment.",
+            )
+        if CapabilityRepository(self._repository.db).can_user_create_video_for_issue(
+            user_id=actor.user_id,
+            issue=issue,
+        ):
+            return
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Clip upload access is not enabled for this account.",
+        )
 
     def _escalate_reported_video_update_if_needed(
         self,

@@ -39,6 +39,8 @@ AUTH_ONLY_ROUTES = frozenset(
         ("issues/router.py", "create_issue_signal"),
         ("issues/router.py", "create_issue_video_update"),
         ("issues/router.py", "create_issue_video_update_upload_url"),
+        ("moderators/router.py", "accept_moderator_invitation"),
+        ("moderators/router.py", "get_moderator_invitation"),
         ("issues/router.py", "support_issue_comment"),
         ("issues/router.py", "support_issue_evidence"),
         ("issue_requests/router.py", "get_issue_request"),
@@ -74,10 +76,14 @@ AUTH_ONLY_ROUTES = frozenset(
 PERMISSION_ROUTES = frozenset(
     {
         ("admin/router.py", "admin_ping"),
+        ("admin/router.py", "create_moderator_invitation"),
         ("admin/router.py", "list_role_catalog"),
+        ("admin/router.py", "list_moderator_invitations"),
         ("admin/router.py", "list_user_restriction_history"),
         ("admin/router.py", "list_users"),
+        ("admin/router.py", "review_moderator_invitation"),
         ("admin/router.py", "update_role_permissions"),
+        ("admin/router.py", "update_user_clip_upload_access"),
         ("admin/router.py", "update_user_restriction"),
         ("admin/router.py", "update_user_platform_role"),
         ("issue_requests/router.py", "create_issue_request"),

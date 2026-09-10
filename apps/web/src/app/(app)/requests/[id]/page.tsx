@@ -51,6 +51,11 @@ const statusMeta = {
     icon: "material-symbols:cancel-rounded",
     className: "bg-destructive/10 text-destructive ring-destructive/20",
   },
+  duplicate_redirected: {
+    label: "Redirected",
+    icon: "material-symbols:call-merge-rounded",
+    className: "bg-sky-500/10 text-sky-700 ring-sky-500/20 dark:text-sky-300",
+  },
 } satisfies Record<
   IssueRequestStatus,
   { label: string; icon: string; className: string }
@@ -463,6 +468,23 @@ function IssueRequestDetail({
                 Compare this request before deciding. Matching request:
                 {" "}
                 {request.possible_duplicate_issue_request_id ?? "not available"}.
+              </p>
+            </section>
+          ) : null}
+
+          {request.status === "duplicate_redirected" ? (
+            <section className="rounded-xl bg-sky-500/10 p-4 text-sm leading-6 text-sky-700 ring-1 ring-sky-500/20 dark:text-sky-300">
+              <h3 className="flex items-center gap-2 font-bold">
+                <Icon
+                  icon="material-symbols:call-merge-rounded"
+                  className="size-4"
+                  aria-hidden="true"
+                />
+                Redirected to an existing room
+              </h3>
+              <p className="mt-1">
+                A similar issue room already exists, so this request was closed to keep
+                attention focused in one place. Add evidence or updates in the existing room.
               </p>
             </section>
           ) : null}

@@ -25,6 +25,8 @@ export type Issue = {
   description: string;
   topic: string;
   scope: string;
+  state: string | null;
+  district: string | null;
   location: string;
   latitude: number | null;
   longitude: number | null;
@@ -872,6 +874,8 @@ export function issueToRoom(issue: Issue): IssueRoom {
     topic: toTitleCase(issue.topic),
     status: mapIssueStatus(issue.status),
     scope: issue.scope,
+    state: issue.state ?? undefined,
+    district: issue.district ?? undefined,
     location: issue.location,
     coordinates:
       issue.latitude !== null && issue.longitude !== null

@@ -39,6 +39,13 @@ def _get_int_env(name: str, default: int) -> int:
         return default
 
 
+def _get_bool_env(name: str, default: bool = False) -> bool:
+    value = os.getenv(name)
+    if value is None or not value.strip():
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
 def _get_str_env(name: str, default: str) -> str:
     value = os.getenv(name)
     if value is None or not value.strip():
@@ -118,6 +125,26 @@ class Settings:
             "CROX_AZURE_OPENAI_API_VERSION",
             "2024-12-01-preview",
         )
+    )
+    frontend_base_url: str = field(
+        default_factory=lambda: _get_str_env(
+            "CROX_FRONTEND_BASE_URL",
+            "http://localhost:3000",
+        )
+    )
+    smtp_host: str | None = field(default_factory=lambda: os.getenv("CROX_SMTP_HOST"))
+    smtp_port: int = field(default_factory=lambda: _get_int_env("CROX_SMTP_PORT", 587))
+    smtp_username: str | None = field(
+        default_factory=lambda: os.getenv("CROX_SMTP_USERNAME")
+    )
+    smtp_password: str | None = field(
+        default_factory=lambda: os.getenv("CROX_SMTP_PASSWORD")
+    )
+    smtp_from_email: str | None = field(
+        default_factory=lambda: os.getenv("CROX_SMTP_FROM_EMAIL")
+    )
+    smtp_starttls: bool = field(
+        default_factory=lambda: _get_bool_env("CROX_SMTP_STARTTLS", True)
     )
 
 

@@ -501,6 +501,8 @@ class IssueResponse(BaseModel):
     description: str
     topic: str
     scope: str
+    state: str | None
+    district: str | None
     location: str
     latitude: float | None
     longitude: float | None

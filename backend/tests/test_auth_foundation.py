@@ -13,6 +13,7 @@ from crox.audit_logs.models import AuditLog
 from crox.auth.clerk import ClerkIdentity, ClerkTokenVerifier
 from crox.authz.models import RolePermission
 from crox.authz.policy import DEFAULT_ROLE_PERMISSIONS
+from crox.capabilities.models import CapabilityScopeType, UserCapability, UserCapabilityGrant
 from crox.core.config import Settings
 from crox.core.database import create_all_for_tests
 from crox.core.rate_limit import RateLimitResult
@@ -23,6 +24,7 @@ from crox.issue_requests.models import (
     IssueRequestAttachmentType,
     IssueRequestStatus,
 )
+from crox.moderators.models import ModeratorAction, ModeratorAssignment
 from crox.issues.models import (
     Issue,
     IssueComment,
@@ -254,6 +256,56 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(response.status_code, 201)
 
+    def _grant_clip_upload_access(self, user_id: str) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            admin = UserRepository(db).get_by_clerk_user_id("user_admin")
+            if admin is None:
+                admin = UserRepository(db).create_clerk_user(
+                    clerk_user_id="user_admin",
+                    email="admin@example.com",
+                    display_name="Crox Admin",
+                    platform_role=PlatformRole.ADMIN,
+                )
+            db.add(
+                UserCapabilityGrant(
+                    user_id=user_id,
+                    capability=UserCapability.ISSUE_VIDEO_CREATE.value,
+                    scope_type=CapabilityScopeType.GLOBAL.value,
+                    granted_by_admin_id=admin.id,
+                    reason="Trusted clip contributor for tests.",
+                )
+            )
+            db.commit()
+
+    def _assign_moderator_scope(
+        self,
+        moderator_user_id: str,
+        admin_user_id: str,
+        *,
+        state: str = "Assam",
+        district: str | None = None,
+        topics: list[str] | None = None,
+        allowed_actions: list[str] | None = None,
+    ) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            db.add(
+                ModeratorAssignment(
+                    user_id=moderator_user_id,
+                    assigned_by_admin_id=admin_user_id,
+                    state=state,
+                    district=district,
+                    topics=topics or [],
+                    allowed_actions=allowed_actions
+                    or [
+                        ModeratorAction.CREATE_ISSUE_REQUESTS.value,
+                        ModeratorAction.REVIEW_ISSUE_REQUESTS.value,
+                    ],
+                )
+            )
+            db.commit()
+
     async def test_health_is_public(self) -> None:
         response = await self.client.get("/health")
 
@@ -387,8 +439,45 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body["platform_role"], "normal_user")
         self.assertEqual(
             body["permissions"],
-            ["issue:view", "issue_request:create", "issue_request:view_own"],
+            ["issue:view", "issue_request:view_own"],
         )
+
+    async def test_admin_policy_can_disable_normal_user_issue_requests(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            db.commit()
+
+        update_response = await self.client.put(
+            "/api/v1/admin/roles/normal_user/permissions",
+            json={"permissions": ["issue:view", "issue_request:view_own"]},
+            headers={"Authorization": "Bearer admin"},
+        )
+        create_response = await self.client.post(
+            "/api/v1/issue-requests",
+            json={
+                "title": "Launch disabled request",
+                "description": "Normal users should not create issue requests while launch policy is paused.",
+                "topic": "roads",
+                "scope": "District",
+                "state": "Assam",
+                "district": "Barpeta",
+                "location": "Barpeta, Assam",
+                "latitude": 26.322,
+                "longitude": 91.0063,
+                "evidence_note": "Evidence exists.",
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(update_response.status_code, 200)
+        self.assertNotIn("issue_request:create", update_response.json()["permissions"])
+        self.assertEqual(create_response.status_code, 403)
 
     async def test_bootstrap_admin_email_is_lazy_created_as_admin(self) -> None:
         response = await self.client.get(
@@ -462,11 +551,11 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
     async def test_user_can_privately_read_civic_credit_summary_and_history(self) -> None:
         summary = await self.client.get(
             "/api/v1/participation/me",
-            headers={"Authorization": "Bearer valid-user"},
+            headers={"Authorization": "Bearer bootstrap-admin"},
         )
         history = await self.client.get(
             "/api/v1/participation/me/ledger?category=comment&limit=10",
-            headers={"Authorization": "Bearer valid-user"},
+            headers={"Authorization": "Bearer bootstrap-admin"},
         )
 
         self.assertEqual(summary.status_code, 200)
@@ -487,7 +576,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
     async def test_civic_credit_history_rejects_an_invalid_cursor(self) -> None:
         response = await self.client.get(
             "/api/v1/participation/me/ledger?cursor=not-a-cursor",
-            headers={"Authorization": "Bearer valid-user"},
+            headers={"Authorization": "Bearer bootstrap-admin"},
         )
 
         self.assertEqual(response.status_code, 422)
@@ -495,7 +584,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
 
         malformed_base64 = await self.client.get(
             "/api/v1/participation/me/ledger?cursor=%25%25%25%25",
-            headers={"Authorization": "Bearer valid-user"},
+            headers={"Authorization": "Bearer bootstrap-admin"},
         )
         mixed_timezones = await self.client.get(
             "/api/v1/participation/me/ledger"
@@ -1145,7 +1234,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                     "subject_expert",
                 ],
             },
-            headers={"Authorization": "Bearer valid-user"},
+            headers={"Authorization": "Bearer bootstrap-admin"},
         )
 
         self.assertEqual(response.status_code, 201)
@@ -1165,11 +1254,17 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 display_name="Crox Citizen",
                 avatar_url="https://img.clerk.test/citizen.png",
             )
-            UserRepository(db).create_clerk_user(
+            moderator = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
                 platform_role=PlatformRole.MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
             )
             issue_request = IssueRequest(
                 creator_user_id=normal_user.id,
@@ -1177,12 +1272,17 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 description="This request needs image proof before public approval.",
                 topic="water",
                 scope="District",
+                state="Assam",
+                district="Guwahati",
                 location="Hatigaon, Assam",
                 evidence_note="Only text evidence is not enough.",
             )
             db.add(issue_request)
             db.commit()
             request_id = issue_request.id
+            moderator_id = moderator.id
+            admin_id = admin.id
+        self._assign_moderator_scope(moderator_id, admin_id, state="Assam")
 
         response = await self.client.patch(
             f"/api/v1/issue-requests/{request_id}/review",
@@ -1207,11 +1307,17 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 email="citizen@example.com",
                 display_name="Crox Citizen",
             )
-            UserRepository(db).create_clerk_user(
+            moderator = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
                 platform_role=PlatformRole.MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
             )
             issue_request = IssueRequest(
                 creator_user_id=normal_user.id,
@@ -1219,6 +1325,8 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 description="This request has several files but not enough image proof.",
                 topic="water",
                 scope="District",
+                state="Assam",
+                district="Guwahati",
                 location="Hatigaon, Assam",
                 evidence_note="One image, one video and one PDF were attached.",
             )
@@ -1258,6 +1366,9 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
             db.add_all(attachments)
             db.commit()
             request_id = issue_request.id
+            moderator_id = moderator.id
+            admin_id = admin.id
+        self._assign_moderator_scope(moderator_id, admin_id, state="Assam")
 
         response = await self.client.patch(
             f"/api/v1/issue-requests/{request_id}/review",
@@ -1285,11 +1396,17 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 email="citizen@example.com",
                 display_name="Crox Citizen",
             )
-            UserRepository(db).create_clerk_user(
+            moderator = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
                 platform_role=PlatformRole.MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
             )
             issue_request = IssueRequest(
                 creator_user_id=normal_user.id,
@@ -1297,6 +1414,8 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 description="Attachment approval must not publish this issue by itself.",
                 topic="roads",
                 scope="District",
+                state="Assam",
+                district="Guwahati",
                 location="Guwahati, Assam",
                 evidence_note="Two photos are attached for independent review.",
             )
@@ -1324,6 +1443,9 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
             db.commit()
             request_id = issue_request.id
             attachment_ids = [first_attachment.id, second_attachment.id]
+            moderator_id = moderator.id
+            admin_id = admin.id
+        self._assign_moderator_scope(moderator_id, admin_id, state="Assam")
 
         for attachment_id in attachment_ids:
             review_response = await self.client.patch(
@@ -1815,7 +1937,9 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("normal_user", roles)
         self.assertIn("moderator", roles)
         self.assertIn("admin", roles)
-        self.assertIn("issue_request:create", roles["normal_user"]["permissions"])
+        self.assertNotIn("issue_request:create", roles["normal_user"]["permissions"])
+        self.assertIn("issue_request:create", roles["moderator"]["permissions"])
+        self.assertIn("issue_request:create", roles["admin"]["permissions"])
         self.assertIn(
             "issue_request:review_issue_request",
             roles["moderator"]["permissions"],
@@ -1868,6 +1992,224 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
             assert event is not None
             self.assertEqual(event.metadata_json["platform_role"], "moderator")
             self.assertEqual(event.metadata_json["new_permissions"], ["issue:view"])
+
+    async def test_admin_invites_and_approves_state_scoped_moderator(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            db.commit()
+
+        invite_response = await self.client.post(
+            "/api/v1/admin/moderator-invitations",
+            json={
+                "email": "citizen@example.com",
+                "state": "Assam",
+                "district": None,
+                "topics": [],
+                "allowed_actions": ["create_issue_requests", "review_issue_requests"],
+                "invitation_reason": "Trusted Assam launch moderator.",
+                "admin_note": "Invite for controlled launch.",
+            },
+            headers={"Authorization": "Bearer admin"},
+        )
+        self.assertEqual(invite_response.status_code, 201)
+        invitation = invite_response.json()
+
+        accept_response = await self.client.post(
+            f"/api/v1/moderator-invitations/{invitation['token']}/accept",
+            json={
+                "full_name": "Crox Citizen",
+                "location": "Assam",
+                "reason": "I can help review Assam civic issue rooms with local context.",
+                "experience": "I have followed local roads and public health issues.",
+                "affiliation": "",
+                "conflict_of_interest": "I will recuse myself from conflicts.",
+                "agrees_evidence_rules": True,
+                "agrees_conflict_rules": True,
+                "agrees_audit_log": True,
+                "agrees_removal": True,
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        self.assertEqual(accept_response.status_code, 200)
+        self.assertEqual(accept_response.json()["status"], "accepted_pending_review")
+
+        approve_response = await self.client.patch(
+            f"/api/v1/admin/moderator-invitations/{invitation['id']}/review",
+            json={
+                "status": "approved",
+                "review_reason": "Approved for Assam launch moderation.",
+            },
+            headers={"Authorization": "Bearer admin"},
+        )
+        me_response = await self.client.get(
+            "/api/v1/users/me",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        assam_response = await self.client.post(
+            "/api/v1/issue-requests",
+            json={
+                "title": "Assam launch issue",
+                "description": "Moderator can create an issue request inside the assigned Assam scope.",
+                "topic": "roads",
+                "scope": "District",
+                "state": "Assam",
+                "district": "Barpeta",
+                "location": "Barpeta, Assam",
+                "latitude": 26.322,
+                "longitude": 91.0063,
+                "evidence_note": "Evidence exists.",
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        outside_scope_response = await self.client.post(
+            "/api/v1/issue-requests",
+            json={
+                "title": "Meghalaya launch issue",
+                "description": "Moderator should not create outside the assigned Assam scope.",
+                "topic": "roads",
+                "scope": "District",
+                "state": "Meghalaya",
+                "district": "Shillong",
+                "location": "Shillong, Meghalaya",
+                "latitude": 25.5788,
+                "longitude": 91.8933,
+                "evidence_note": "Evidence exists.",
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(approve_response.status_code, 200)
+        self.assertEqual(approve_response.json()["status"], "approved")
+        self.assertEqual(me_response.json()["platform_role"], "moderator")
+        self.assertEqual(len(me_response.json()["moderator_assignments"]), 1)
+        self.assertEqual(me_response.json()["moderator_assignments"][0]["state"], "Assam")
+        self.assertEqual(assam_response.status_code, 201)
+        self.assertEqual(assam_response.json()["state"], "Assam")
+        self.assertEqual(outside_scope_response.status_code, 403)
+
+    async def test_scoped_moderator_clear_issue_request_auto_publishes_room(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            moderator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            db.commit()
+            moderator_id = moderator.id
+            admin_id = admin.id
+        self._assign_moderator_scope(moderator_id, admin_id, state="Assam")
+
+        response = await self.client.post(
+            "/api/v1/issue-requests",
+            json={
+                "title": "Nalbari road shoulder collapse",
+                "description": "The road shoulder near Nalbari market has collapsed after rain.",
+                "topic": "roads",
+                "scope": "District",
+                "state": "Assam",
+                "district": "Nalbari",
+                "location": "Nalbari, Assam",
+                "latitude": 26.4446,
+                "longitude": 91.4411,
+                "evidence_note": "Local photos and witness notes are available.",
+            },
+            headers={"Authorization": "Bearer moderator"},
+        )
+        issues_response = await self.client.get(
+            "/api/v1/issues",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(response.status_code, 201)
+        body = response.json()
+        self.assertEqual(body["status"], "approved")
+        self.assertEqual(body["approved_help_types"], [])
+        self.assertIsNotNone(body["reviewed_at"])
+        self.assertEqual(issues_response.status_code, 200)
+        issues = issues_response.json()
+        self.assertEqual(len(issues), 1)
+        self.assertEqual(issues[0]["title"], "Nalbari road shoulder collapse")
+        self.assertEqual(issues[0]["source_issue_request_id"], body["id"])
+
+    async def test_scoped_moderator_possible_duplicate_stays_in_review_queue(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            moderator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            db.commit()
+            moderator_id = moderator.id
+            admin_id = admin.id
+        self._assign_moderator_scope(moderator_id, admin_id, state="Assam")
+
+        first_response = await self.client.post(
+            "/api/v1/issue-requests",
+            json={
+                "title": "Kaziranga eco sensitive zone concern",
+                "description": "People are concerned about land changes near Kaziranga wildlife habitat.",
+                "topic": "nature",
+                "scope": "District",
+                "state": "Assam",
+                "district": "Golaghat",
+                "location": "Kaziranga, Assam",
+                "latitude": 26.5775,
+                "longitude": 93.1711,
+                "evidence_note": "Public documents and local reports are available.",
+            },
+            headers={"Authorization": "Bearer moderator"},
+        )
+        duplicate_response = await self.client.post(
+            "/api/v1/issue-requests",
+            json={
+                "title": "Kaziranga land change concern",
+                "description": "Residents are concerned about land changes near Kaziranga wildlife habitat.",
+                "topic": "nature",
+                "scope": "District",
+                "state": "Assam",
+                "district": "Golaghat",
+                "location": "Kaziranga, Assam",
+                "latitude": 26.5775,
+                "longitude": 93.1711,
+                "evidence_note": "Similar public documents are available.",
+            },
+            headers={"Authorization": "Bearer moderator"},
+        )
+        issues_response = await self.client.get(
+            "/api/v1/issues",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(first_response.status_code, 201)
+        self.assertEqual(first_response.json()["status"], "approved")
+        self.assertEqual(duplicate_response.status_code, 201)
+        self.assertEqual(duplicate_response.json()["status"], "submitted")
+        self.assertEqual(
+            duplicate_response.json()["duplicate_check_status"], "possible_duplicate"
+        )
+        self.assertEqual(len(issues_response.json()), 1)
 
     async def test_admin_role_must_keep_role_management_permission(self) -> None:
         session_factory = self.app.state.db_session_factory
@@ -2222,7 +2564,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(video_response.status_code, 403)
         self.assertIn("suspended", comment_response.json()["detail"].lower())
 
-    async def test_expired_suspension_allows_user_write_action(self) -> None:
+    async def test_expired_suspension_does_not_bypass_launch_create_policy(self) -> None:
         session_factory = self.app.state.db_session_factory
         with session_factory() as db:
             normal_user = UserRepository(db).create_clerk_user(
@@ -2250,7 +2592,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
             headers={"Authorization": "Bearer valid-user"},
         )
 
-        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.status_code, 403)
 
     async def test_moderator_cannot_assign_platform_roles(self) -> None:
         session_factory = self.app.state.db_session_factory
@@ -2277,7 +2619,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(response.status_code, 403)
 
-    async def test_user_can_create_and_list_own_issue_requests(self) -> None:
+    async def test_admin_can_create_and_list_own_issue_requests(self) -> None:
         create_response = await self.client.post(
             "/api/v1/issue-requests",
             json={
@@ -2290,11 +2632,11 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 "longitude": 91.0063,
                 "evidence_note": "College notice and bank screenshots are available.",
             },
-            headers={"Authorization": "Bearer valid-user"},
+            headers={"Authorization": "Bearer bootstrap-admin"},
         )
         mine_response = await self.client.get(
             "/api/v1/issue-requests/mine",
-            headers={"Authorization": "Bearer valid-user"},
+            headers={"Authorization": "Bearer bootstrap-admin"},
         )
 
         self.assertEqual(create_response.status_code, 201)
@@ -2320,7 +2662,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 "longitude": 91.0063,
                 "evidence_note": "College notice and bank screenshots are available.",
             },
-            headers={"Authorization": "Bearer valid-user"},
+            headers={"Authorization": "Bearer bootstrap-admin"},
         )
         second_response = await self.client.post(
             "/api/v1/issue-requests",
@@ -2334,7 +2676,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 "longitude": 91.006,
                 "evidence_note": "Students can provide bank screenshots and college notice.",
             },
-            headers={"Authorization": "Bearer moderator"},
+            headers={"Authorization": "Bearer bootstrap-admin"},
         )
 
         self.assertEqual(first_response.status_code, 201)
@@ -2359,7 +2701,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 "longitude": 91.0063,
                 "evidence_note": "College notice and bank screenshots are available.",
             },
-            headers={"Authorization": "Bearer valid-user"},
+            headers={"Authorization": "Bearer bootstrap-admin"},
         )
         second_response = await self.client.post(
             "/api/v1/issue-requests",
@@ -2373,7 +2715,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 "longitude": 77.5946,
                 "evidence_note": "Photos and lab complaint reference are available.",
             },
-            headers={"Authorization": "Bearer moderator"},
+            headers={"Authorization": "Bearer bootstrap-admin"},
         )
 
         self.assertEqual(first_response.status_code, 201)
@@ -2404,7 +2746,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
 
         response = await self.client.get(
             "/api/v1/issue-requests/mine",
-            headers={"Authorization": "Bearer valid-user"},
+            headers={"Authorization": "Bearer bootstrap-admin"},
         )
 
         self.assertEqual(response.status_code, 200)
@@ -2443,7 +2785,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
 
         response = await self.client.get(
             f"/api/v1/issue-requests/{request_id}",
-            headers={"Authorization": "Bearer valid-user"},
+            headers={"Authorization": "Bearer bootstrap-admin"},
         )
 
         self.assertEqual(response.status_code, 200)
@@ -2869,11 +3211,17 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 email="citizen@example.com",
                 display_name="Crox Citizen",
             )
-            UserRepository(db).create_clerk_user(
+            moderator = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
                 platform_role=PlatformRole.MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
             )
             db.add(
                 IssueRequest(
@@ -2882,11 +3230,16 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                     description="Moderators should be able to review this.",
                     topic="health",
                     scope="District",
+                    state="Assam",
+                    district="Barpeta",
                     location="Barpeta, Assam",
                     evidence_note="",
                 )
             )
             db.commit()
+            moderator_id = moderator.id
+            admin_id = admin.id
+        self._assign_moderator_scope(moderator_id, admin_id, state="Assam")
 
         response = await self.client.get(
             "/api/v1/issue-requests/review-queue",
@@ -2909,11 +3262,17 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 email="citizen@example.com",
                 display_name="Crox Citizen",
             )
-            UserRepository(db).create_clerk_user(
+            moderator = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
                 platform_role=PlatformRole.MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
             )
             db.add(
                 IssueRequest(
@@ -2922,6 +3281,8 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                     description="Families reported a similar water complaint.",
                     topic="water",
                     scope="Locality",
+                    state="Karnataka",
+                    district="Bengaluru",
                     location="Bengaluru, Karnataka",
                     evidence_note="",
                     duplicate_check_status="possible_duplicate",
@@ -2934,6 +3295,8 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                     description="Another road complaint in the queue.",
                     topic="roads",
                     scope="Locality",
+                    state="Assam",
+                    district="Guwahati",
                     location="Guwahati, Assam",
                     evidence_note="",
                     duplicate_check_status="possible_duplicate",
@@ -2946,12 +3309,18 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                     description="School request should be filtered out.",
                     topic="education",
                     scope="District",
+                    state="Assam",
+                    district="Barpeta",
                     location="Barpeta, Assam",
                     evidence_note="",
                     duplicate_check_status="clear",
                 )
             )
             db.commit()
+            moderator_id = moderator.id
+            admin_id = admin.id
+        self._assign_moderator_scope(moderator_id, admin_id, state="Assam")
+        self._assign_moderator_scope(moderator_id, admin_id, state="Karnataka")
 
         response = await self.client.get(
             "/api/v1/issue-requests/review-queue",
@@ -2972,6 +3341,205 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(page["items"]), 1)
         self.assertEqual(page["items"][0]["duplicate_check_status"], "possible_duplicate")
 
+    async def test_scoped_moderator_review_queue_only_shows_assigned_state(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            moderator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            assam_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Assam queue request",
+                description="This should be visible to the Assam moderator.",
+                topic="roads",
+                scope="District",
+                state="Assam",
+                district="Barpeta",
+                location="Barpeta, Assam",
+                evidence_note="",
+            )
+            meghalaya_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Meghalaya queue request",
+                description="This should not be visible to the Assam moderator.",
+                topic="roads",
+                scope="District",
+                state="Meghalaya",
+                district="Shillong",
+                location="Shillong, Meghalaya",
+                evidence_note="",
+            )
+            db.add_all([assam_request, meghalaya_request])
+            db.commit()
+            moderator_id = moderator.id
+            admin_id = admin.id
+        self._assign_moderator_scope(moderator_id, admin_id, state="Assam")
+
+        response = await self.client.get(
+            "/api/v1/issue-requests/review-queue",
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        page = response.json()
+        self.assertEqual(page["total"], 1)
+        self.assertEqual(page["items"][0]["title"], "Assam queue request")
+
+    async def test_unassigned_moderator_review_queue_is_empty(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            db.add(
+                IssueRequest(
+                    creator_user_id=normal_user.id,
+                    title="Unassigned moderator hidden request",
+                    description="A moderator without assignment should not see this.",
+                    topic="roads",
+                    scope="District",
+                    state="Assam",
+                    district="Barpeta",
+                    location="Barpeta, Assam",
+                    evidence_note="",
+                )
+            )
+            db.commit()
+
+        response = await self.client.get(
+            "/api/v1/issue-requests/review-queue",
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["total"], 0)
+
+    async def test_scoped_moderator_cannot_review_outside_assigned_state(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            moderator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Shillong water issue",
+                description="This issue is outside the moderator assignment.",
+                topic="water",
+                scope="District",
+                state="Meghalaya",
+                district="Shillong",
+                location="Shillong, Meghalaya",
+                evidence_note="",
+            )
+            db.add(issue_request)
+            db.commit()
+            request_id = issue_request.id
+            moderator_id = moderator.id
+            admin_id = admin.id
+        self._assign_moderator_scope(moderator_id, admin_id, state="Assam")
+
+        response = await self.client.patch(
+            f"/api/v1/issue-requests/{request_id}/review",
+            json={
+                "status": "rejected",
+                "review_reason": "Outside my assigned review scope.",
+            },
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(
+            response.json()["detail"],
+            "You can only review issue requests inside your moderator assignment.",
+        )
+
+    async def test_moderator_cannot_review_request_without_state_scope(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            moderator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Missing scope request",
+                description="This request cannot be assigned to a moderator scope.",
+                topic="roads",
+                scope="District",
+                location="Barpeta, Assam",
+                evidence_note="",
+            )
+            db.add(issue_request)
+            db.commit()
+            request_id = issue_request.id
+            moderator_id = moderator.id
+            admin_id = admin.id
+        self._assign_moderator_scope(moderator_id, admin_id, state="Assam")
+
+        response = await self.client.patch(
+            f"/api/v1/issue-requests/{request_id}/review",
+            json={
+                "status": "rejected",
+                "review_reason": "Missing scope.",
+            },
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(
+            response.json()["detail"],
+            "This issue request is missing state scope for moderator review.",
+        )
+
     async def test_moderator_can_assign_issue_request_reviewer(self) -> None:
         session_factory = self.app.state.db_session_factory
         with session_factory() as db:
@@ -2986,12 +3554,20 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 display_name="Crox Moderator",
                 platform_role=PlatformRole.MODERATOR,
             )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
             issue_request = IssueRequest(
                 creator_user_id=normal_user.id,
                 title="Needs assignment",
                 description="This request needs a clear queue owner.",
                 topic="education",
                 scope="District",
+                state="Assam",
+                district="Barpeta",
                 location="Barpeta, Assam",
                 evidence_note="",
             )
@@ -2999,6 +3575,8 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
             db.commit()
             request_id = issue_request.id
             reviewer_id = reviewer.id
+            admin_id = admin.id
+        self._assign_moderator_scope(reviewer_id, admin_id, state="Assam")
 
         response = await self.client.patch(
             f"/api/v1/issue-requests/{request_id}/assignment",
@@ -3060,13 +3638,21 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 display_name="Crox Moderator",
                 platform_role=PlatformRole.MODERATOR,
             )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
             assigned_request = IssueRequest(
                 creator_user_id=normal_user.id,
                 title="Assigned to current reviewer",
                 description="This request should appear in my assigned queue.",
                 topic="water",
                 scope="Locality",
-                location="Bengaluru, Karnataka",
+                state="Assam",
+                district="Barpeta",
+                location="Barpeta, Assam",
                 evidence_note="",
                 assigned_reviewer_user_id=reviewer.id,
             )
@@ -3076,11 +3662,16 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 description="This request should appear only in unassigned queue.",
                 topic="roads",
                 scope="District",
+                state="Assam",
+                district="Guwahati",
                 location="Guwahati, Assam",
                 evidence_note="",
             )
             db.add_all([assigned_request, unassigned_request])
             db.commit()
+            reviewer_id = reviewer.id
+            admin_id = admin.id
+        self._assign_moderator_scope(reviewer_id, admin_id, state="Assam")
 
         my_response = await self.client.get(
             "/api/v1/issue-requests/review-queue",
@@ -3120,12 +3711,20 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 display_name="Crox Moderator",
                 platform_role=PlatformRole.MODERATOR,
             )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
             issue_request = IssueRequest(
                 creator_user_id=normal_user.id,
                 title="Audit assignment",
                 description="Assignment changes must be auditable.",
                 topic="health",
                 scope="District",
+                state="Assam",
+                district="Barpeta",
                 location="Barpeta, Assam",
                 evidence_note="",
             )
@@ -3133,6 +3732,8 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
             db.commit()
             request_id = issue_request.id
             reviewer_id = reviewer.id
+            admin_id = admin.id
+        self._assign_moderator_scope(reviewer_id, admin_id, state="Assam")
 
         response = await self.client.patch(
             f"/api/v1/issue-requests/{request_id}/assignment",
@@ -3165,11 +3766,17 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 email="citizen@example.com",
                 display_name="Crox Citizen",
             )
-            UserRepository(db).create_clerk_user(
+            moderator = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
                 platform_role=PlatformRole.MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
             )
             issue_request = IssueRequest(
                 creator_user_id=normal_user.id,
@@ -3177,12 +3784,17 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 description="This request lacks enough public evidence.",
                 topic="education",
                 scope="District",
+                state="Assam",
+                district="Barpeta",
                 location="Barpeta, Assam",
                 evidence_note="",
             )
             db.add(issue_request)
             db.commit()
             request_id = issue_request.id
+            moderator_id = moderator.id
+            admin_id = admin.id
+        self._assign_moderator_scope(moderator_id, admin_id, state="Assam")
 
         response = await self.client.patch(
             f"/api/v1/issue-requests/{request_id}/review",
@@ -3373,11 +3985,17 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 email="citizen@example.com",
                 display_name="Crox Citizen",
             )
-            UserRepository(db).create_clerk_user(
+            moderator = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
                 platform_role=PlatformRole.MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
             )
             issue_request = IssueRequest(
                 creator_user_id=normal_user.id,
@@ -3385,6 +4003,8 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 description="Students in Barpeta have not received payments for six months.",
                 topic="education",
                 scope="District",
+                state="Assam",
+                district="Barpeta",
                 location="Barpeta, Assam",
                 latitude=26.322,
                 longitude=91.0063,
@@ -3394,7 +4014,10 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
             db.commit()
             request_id = issue_request.id
             creator_id = normal_user.id
+            moderator_id = moderator.id
+            admin_id = admin.id
 
+        self._assign_moderator_scope(moderator_id, admin_id, state="Assam")
         self._add_image_evidence(request_id, uploader_user_id=creator_id)
         review_response = await self.client.patch(
             f"/api/v1/issue-requests/{request_id}/review",
@@ -3427,11 +4050,17 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 email="citizen@example.com",
                 display_name="Crox Citizen",
             )
-            UserRepository(db).create_clerk_user(
+            moderator = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
                 platform_role=PlatformRole.MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
             )
             issue_request = IssueRequest(
                 creator_user_id=normal_user.id,
@@ -3439,6 +4068,8 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 description="Residents want support from legal, media, and local experts.",
                 topic="roads",
                 scope="District",
+                state="Assam",
+                district="Guwahati",
                 location="Hatigaon, Assam",
                 evidence_note="Two road photos and complaint details.",
                 requested_help_types=[
@@ -3451,7 +4082,10 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
             db.commit()
             request_id = issue_request.id
             creator_id = normal_user.id
+            moderator_id = moderator.id
+            admin_id = admin.id
 
+        self._assign_moderator_scope(moderator_id, admin_id, state="Assam")
         self._add_image_evidence(request_id, uploader_user_id=creator_id)
         review_response = await self.client.patch(
             f"/api/v1/issue-requests/{request_id}/review",
@@ -3479,6 +4113,137 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
             ["legal_help", "subject_expert"],
         )
 
+    async def test_moderator_redirects_duplicate_request_to_existing_issue_room(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            moderator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            existing_issue = Issue(
+                creator_user_id=normal_user.id,
+                approved_by_user_id=moderator.id,
+                slug="kaziranga-land-issue",
+                title="Kaziranga land issue",
+                description="People are already discussing the Kaziranga land issue in one room.",
+                topic="nature",
+                scope="District",
+                state="Assam",
+                district="Golaghat",
+                location="Kaziranga, Assam",
+                latitude=26.5775,
+                longitude=93.1711,
+                evidence_note="Existing public room with evidence.",
+                status=IssueStatus.OPEN,
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Kaziranga land concern",
+                description="Another report about the same Kaziranga land issue should not split attention.",
+                topic="nature",
+                scope="District",
+                state="Assam",
+                district="Golaghat",
+                location="Kaziranga, Assam",
+                latitude=26.5775,
+                longitude=93.1711,
+                evidence_note="I saw the same issue locally.",
+            )
+            db.add_all([existing_issue, issue_request])
+            db.commit()
+            request_id = issue_request.id
+            issue_id = existing_issue.id
+            moderator_id = moderator.id
+            admin_id = admin.id
+
+        self._assign_moderator_scope(moderator_id, admin_id, state="Assam")
+        review_response = await self.client.patch(
+            f"/api/v1/issue-requests/{request_id}/review",
+            json={
+                "status": "duplicate_redirected",
+                "review_reason": "A public room already covers this issue. Please contribute there.",
+                "duplicate_of_issue_id": issue_id,
+            },
+            headers={"Authorization": "Bearer moderator"},
+        )
+        issues_response = await self.client.get(
+            "/api/v1/issues", headers={"Authorization": "Bearer valid-user"}
+        )
+
+        self.assertEqual(review_response.status_code, 200)
+        reviewed = review_response.json()
+        self.assertEqual(reviewed["status"], "duplicate_redirected")
+        self.assertEqual(reviewed["duplicate_of_issue_id"], issue_id)
+        self.assertIsNotNone(reviewed["duplicate_redirected_at"])
+        self.assertEqual(reviewed["review_reason"], "A public room already covers this issue. Please contribute there.")
+        self.assertEqual(issues_response.status_code, 200)
+        self.assertEqual(len(issues_response.json()), 1)
+        self.assertEqual(issues_response.json()[0]["slug"], "kaziranga-land-issue")
+
+    async def test_duplicate_redirect_requires_existing_public_issue_room(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            moderator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Missing road drain duplicate",
+                description="This request should only redirect to a real public issue room.",
+                topic="roads",
+                scope="Locality",
+                state="Assam",
+                district="Guwahati",
+                location="Guwahati, Assam",
+                evidence_note="Local report.",
+            )
+            db.add(issue_request)
+            db.commit()
+            request_id = issue_request.id
+            moderator_id = moderator.id
+            admin_id = admin.id
+
+        self._assign_moderator_scope(moderator_id, admin_id, state="Assam")
+        review_response = await self.client.patch(
+            f"/api/v1/issue-requests/{request_id}/review",
+            json={
+                "status": "duplicate_redirected",
+                "review_reason": "Existing room should be selected.",
+                "duplicate_of_issue_id": "missing-issue-id",
+            },
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(review_response.status_code, 404)
+        self.assertEqual(review_response.json()["detail"], "Duplicate issue room not found.")
+
     async def test_user_help_offer_becomes_visible_assignment_after_review(self) -> None:
         session_factory = self.app.state.db_session_factory
         with session_factory() as db:
@@ -3492,11 +4257,17 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 email="other@example.com",
                 display_name="Other Citizen",
             )
-            UserRepository(db).create_clerk_user(
+            moderator = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
                 platform_role=PlatformRole.MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
             )
             issue_request = IssueRequest(
                 creator_user_id=normal_user.id,
@@ -3504,6 +4275,8 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 description="Residents need a lawyer and a reporter to move this forward.",
                 topic="roads",
                 scope="District",
+                state="Assam",
+                district="Guwahati",
                 location="Hatigaon, Assam",
                 evidence_note="Two photos and a resident statement.",
                 requested_help_types=["legal_help", "media_coverage"],
@@ -3512,7 +4285,10 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
             db.commit()
             request_id = issue_request.id
             creator_id = normal_user.id
+            moderator_id = moderator.id
+            admin_id = admin.id
 
+        self._assign_moderator_scope(moderator_id, admin_id, state="Assam")
         self._add_image_evidence(request_id, uploader_user_id=creator_id)
         review_response = await self.client.patch(
             f"/api/v1/issue-requests/{request_id}/review",
@@ -3592,11 +4368,17 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 email="citizen@example.com",
                 display_name="Crox Citizen",
             )
-            UserRepository(db).create_clerk_user(
+            moderator = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
                 platform_role=PlatformRole.MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
             )
             issue_request = IssueRequest(
                 creator_user_id=normal_user.id,
@@ -3604,6 +4386,8 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 description="This approved issue is already visible in the public feed.",
                 topic="roads",
                 scope="Locality",
+                state="Assam",
+                district="Guwahati",
                 location="Hatigaon, Assam",
                 latitude=26.1445,
                 longitude=91.7362,
@@ -3613,6 +4397,9 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
             db.commit()
             request_id = issue_request.id
             creator_id = normal_user.id
+            moderator_id = moderator.id
+            admin_id = admin.id
+        self._assign_moderator_scope(moderator_id, admin_id, state="Assam")
 
         self._add_image_evidence(request_id, uploader_user_id=creator_id)
         approve_response = await self.client.patch(
@@ -3632,6 +4419,8 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 "description": "The requester added a more precise public impact description.",
                 "topic": "roads",
                 "scope": "District",
+                "state": "Assam",
+                "district": "Guwahati",
                 "location": "Guwahati, Assam",
                 "latitude": 26.1158,
                 "longitude": 91.7086,
@@ -3683,11 +4472,17 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 email="citizen@example.com",
                 display_name="Crox Citizen",
             )
-            UserRepository(db).create_clerk_user(
+            moderator = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
                 platform_role=PlatformRole.MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
             )
             issue_request = IssueRequest(
                 creator_user_id=normal_user.id,
@@ -3695,6 +4490,8 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 description="The classroom roof is damaged after rain and needs repairs.",
                 topic="education",
                 scope="District",
+                state="Assam",
+                district="Barpeta",
                 location="Barpeta, Assam",
                 evidence_note="Photo from the affected classroom.",
             )
@@ -3702,7 +4499,10 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
             db.commit()
             request_id = issue_request.id
             creator_id = normal_user.id
+            moderator_id = moderator.id
+            admin_id = admin.id
 
+        self._assign_moderator_scope(moderator_id, admin_id, state="Assam")
         self._add_image_evidence(request_id, uploader_user_id=creator_id)
         upload_response = await self.client.post(
             f"/api/v1/issue-requests/{request_id}/attachments/upload",
@@ -3742,11 +4542,17 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 email="citizen@example.com",
                 display_name="Crox Citizen",
             )
-            UserRepository(db).create_clerk_user(
+            moderator = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
                 platform_role=PlatformRole.MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
             )
             issue_request = IssueRequest(
                 creator_user_id=normal_user.id,
@@ -3754,6 +4560,8 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 description="This issue is already public without a photo.",
                 topic="water",
                 scope="Locality",
+                state="Assam",
+                district="Guwahati",
                 location="Hatigaon, Assam",
                 evidence_note="Initial report without an image.",
             )
@@ -3761,6 +4569,9 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
             db.commit()
             request_id = issue_request.id
             creator_id = normal_user.id
+            moderator_id = moderator.id
+            admin_id = admin.id
+        self._assign_moderator_scope(moderator_id, admin_id, state="Assam")
 
         self._add_image_evidence(request_id, uploader_user_id=creator_id)
         approve_response = await self.client.patch(
@@ -3831,11 +4642,17 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 email="citizen@example.com",
                 display_name="Crox Citizen",
             )
-            UserRepository(db).create_clerk_user(
+            moderator = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
                 platform_role=PlatformRole.MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
             )
             issue_request = IssueRequest(
                 creator_user_id=normal_user.id,
@@ -3843,6 +4660,8 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 description="This approved issue needs a later image reviewed.",
                 topic="sanitation",
                 scope="Locality",
+                state="Assam",
+                district="Guwahati",
                 location="Hatigaon, Assam",
                 evidence_note="Initial text report.",
             )
@@ -3850,7 +4669,10 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
             db.commit()
             request_id = issue_request.id
             creator_id = normal_user.id
+            moderator_id = moderator.id
+            admin_id = admin.id
 
+        self._assign_moderator_scope(moderator_id, admin_id, state="Assam")
         self._add_image_evidence(request_id, uploader_user_id=creator_id)
         await self.client.patch(
             f"/api/v1/issue-requests/{request_id}/review",
@@ -3899,11 +4721,17 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 email="citizen@example.com",
                 display_name="Crox Citizen",
             )
-            UserRepository(db).create_clerk_user(
+            moderator = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
                 platform_role=PlatformRole.MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
             )
             issue_request = IssueRequest(
                 creator_user_id=normal_user.id,
@@ -3911,6 +4739,8 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 description="This request should publish only one issue.",
                 topic="water",
                 scope="District",
+                state="Assam",
+                district="Guwahati",
                 location="Guwahati, Assam",
                 evidence_note="",
             )
@@ -3918,7 +4748,10 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
             db.commit()
             request_id = issue_request.id
             creator_id = normal_user.id
+            moderator_id = moderator.id
+            admin_id = admin.id
 
+        self._assign_moderator_scope(moderator_id, admin_id, state="Assam")
         self._add_image_evidence(request_id, uploader_user_id=creator_id)
         payload = {
             "status": "approved",
@@ -3991,11 +4824,11 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 "show_creator_name": False,
                 "requested_help_types": [],
             },
-            headers={"Authorization": "Bearer valid-user"},
+            headers={"Authorization": "Bearer bootstrap-admin"},
         )
         notifications_response = await self.client.get(
             "/api/v1/notifications",
-            headers={"Authorization": "Bearer valid-user"},
+            headers={"Authorization": "Bearer bootstrap-admin"},
         )
 
         self.assertEqual(response.status_code, 201)
@@ -4013,11 +4846,17 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 email="citizen@example.com",
                 display_name="Crox Citizen",
             )
-            UserRepository(db).create_clerk_user(
+            moderator = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
                 platform_role=PlatformRole.MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
             )
             issue_request = IssueRequest(
                 creator_user_id=normal_user.id,
@@ -4025,6 +4864,8 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 description="Water supply has been blocked for several days.",
                 topic="water",
                 scope="Ward",
+                state="Assam",
+                district="Barpeta",
                 location="Barpeta, Assam",
                 latitude=26.322,
                 longitude=91.012,
@@ -4033,7 +4874,10 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
             db.add(issue_request)
             db.commit()
             request_id = issue_request.id
+            moderator_id = moderator.id
+            admin_id = admin.id
 
+        self._assign_moderator_scope(moderator_id, admin_id, state="Assam")
         response = await self.client.patch(
             f"/api/v1/issue-requests/{request_id}/review",
             json={
@@ -4149,6 +4993,321 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
             {"visible-public-issue", "archived-public-issue"},
         )
 
+    async def test_normal_user_needs_clip_upload_grant_for_video_update(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            db.add(
+                Issue(
+                    creator_user_id=normal_user.id,
+                    slug="grant-required-video-issue",
+                    title="Grant required video issue",
+                    description="Approved issue room that needs clip contributor access.",
+                    topic="roads",
+                    scope="District",
+                    location="Guwahati, Assam",
+                    evidence_note="",
+                    status=IssueStatus.OPEN,
+                )
+            )
+            db.commit()
+            user_id = normal_user.id
+
+        denied_response = await self.client.post(
+            "/api/v1/issues/grant-required-video-issue/video-updates/upload-url",
+            json={
+                "file_name": "road-update.mp4",
+                "content_type": "video/mp4",
+                "size_bytes": 1024,
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        grant_response = await self.client.patch(
+            f"/api/v1/admin/users/{user_id}/clip-upload-access",
+            json={
+                "enabled": True,
+                "reason": "Trusted local contributor for launch clips.",
+            },
+            headers={"Authorization": "Bearer admin"},
+        )
+        allowed_response = await self.client.post(
+            "/api/v1/issues/grant-required-video-issue/video-updates/upload-url",
+            json={
+                "file_name": "road-update.mp4",
+                "content_type": "video/mp4",
+                "size_bytes": 1024,
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(denied_response.status_code, 403)
+        self.assertEqual(
+            denied_response.json()["detail"],
+            "Clip upload access is not enabled for this account.",
+        )
+        self.assertEqual(grant_response.status_code, 200)
+        self.assertIn("issue_video:create", grant_response.json()["active_capabilities"])
+        self.assertEqual(
+            grant_response.json()["active_capability_grants"][0]["capability"],
+            "issue_video:create",
+        )
+        self.assertEqual(
+            grant_response.json()["active_capability_grants"][0]["scope_type"],
+            "global",
+        )
+        self.assertEqual(allowed_response.status_code, 200)
+
+    async def test_state_clip_upload_grant_is_limited_to_matching_issue_state(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            db.add_all(
+                [
+                    Issue(
+                        creator_user_id=normal_user.id,
+                        slug="assam-state-grant-issue",
+                        title="Assam state grant issue",
+                        description="Approved issue room inside Assam.",
+                        topic="roads",
+                        scope="District",
+                        state="Assam",
+                        district="Barpeta",
+                        location="Barpeta, Assam",
+                        evidence_note="",
+                        status=IssueStatus.OPEN,
+                    ),
+                    Issue(
+                        creator_user_id=normal_user.id,
+                        slug="meghalaya-state-grant-issue",
+                        title="Meghalaya state grant issue",
+                        description="Approved issue room outside Assam.",
+                        topic="roads",
+                        scope="District",
+                        state="Meghalaya",
+                        district="Shillong",
+                        location="Shillong, Meghalaya",
+                        evidence_note="",
+                        status=IssueStatus.OPEN,
+                    ),
+                ]
+            )
+            db.commit()
+            user_id = normal_user.id
+
+        grant_response = await self.client.patch(
+            f"/api/v1/admin/users/{user_id}/clip-upload-access",
+            json={
+                "enabled": True,
+                "reason": "Trusted Assam contributor for launch clips.",
+                "scope_type": "state",
+                "state": "Assam",
+            },
+            headers={"Authorization": "Bearer admin"},
+        )
+        assam_response = await self.client.post(
+            "/api/v1/issues/assam-state-grant-issue/video-updates/upload-url",
+            json={
+                "file_name": "assam-road-update.mp4",
+                "content_type": "video/mp4",
+                "size_bytes": 1024,
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        meghalaya_response = await self.client.post(
+            "/api/v1/issues/meghalaya-state-grant-issue/video-updates/upload-url",
+            json={
+                "file_name": "meghalaya-road-update.mp4",
+                "content_type": "video/mp4",
+                "size_bytes": 1024,
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(grant_response.status_code, 200)
+        self.assertEqual(
+            grant_response.json()["active_capability_grants"][0]["scope_type"],
+            "state",
+        )
+        self.assertEqual(
+            grant_response.json()["active_capability_grants"][0]["state"],
+            "assam",
+        )
+        self.assertEqual(assam_response.status_code, 200)
+        self.assertEqual(meghalaya_response.status_code, 403)
+        self.assertEqual(
+            meghalaya_response.json()["detail"],
+            "Clip upload access is not enabled for this account.",
+        )
+
+    async def test_issue_clip_upload_grant_requires_active_issue_room(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            db.commit()
+            user_id = normal_user.id
+
+        response = await self.client.patch(
+            f"/api/v1/admin/users/{user_id}/clip-upload-access",
+            json={
+                "enabled": True,
+                "reason": "Trusted contributor for a specific issue room.",
+                "scope_type": "issue",
+                "issue_id": "missing-issue-id",
+            },
+            headers={"Authorization": "Bearer admin"},
+        )
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.json()["detail"], "Issue room not found.")
+
+    async def test_admin_can_revoke_clip_upload_grant(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            db.commit()
+            user_id = normal_user.id
+        self._grant_clip_upload_access(user_id)
+
+        revoke_response = await self.client.patch(
+            f"/api/v1/admin/users/{user_id}/clip-upload-access",
+            json={
+                "enabled": False,
+                "reason": "Clip access removed after launch review.",
+            },
+            headers={"Authorization": "Bearer admin"},
+        )
+
+        self.assertEqual(revoke_response.status_code, 200)
+        self.assertNotIn(
+            "issue_video:create", revoke_response.json()["active_capabilities"]
+        )
+
+    async def test_moderator_clip_upload_is_limited_to_assigned_state(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            moderator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            db.add_all(
+                [
+                    Issue(
+                        creator_user_id=normal_user.id,
+                        slug="assam-clip-scope",
+                        title="Assam clip scope",
+                        description="Assam issue room.",
+                        topic="roads",
+                        scope="District",
+                        state="Assam",
+                        district="Barpeta",
+                        location="Barpeta, Assam",
+                        evidence_note="",
+                        status=IssueStatus.OPEN,
+                    ),
+                    Issue(
+                        creator_user_id=normal_user.id,
+                        slug="meghalaya-clip-scope",
+                        title="Meghalaya clip scope",
+                        description="Meghalaya issue room.",
+                        topic="roads",
+                        scope="District",
+                        state="Meghalaya",
+                        district="Shillong",
+                        location="Shillong, Meghalaya",
+                        evidence_note="",
+                        status=IssueStatus.OPEN,
+                    ),
+                    ModeratorAssignment(
+                        user_id=moderator.id,
+                        assigned_by_admin_id=admin.id,
+                        state="Assam",
+                        district=None,
+                        topics=[],
+                        allowed_actions=[ModeratorAction.CREATE_ISSUE_REQUESTS.value],
+                    ),
+                ]
+            )
+            db.commit()
+
+        allowed_response = await self.client.post(
+            "/api/v1/issues/assam-clip-scope/video-updates/upload-url",
+            json={
+                "file_name": "assam.mp4",
+                "content_type": "video/mp4",
+                "size_bytes": 1024,
+            },
+            headers={"Authorization": "Bearer moderator"},
+        )
+        denied_response = await self.client.post(
+            "/api/v1/issues/meghalaya-clip-scope/video-updates/upload-url",
+            json={
+                "file_name": "meghalaya.mp4",
+                "content_type": "video/mp4",
+                "size_bytes": 1024,
+            },
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(allowed_response.status_code, 200)
+        self.assertEqual(denied_response.status_code, 403)
+        self.assertEqual(
+            denied_response.json()["detail"],
+            "You can only upload clips inside your moderator assignment.",
+        )
+
     async def test_user_can_start_and_finalize_video_update_for_processing(self) -> None:
         session_factory = self.app.state.db_session_factory
         with session_factory() as db:
@@ -4171,6 +5330,8 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 )
             )
             db.commit()
+            normal_user_id = normal_user.id
+        self._grant_clip_upload_access(normal_user_id)
 
         upload_response = await self.client.post(
             "/api/v1/issues/video-update-issue/video-updates/upload-url",
@@ -4290,6 +5451,8 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 )
             )
             db.commit()
+            normal_user_id = normal_user.id
+        self._grant_clip_upload_access(normal_user_id)
 
         response = await self.client.post(
             "/api/v1/issues/video-size-cap-issue/video-updates/upload-url",
@@ -4329,6 +5492,8 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
             db.add(issue)
             db.commit()
             issue_id = issue.id
+            normal_user_id = normal_user.id
+        self._grant_clip_upload_access(normal_user_id)
 
         response = await self.client.post(
             "/api/v1/issues/landscape-video-issue/video-updates",
@@ -4571,6 +5736,9 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
             admin_id = admin.id
             fifth_reporter_id = fifth_reporter.id
             video_update_id = video_update.id
+            other_user_id = db.scalar(
+                select(User.id).where(User.clerk_user_id == "user_other")
+            )
 
         self_report_response = await self.client.post(
             f"/api/v1/video-updates/{video_update_id}/reports",
@@ -4608,6 +5776,8 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
             },
             headers={"Authorization": "Bearer fifth-user"},
         )
+        assert other_user_id is not None
+        self._grant_clip_upload_access(other_user_id)
         after_threshold_response = await self.client.get("/api/v1/video-updates")
         report_queue_response = await self.client.get(
             "/api/v1/issues/moderation/reports?target_type=video_update",
@@ -5673,30 +6843,40 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 display_name="Crox Citizen",
             )
             user.username = "crox-citizen"
-            UserRepository(db).create_clerk_user(
+            moderator = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
                 platform_role=PlatformRole.MODERATOR,
             )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
             db.commit()
 
-        create_response = await self.client.post(
-            "/api/v1/issue-requests",
-            json={
-                "title": "Public byline issue",
-                "description": "The requester wants their profile shown publicly.",
-                "topic": "water",
-                "scope": "Locality",
-                "location": "Hatigaon, Assam",
-                "latitude": 26.1319,
-                "longitude": 91.7862,
-                "evidence_note": "",
-                "show_creator_name": True,
-            },
-            headers={"Authorization": "Bearer valid-user"},
-        )
-        request_id = create_response.json()["id"]
+            issue_request = IssueRequest(
+                creator_user_id=user.id,
+                title="Public byline issue",
+                description="The requester wants their profile shown publicly.",
+                topic="water",
+                scope="Locality",
+                state="Assam",
+                district="Guwahati",
+                location="Hatigaon, Assam",
+                latitude=26.1319,
+                longitude=91.7862,
+                evidence_note="",
+                show_creator_name=True,
+            )
+            db.add(issue_request)
+            db.commit()
+            request_id = issue_request.id
+            moderator_id = moderator.id
+            admin_id = admin.id
+        self._assign_moderator_scope(moderator_id, admin_id, state="Assam")
         await self._upload_image_evidence(request_id)
         approve_response = await self.client.patch(
             f"/api/v1/issue-requests/{request_id}/review",
@@ -5705,8 +6885,6 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         )
         public_response = await self.client.get("/api/v1/issues/public-byline-issue")
 
-        self.assertEqual(create_response.status_code, 201)
-        self.assertTrue(create_response.json()["show_creator_name"])
         self.assertEqual(approve_response.status_code, 200)
         self.assertEqual(public_response.status_code, 200)
         self.assertEqual(public_response.json()["creator_display_name"], "Crox Citizen")
@@ -5722,30 +6900,40 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 display_name="Crox Citizen",
             )
             user.username = "crox-citizen"
-            UserRepository(db).create_clerk_user(
+            moderator = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
                 platform_role=PlatformRole.MODERATOR,
             )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
             db.commit()
 
-        create_response = await self.client.post(
-            "/api/v1/issue-requests",
-            json={
-                "title": "Private byline issue",
-                "description": "The requester starts anonymous and changes later.",
-                "topic": "education",
-                "scope": "District",
-                "location": "Barpeta, Assam",
-                "latitude": 26.322,
-                "longitude": 91.0063,
-                "evidence_note": "",
-                "show_creator_name": False,
-            },
-            headers={"Authorization": "Bearer valid-user"},
-        )
-        request_id = create_response.json()["id"]
+            issue_request = IssueRequest(
+                creator_user_id=user.id,
+                title="Private byline issue",
+                description="The requester starts anonymous and changes later.",
+                topic="education",
+                scope="District",
+                state="Assam",
+                district="Barpeta",
+                location="Barpeta, Assam",
+                latitude=26.322,
+                longitude=91.0063,
+                evidence_note="",
+                show_creator_name=False,
+            )
+            db.add(issue_request)
+            db.commit()
+            request_id = issue_request.id
+            moderator_id = moderator.id
+            admin_id = admin.id
+        self._assign_moderator_scope(moderator_id, admin_id, state="Assam")
         await self._upload_image_evidence(request_id)
         await self.client.patch(
             f"/api/v1/issue-requests/{request_id}/review",
@@ -7078,7 +8266,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 "longitude": 181,
                 "evidence_note": "",
             },
-            headers={"Authorization": "Bearer valid-user"},
+            headers={"Authorization": "Bearer bootstrap-admin"},
         )
 
         self.assertEqual(response.status_code, 422)

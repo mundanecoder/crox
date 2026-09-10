@@ -6,6 +6,7 @@ const isProtectedRoute = createRouteMatcher([
   "/feed(.*)",
   "/map(.*)",
   "/moderation(.*)",
+  "/moderator-invite(.*)",
   "/admin(.*)",
   "/creels(.*)",
   "/onboarding(.*)",

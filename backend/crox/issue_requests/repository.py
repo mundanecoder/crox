@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import delete, desc, func, or_, select, update
+from sqlalchemy import and_, delete, desc, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from crox.issue_requests.models import (
@@ -29,6 +29,8 @@ class IssueRequestRepository:
         description: str,
         topic: str,
         scope: str,
+        state: str | None,
+        district: str | None,
         location: str,
         latitude: float,
         longitude: float,
@@ -45,6 +47,8 @@ class IssueRequestRepository:
             description=description,
             topic=topic,
             scope=scope,
+            state=state,
+            district=district,
             location=location,
             latitude=latitude,
             longitude=longitude,
@@ -92,6 +96,7 @@ class IssueRequestRepository:
         scope: str | None = None,
         created_after: datetime | None = None,
         duplicate_check_status: DuplicateCheckStatus | None = None,
+        review_scope_filters: list[dict[str, object]] | None = None,
     ) -> tuple[list[IssueRequest], int]:
         query = select(IssueRequest).where(
             or_(
@@ -147,6 +152,32 @@ class IssueRequestRepository:
         if created_after is not None:
             filters.append(IssueRequest.created_at >= created_after)
 
+        if review_scope_filters is not None:
+            scope_conditions = []
+            for review_scope_filter in review_scope_filters:
+                state = _normalize_scope_text(review_scope_filter.get("state"))
+                if not state:
+                    continue
+
+                conditions = [func.lower(IssueRequest.state) == state]
+                district = _normalize_scope_text(review_scope_filter.get("district"))
+                if district:
+                    conditions.append(func.lower(IssueRequest.district) == district)
+
+                topics = {
+                    _normalize_scope_text(topic)
+                    for topic in review_scope_filter.get("topics") or []
+                    if _normalize_scope_text(topic)
+                }
+                if topics:
+                    conditions.append(func.lower(IssueRequest.topic).in_(topics))
+
+                scope_conditions.append(and_(*conditions))
+
+            if not scope_conditions:
+                return [], 0
+            filters.append(or_(*scope_conditions))
+
         if filters:
             query = query.where(*filters)
             count_query = count_query.where(*filters)
@@ -195,6 +226,16 @@ class IssueRequestRepository:
                 select(Issue.id).where(Issue.source_issue_request_id == issue_request_id)
             )
             is not None
+        )
+
+    def get_active_public_issue_by_id(self, issue_id: str):
+        from crox.issues.models import Issue, IssueStatus
+
+        return self._db.scalar(
+            select(Issue).where(
+                Issue.id == issue_id,
+                Issue.status != IssueStatus.ARCHIVED,
+            )
         )
 
     def create_attachment(
@@ -337,3 +378,7 @@ class IssueRequestRepository:
         )
         self._db.delete(issue_request)
         self._db.flush()
+
+
+def _normalize_scope_text(value: object) -> str:
+    return str(value or "").strip().lower()

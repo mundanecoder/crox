@@ -15,5 +15,6 @@ class AuthzAction(StrEnum):
     VIEW_QUEUE = "view_queue"
     REVIEW_ISSUE_REQUEST = "review_issue_request"
     ASSIGN_REVIEWER = "assign_reviewer"
+    AUTO_APPROVE = "auto_approve"
     MANAGE_ROLES = "manage_roles"
     VIEW_AUDIT = "view_audit"

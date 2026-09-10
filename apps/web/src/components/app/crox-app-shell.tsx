@@ -63,6 +63,23 @@ const roleNavItems = [
   permission?: CroxPermission;
 }>;
 
+const supportLinks = [
+  {
+    href: "https://bondin.io/dipankar45",
+    label: "Bondin",
+    icon: "material-symbols:volunteer-activism-rounded",
+  },
+  {
+    href: "https://buymeacoffee.com/dipankar45",
+    label: "Buy Me a Coffee",
+    icon: "material-symbols:local-cafe-rounded",
+  },
+] satisfies Array<{
+  href: string;
+  label: string;
+  icon: string;
+}>;
+
 export function CroxAppShell({
   children,
   rightRail,
@@ -74,6 +91,7 @@ export function CroxAppShell({
   const { user: croxUser } = useCurrentCroxUser();
   const restrictionNotice = getRestrictionNotice(croxUser);
   const isAccountRestricted = isCroxAccountRestricted(croxUser);
+  const canCreateIssueRequest = can(croxUser, "issue_request:create");
   const visibleRoleNavItems = roleNavItems.filter((item) =>
     can(croxUser, item.permission),
   );
@@ -153,16 +171,16 @@ export function CroxAppShell({
             ) : null}
           </nav>
 
-          {isAccountRestricted ? (
+          {!canCreateIssueRequest ? (
             <Button
               type="button"
               size="sm"
               disabled
-              title={restrictionNotice?.body}
+              title={restrictionNotice?.body ?? "Issue requests are paused for launch."}
               className="mt-5 w-full rounded-lg"
             >
               <Icon
-                icon="material-symbols:block-rounded"
+                icon={isAccountRestricted ? "material-symbols:block-rounded" : "material-symbols:lock-clock-rounded"}
                 className="size-4 shrink-0"
                 aria-hidden="true"
               />
@@ -176,6 +194,30 @@ export function CroxAppShell({
               </Link>
             </Button>
           )}
+
+          <div className="mt-3 rounded-lg bg-muted/18 p-2 ring-1 ring-border/20 dark:ring-white/8">
+            <p className="px-1 pb-1 text-[10px] font-black uppercase tracking-[0.14em] text-muted-foreground">
+              Keep Croxz alive
+            </p>
+            <div className="grid gap-1">
+              {supportLinks.map((item) => (
+                <a
+                  key={item.href}
+                  href={item.href}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex h-9 items-center gap-2 rounded-md px-2 text-[12px] font-semibold text-muted-foreground transition hover:bg-background/70 hover:text-foreground"
+                >
+                  <Icon
+                    icon={item.icon}
+                    className="size-4 shrink-0 text-brand"
+                    aria-hidden="true"
+                  />
+                  {item.label}
+                </a>
+              ))}
+            </div>
+          </div>
 
         </aside>
 
@@ -264,6 +306,30 @@ export function CroxAppShell({
                     </Link>
                   );
                 })}
+                <div className="col-span-2 rounded-xl bg-brand/10 p-2 ring-1 ring-brand/15">
+                  <p className="px-1 pb-1 text-[10px] font-black uppercase tracking-[0.14em] text-brand">
+                    Keep Croxz alive
+                  </p>
+                  <div className="grid grid-cols-2 gap-1">
+                    {supportLinks.map((item) => (
+                      <a
+                        key={item.href}
+                        href={item.href}
+                        target="_blank"
+                        rel="noreferrer"
+                        onClick={() => setIsMobileMoreOpen(false)}
+                        className="flex min-h-10 items-center gap-2 rounded-lg px-2 text-[12px] font-bold text-brand transition hover:bg-background/45"
+                      >
+                        <Icon
+                          icon={item.icon}
+                          className="size-4 shrink-0"
+                          aria-hidden="true"
+                        />
+                        <span className="min-w-0 truncate">{item.label}</span>
+                      </a>
+                    ))}
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -273,18 +339,18 @@ export function CroxAppShell({
           {mobilePrimaryNavItems.map((item) => {
             const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
             const isRestrictedRequest =
-              item.href === "/request-issue" && isAccountRestricted;
+              item.href === "/request-issue" && !canCreateIssueRequest;
 
             return isRestrictedRequest ? (
               <button
                 key={item.href}
                 type="button"
                 disabled
-                title={restrictionNotice?.body}
+                title={restrictionNotice?.body ?? "Issue requests are paused for launch."}
                 className="flex flex-col items-center gap-1 rounded-xl px-2 py-2 text-[10px] font-semibold text-muted-foreground opacity-65"
               >
                 <Icon
-                  icon="material-symbols:block-rounded"
+                  icon={isAccountRestricted ? "material-symbols:block-rounded" : "material-symbols:lock-clock-rounded"}
                   className="size-5 shrink-0"
                   aria-hidden="true"
                 />

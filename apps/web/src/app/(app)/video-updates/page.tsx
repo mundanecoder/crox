@@ -74,13 +74,6 @@ export default function VideoUpdatesPage() {
         setIssues(issueRows);
         setUpdates(updatePage.items);
         setMyUploads(myUploadPage.items);
-        setSelectedIssueSlug((current) => {
-          if (current) return current;
-          if (issueRows.some((issue) => issue.slug === issueFromQuery)) {
-            return issueFromQuery;
-          }
-          return issueRows[0]?.slug || "";
-        });
       } catch (error) {
         if (!alive) return;
         setErrorMessage(
@@ -97,15 +90,32 @@ export default function VideoUpdatesPage() {
     };
   }, [getToken, issueFromQuery]);
 
+  const uploadableIssues = useMemo(
+    () => filterIssuesForVideoUpload(croxUser, issues),
+    [croxUser, issues],
+  );
   const selectedIssue = useMemo(
-    () => issues.find((issue) => issue.slug === selectedIssueSlug) ?? null,
-    [issues, selectedIssueSlug],
+    () => uploadableIssues.find((issue) => issue.slug === selectedIssueSlug) ?? null,
+    [uploadableIssues, selectedIssueSlug],
   );
   const uploadRestriction = useMemo(
     () => getVideoUploadRestriction(croxUser),
     [croxUser],
   );
   const isUploadRestricted = uploadRestriction !== null;
+
+  useEffect(() => {
+    setSelectedIssueSlug((current) => {
+      if (uploadableIssues.length === 0) return "";
+      if (current && uploadableIssues.some((issue) => issue.slug === current)) {
+        return current;
+      }
+      if (uploadableIssues.some((issue) => issue.slug === issueFromQuery)) {
+        return issueFromQuery;
+      }
+      return uploadableIssues[0]?.slug || "";
+    });
+  }, [issueFromQuery, uploadableIssues]);
 
   useEffect(() => {
     return () => {
@@ -292,10 +302,14 @@ export default function VideoUpdatesPage() {
                 value={selectedIssueSlug}
                 onChange={(event) => setSelectedIssueSlug(event.target.value)}
                 className="mt-2 h-11 w-full cursor-pointer rounded-lg bg-background px-3 text-sm font-semibold outline-none ring-1 ring-border/30 transition focus:ring-brand"
-                disabled={isSubmitting || isUploadRestricted || issues.length === 0}
+                disabled={
+                  isSubmitting || isUploadRestricted || uploadableIssues.length === 0
+                }
               >
-                {issues.length === 0 ? <option>No approved issues found</option> : null}
-                {issues.map((issue) => (
+                {uploadableIssues.length === 0 ? (
+                  <option>No assigned issue rooms found</option>
+                ) : null}
+                {uploadableIssues.map((issue) => (
                   <option key={issue.slug} value={issue.slug}>
                     {issue.title}
                   </option>
@@ -437,7 +451,12 @@ export default function VideoUpdatesPage() {
               <Button
                 type="submit"
                 className="rounded-lg bg-brand text-primary-foreground hover:bg-brand/90"
-                disabled={isSubmitting || isUploadRestricted || isLoading || issues.length === 0}
+                disabled={
+                  isSubmitting ||
+                  isUploadRestricted ||
+                  isLoading ||
+                  uploadableIssues.length === 0
+                }
               >
                 <Icon icon="material-symbols:upload-rounded" className="size-4" aria-hidden="true" />
                 {isSubmitting ? "Submitting" : "Submit video update"}
@@ -730,8 +749,77 @@ function getUploadStatusMeta(upload: IssueVideoUpdate) {
   };
 }
 
+function filterIssuesForVideoUpload(user: CroxUser | null, issues: Issue[]) {
+  if (!user) return [];
+  if (user.platform_role === "admin") return issues;
+
+  if (user.platform_role === "moderator") {
+    const assignments = (user.moderator_assignments ?? []).filter((assignment) =>
+      assignment.allowed_actions.includes("create_issue_requests"),
+    );
+    if (assignments.length === 0) return [];
+
+    return issues.filter((issue) =>
+      assignments.some((assignment) => {
+        if (normalizeScopeText(assignment.state) !== normalizeScopeText(issue.state)) {
+          return false;
+        }
+        if (
+          assignment.district &&
+          normalizeScopeText(assignment.district) !== normalizeScopeText(issue.district)
+        ) {
+          return false;
+        }
+        const topics = new Set(assignment.topics.map(normalizeScopeText).filter(Boolean));
+        if (topics.size > 0 && !topics.has(normalizeScopeText(issue.topic))) {
+          return false;
+        }
+        return true;
+      }),
+    );
+  }
+
+  const grants = (user.active_capability_grants ?? []).filter(
+    (grant) => grant.capability === "issue_video:create",
+  );
+  if (grants.length === 0) {
+    return user.active_capabilities?.includes("issue_video:create") ? issues : [];
+  }
+  return issues.filter((issue) =>
+    grants.some((grant) => clipGrantMatchesIssue(grant, issue)),
+  );
+}
+
+function clipGrantMatchesIssue(
+  grant: NonNullable<CroxUser["active_capability_grants"]>[number],
+  issue: Issue,
+) {
+  if (grant.scope_type === "global") return true;
+  if (grant.scope_type === "state") {
+    return normalizeScopeText(grant.state) === normalizeScopeText(issue.state);
+  }
+  if (grant.scope_type === "district") {
+    return (
+      normalizeScopeText(grant.state) === normalizeScopeText(issue.state) &&
+      normalizeScopeText(grant.district) === normalizeScopeText(issue.district)
+    );
+  }
+  return grant.issue_id === issue.id;
+}
+
 function getVideoUploadRestriction(user: CroxUser | null) {
   if (!user) return null;
+  const canUploadByRole =
+    user.platform_role === "admin" || user.platform_role === "moderator";
+  const canUploadByGrant =
+    user.active_capabilities?.includes("issue_video:create") ?? false;
+  if (!canUploadByRole && !canUploadByGrant) {
+    return {
+      title: "Clip upload access required",
+      message: "Clip uploads are limited during launch. Ask an admin for access.",
+    };
+  }
+
   const reason =
     user.video_upload_restriction_reason ||
     "A moderator needs to review recent clip reports.";
@@ -755,6 +843,10 @@ function getVideoUploadRestriction(user: CroxUser | null) {
       user.video_upload_paused_until,
     )}. ${reason}`,
   };
+}
+
+function normalizeScopeText(value: string | null | undefined) {
+  return (value || "").trim().toLowerCase();
 }
 
 function formatBytes(bytes: number) {

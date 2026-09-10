@@ -2,6 +2,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from crox.capabilities.schemas import UserCapabilityGrantResponse
+from crox.moderators.schemas import ModeratorAssignmentResponse
 from crox.users.models import AccountStatus, PlatformRole, ProfileVisibility
 
 
@@ -41,6 +43,11 @@ class CurrentUserResponse(BaseModel):
     video_upload_blocked_at: datetime | None
     video_upload_restriction_reason: str | None
     permissions: list[str] = Field(default_factory=list)
+    active_capabilities: list[str] = Field(default_factory=list)
+    active_capability_grants: list[UserCapabilityGrantResponse] = Field(
+        default_factory=list
+    )
+    moderator_assignments: list[ModeratorAssignmentResponse] = Field(default_factory=list)
     follower_count: int = 0
     following_count: int = 0
     created_at: datetime

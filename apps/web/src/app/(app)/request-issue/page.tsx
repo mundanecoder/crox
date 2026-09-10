@@ -25,6 +25,7 @@ import {
 } from "@/components/app/issue-location-picker";
 import { IssueRequestPreviewCard } from "@/components/app/issue-request-preview-card";
 import { Button } from "@/components/ui/button";
+import { useCurrentCroxUser } from "@/hooks/current-crox-user-provider";
 import {
   createIssueRequest,
   listMyIssueRequests,
@@ -38,11 +39,13 @@ import {
   normalizeCustomIssueTopic,
 } from "@/lib/issue-taxonomy";
 import { issueHelpOptions, toggleIssueHelpType } from "@/lib/issue-help";
+import { can } from "@/lib/crox-permissions";
 import { cn } from "@/lib/utils";
 
 export default function RequestIssuePage() {
   const { getToken } = useAuth();
   const { user } = useUser();
+  const { user: croxUser, isLoading: isCroxUserLoading } = useCurrentCroxUser();
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const locationSectionRef = useRef<HTMLElement | null>(null);
   const evidenceSectionRef = useRef<HTMLElement | null>(null);
@@ -51,6 +54,8 @@ export default function RequestIssuePage() {
   const [selectedTopic, setSelectedTopic] = useState(getInitialTopic);
   const [customTopic, setCustomTopic] = useState(getInitialCustomTopic);
   const [selectedScope, setSelectedScope] = useState("District");
+  const [state, setState] = useState(croxUser?.state ?? "");
+  const [district, setDistrict] = useState(croxUser?.district ?? "");
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [location, setLocation] = useState("");
@@ -73,6 +78,7 @@ export default function RequestIssuePage() {
   const imageEvidenceCount = attachments.filter((attachment) =>
     attachment.file.type.startsWith("image/"),
   ).length;
+  const canCreateIssueRequest = can(croxUser, "issue_request:create");
 
   useEffect(() => {
     const searchParams = new URLSearchParams(window.location.search);
@@ -96,6 +102,12 @@ export default function RequestIssuePage() {
       if (step === "describe") titleInputRef.current?.focus();
     });
   }, []);
+
+  useEffect(() => {
+    if (!croxUser) return;
+    setState((current) => current || croxUser.state || "");
+    setDistrict((current) => current || croxUser.district || "");
+  }, [croxUser]);
 
   async function refreshMine() {
     try {
@@ -135,6 +147,13 @@ export default function RequestIssuePage() {
     setErrorMessage(null);
     setStatusMessage(null);
 
+    if (!canCreateIssueRequest) {
+      setErrorMessage(
+        "Public issue requests are paused for launch. Please contribute to active issue rooms for now.",
+      );
+      return;
+    }
+
     if (title.trim().length < 8) {
       setErrorMessage("Add a clearer issue title.");
       return;
@@ -152,6 +171,16 @@ export default function RequestIssuePage() {
 
     if (!coordinates) {
       setErrorMessage("Choose the issue location on the map.");
+      return;
+    }
+
+    if (state.trim().length < 2) {
+      setErrorMessage("Add the state for this issue.");
+      return;
+    }
+
+    if (state.trim().length < 2) {
+      setErrorMessage("Add the state for this issue.");
       return;
     }
 
@@ -190,6 +219,8 @@ export default function RequestIssuePage() {
           description: description.trim(),
           topic: topicValue,
           scope: selectedScope,
+          state: state.trim(),
+          district: district.trim() || null,
           location: location.trim(),
           latitude: Number(coordinates.latitude.toFixed(6)),
           longitude: Number(coordinates.longitude.toFixed(6)),
@@ -241,6 +272,8 @@ export default function RequestIssuePage() {
       }
       setTitle("");
       setDescription("");
+      setState(croxUser?.state ?? "");
+      setDistrict(croxUser?.district ?? "");
       setLocation("");
       setCoordinates(null);
       setEvidenceNote("");
@@ -249,9 +282,11 @@ export default function RequestIssuePage() {
       setAttachments([]);
       setCustomTopic("");
       setStatusMessage(
-        attachmentsToUpload.length > 0
-          ? "Submitted with evidence files for moderator review."
-          : "Submitted for moderator review.",
+        createdRequest.status === "approved"
+          ? "Issue room published."
+          : attachmentsToUpload.length > 0
+            ? "Submitted with evidence files for moderator review."
+            : "Submitted for moderator review.",
       );
       await refreshMine();
     } catch (error) {
@@ -273,6 +308,30 @@ export default function RequestIssuePage() {
         <h1 className="mt-1 font-serif text-2xl font-semibold">Start with facts, not noise.</h1>
       </header>
 
+      {!isCroxUserLoading && !canCreateIssueRequest ? (
+        <section className="px-4 py-5">
+          <div className="rounded-xl bg-muted/20 p-5 ring-1 ring-border/20 dark:ring-white/8">
+            <div className="flex items-start gap-3">
+              <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-brand/10 text-brand">
+                <Icon icon="material-symbols:lock-clock-rounded" className="size-5" aria-hidden="true" />
+              </span>
+              <div>
+                <h2 className="text-sm font-bold">Issue requests are paused for launch.</h2>
+                <p className="mt-2 text-sm leading-6 text-muted-foreground">
+                  Croxz is currently using moderator-created issue rooms so the first
+                  public rooms stay focused and verified. You can still support,
+                  comment, add evidence, and upload clips inside active rooms.
+                </p>
+                <Button size="sm" className="mt-4 bg-brand text-primary-foreground hover:bg-brand/90" asChild>
+                  <Link href="/rooms">Browse issue rooms</Link>
+                </Button>
+              </div>
+            </div>
+          </div>
+        </section>
+      ) : null}
+
+      {canCreateIssueRequest ? (
       <form className="space-y-5 px-4 py-5" onSubmit={submitRequest}>
         <section className="rounded-xl bg-muted/20 p-4 ring-1 ring-border/20 dark:ring-white/8">
           <h2 className="text-sm font-bold">What should moderators review?</h2>
@@ -407,6 +466,30 @@ export default function RequestIssuePage() {
         <section className="grid gap-4">
           <Panel title="Location" ref={locationSectionRef}>
             <div className="space-y-3">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="block space-y-1.5">
+                  <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                    State
+                  </span>
+                  <input
+                    value={state}
+                    onChange={(event) => setState(event.target.value)}
+                    placeholder="Assam"
+                    className="h-10 w-full rounded-lg bg-background px-3 text-xs font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+                  />
+                </label>
+                <label className="block space-y-1.5">
+                  <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                    District
+                  </span>
+                  <input
+                    value={district}
+                    onChange={(event) => setDistrict(event.target.value)}
+                    placeholder="Barpeta"
+                    className="h-10 w-full rounded-lg bg-background px-3 text-xs font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+                  />
+                </label>
+              </div>
               <label className="block space-y-2">
                 <span className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
                   <Icon icon="material-symbols:location-on-rounded" className="size-3.5 text-brand" aria-hidden="true" />
@@ -536,6 +619,7 @@ export default function RequestIssuePage() {
           </Button>
         </div>
       </form>
+      ) : null}
 
       <section className="space-y-3 px-4 pb-28">
         <div className="flex items-center justify-between gap-3">

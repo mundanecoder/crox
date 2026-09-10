@@ -10,9 +10,11 @@ from crox.bootstrap import seed_database
 from crox.core.config import Settings, get_settings
 from crox.core.database import create_engine_and_sessionmaker
 from crox.core.rate_limit import RateLimiter, create_rate_limiter
+from crox.email import EmailSender, create_email_sender
 from crox.issue_requests.router import router as issue_requests_router
 from crox.issues.router import router as issues_router
 from crox.moderation.router import router as moderation_router
+from crox.moderators.router import router as moderator_invitations_router
 from crox.news.router import router as news_router
 from crox.notifications.router import router as notifications_router
 from crox.participation.router import router as participation_router
@@ -28,6 +30,7 @@ def create_app(
     clerk_verifier: ClerkTokenVerifier | None = None,
     storage_signer: StorageSigner | None = None,
     rate_limiter: RateLimiter | None = None,
+    email_sender: EmailSender | None = None,
 ) -> FastAPI:
     app_settings = settings or get_settings()
     engine, session_factory = create_engine_and_sessionmaker(app_settings.database_url)
@@ -43,6 +46,7 @@ def create_app(
     app.state.db_session_factory = session_factory
     app.state.storage_signer = storage_signer or create_storage_signer(app_settings)
     app.state.rate_limiter = rate_limiter or create_rate_limiter(app_settings)
+    app.state.email_sender = email_sender or create_email_sender(app_settings)
 
     app.add_middleware(
         ClerkAuthMiddleware,
@@ -75,6 +79,7 @@ def create_app(
     app.include_router(issues_router, prefix="/api/v1")
     app.include_router(issue_requests_router, prefix="/api/v1")
     app.include_router(moderation_router, prefix="/api/v1")
+    app.include_router(moderator_invitations_router, prefix="/api/v1")
     app.include_router(news_router, prefix="/api/v1")
     app.include_router(notifications_router, prefix="/api/v1")
     app.include_router(video_updates_router, prefix="/api/v1")
