@@ -1,9 +1,45 @@
 export type CroxPlatformRole = "normal_user" | "moderator" | "admin";
 export type CroxProfileVisibility = "public" | "private";
 export type CroxAccountStatus = "active" | "suspended" | "banned";
+export type CroxModeratorAction = "create_issue_requests" | "review_issue_requests";
+
+export type CroxModeratorAssignment = {
+  id: string;
+  user_id: string;
+  assigned_by_admin_id: string;
+  source_invitation_id: string | null;
+  state: string;
+  district: string | null;
+  topics: string[];
+  allowed_actions: CroxModeratorAction[];
+  status: "active" | "removed";
+  starts_at: string;
+  expires_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type CroxCapabilityGrant = {
+  id: string;
+  user_id: string;
+  capability: string;
+  scope_type: "global" | "state" | "district" | "issue";
+  state: string | null;
+  district: string | null;
+  issue_id: string | null;
+  granted_by_admin_id: string;
+  reason: string;
+  expires_at: string | null;
+  revoked_at: string | null;
+  revoked_by_admin_id: string | null;
+  revoke_reason: string | null;
+  created_at: string;
+  updated_at: string;
+};
 
 export type CroxPermission =
   | "issue:view"
+  | "issue_request:auto_approve"
   | "issue_request:create"
   | "issue_request:view_own"
   | "issue_request:view_queue"
@@ -48,6 +84,9 @@ export type CroxUser = {
   video_upload_restriction_reason: string | null;
   platform_role: CroxPlatformRole;
   permissions?: CroxPermission[];
+  active_capabilities?: string[];
+  active_capability_grants?: CroxCapabilityGrant[];
+  moderator_assignments?: CroxModeratorAssignment[];
   follower_count: number;
   following_count: number;
   created_at: string;
@@ -55,10 +94,11 @@ export type CroxUser = {
 };
 
 const rolePermissions: Record<CroxPlatformRole, CroxPermission[]> = {
-  normal_user: ["issue:view", "issue_request:create", "issue_request:view_own"],
+  normal_user: ["issue:view", "issue_request:view_own"],
   moderator: [
     "issue:view",
     "issue_request:create",
+    "issue_request:auto_approve",
     "issue_request:view_own",
     "issue_request:view_queue",
     "issue_request:review_issue_request",

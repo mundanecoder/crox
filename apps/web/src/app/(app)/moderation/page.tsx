@@ -44,7 +44,7 @@ import {
   type PublicIssueChallenge,
   type PublicIssueComment,
 } from "@/lib/crox-issues";
-import { can } from "@/lib/crox-permissions";
+import { can, type CroxUser } from "@/lib/crox-permissions";
 import { issueHelpLabel, issueHelpOptions } from "@/lib/issue-help";
 import { issueScopeOptions, issueTopicOptions } from "@/lib/issue-taxonomy";
 import { cn } from "@/lib/utils";
@@ -165,6 +165,7 @@ export default function ModerationPage() {
 
   const canReview = can(user, "issue_request:review_issue_request");
   const canAssign = can(user, "issue_request:assign_reviewer");
+  const reviewScopeSummary = useMemo(() => moderatorReviewScopeSummary(user), [user]);
   const requests = requestPage.items;
   const comments = commentPage.items;
   const challenges = challengePage.items;
@@ -798,7 +799,7 @@ export default function ModerationPage() {
                 <div>
                   <h2 className="text-sm font-bold">Submitted requests</h2>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    Review one selected request at a time.
+                    {reviewScopeSummary ?? "Review one selected request at a time."}
                   </p>
                 </div>
                 {isLoadingQueue ? (
@@ -988,7 +989,9 @@ export default function ModerationPage() {
 
                     {!isLoadingQueue && requests.length === 0 ? (
                       <div className="rounded-lg bg-background/65 p-5 text-center text-sm font-medium text-muted-foreground ring-1 ring-border/20 dark:ring-white/8">
-                        No submitted issue requests.
+                        {user?.platform_role === "moderator"
+                          ? "No requests in your assigned area."
+                          : "No submitted issue requests."}
                       </div>
                     ) : null}
 
@@ -2926,6 +2929,25 @@ function formatDate(value: string) {
     month: "short",
     year: "numeric",
   }).format(new Date(value));
+}
+
+function moderatorReviewScopeSummary(user: CroxUser | null) {
+  if (user?.platform_role !== "moderator") return null;
+
+  const reviewAssignments = (user.moderator_assignments ?? []).filter((assignment) =>
+    assignment.allowed_actions.includes("review_issue_requests"),
+  );
+  if (reviewAssignments.length === 0) {
+    return "Your moderator account has no active review assignment.";
+  }
+
+  const scopes = reviewAssignments.map((assignment) => {
+    const district = assignment.district ? ` / ${assignment.district}` : "";
+    const topics =
+      assignment.topics.length > 0 ? ` · ${assignment.topics.join(", ")}` : "";
+    return `${assignment.state}${district}${topics}`;
+  });
+  return `Showing requests in your assigned area: ${scopes.join("; ")}.`;
 }
 
 function reviewerNameForRequest(

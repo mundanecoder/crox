@@ -3,7 +3,11 @@ import type { CroxPlatformRole } from "@/lib/crox-permissions";
 
 type GetToken = () => Promise<string | null>;
 
-export type IssueRequestStatus = "submitted" | "approved" | "rejected";
+export type IssueRequestStatus =
+  | "submitted"
+  | "approved"
+  | "rejected"
+  | "duplicate_redirected";
 export type DuplicateCheckStatus = "not_checked" | "clear" | "possible_duplicate";
 export type AssignedToFilter = "all" | "me" | "unassigned";
 export type IssueRequestAttachmentStatus = "submitted" | "approved" | "rejected";
@@ -15,6 +19,8 @@ export type IssueRequest = {
   description: string;
   topic: string;
   scope: string;
+  state: string | null;
+  district: string | null;
   location: string;
   latitude: number | null;
   longitude: number | null;
@@ -24,6 +30,8 @@ export type IssueRequest = {
   approved_help_types: string[];
   duplicate_check_status: DuplicateCheckStatus;
   possible_duplicate_issue_request_id: string | null;
+  duplicate_of_issue_id: string | null;
+  duplicate_redirected_at: string | null;
   status: IssueRequestStatus;
   reviewed_by_user_id: string | null;
   assigned_reviewer_user_id: string | null;
@@ -33,6 +41,8 @@ export type IssueRequest = {
   pending_description: string | null;
   pending_topic: string | null;
   pending_scope: string | null;
+  pending_state: string | null;
+  pending_district: string | null;
   pending_location: string | null;
   pending_latitude: number | null;
   pending_longitude: number | null;
@@ -123,6 +133,8 @@ export type IssueRequestCreatePayload = {
   description: string;
   topic: string;
   scope: string;
+  state?: string | null;
+  district?: string | null;
   location: string;
   latitude: number;
   longitude: number;

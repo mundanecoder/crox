@@ -40,6 +40,11 @@ const statusMeta = {
     icon: "material-symbols:cancel-rounded",
     className: "bg-destructive/10 text-destructive ring-destructive/20",
   },
+  duplicate_redirected: {
+    label: "Redirected",
+    icon: "material-symbols:call-merge-rounded",
+    className: "bg-sky-500/10 text-sky-700 ring-sky-500/20 dark:text-sky-300",
+  },
 } satisfies Record<
   IssueRequestStatus,
   { label: string; icon: string; className: string }
@@ -97,10 +102,12 @@ export default function ProfilePage() {
         current[getProfileRequestStatus(request, issueByRequestId.get(request.id))] += 1;
         return current;
       },
-      { submitted: 0, approved: 0, rejected: 0 } satisfies Record<
-        IssueRequestStatus,
-        number
-      >,
+      {
+        submitted: 0,
+        approved: 0,
+        rejected: 0,
+        duplicate_redirected: 0,
+      } satisfies Record<IssueRequestStatus, number>,
     );
   }, [issueByRequestId, issueRequests]);
 
@@ -711,6 +718,7 @@ function getProfileRequestStatus(
   request: IssueRequest,
   publishedIssue?: Issue,
 ): IssueRequestStatus {
+  if (request.status === "duplicate_redirected") return "duplicate_redirected";
   if (request.status === "rejected") return "rejected";
   if (request.status === "approved" || publishedIssue) return "approved";
   return "submitted";

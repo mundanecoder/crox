@@ -22,8 +22,22 @@ export type AdminUser = {
   restricted_by_user_id: string | null;
   restricted_at: string | null;
   onboarding_completed_at: string | null;
+  active_capabilities: string[];
+  active_capability_grants: AdminUserCapabilityGrant[];
   created_at: string;
   updated_at: string;
+};
+
+export type AdminUserCapabilityGrant = {
+  id: string;
+  capability: string;
+  scope_type: "global" | "state" | "district" | "issue";
+  state: string | null;
+  district: string | null;
+  issue_id: string | null;
+  reason: string;
+  expires_at: string | null;
+  created_at: string;
 };
 
 export type AdminUserPage = {
@@ -60,6 +74,44 @@ export type AdminUserListParams = {
 export type RoleCatalogItem = {
   role: CroxPlatformRole;
   permissions: string[];
+};
+
+export type ModeratorInvitationStatus =
+  | "pending"
+  | "accepted_pending_review"
+  | "approved"
+  | "rejected"
+  | "cancelled";
+
+export type ModeratorAction = "create_issue_requests" | "review_issue_requests";
+
+export type ModeratorInvitation = {
+  id: string;
+  token: string;
+  email: string;
+  invited_user_id: string | null;
+  invited_by_admin_id: string;
+  state: string;
+  district: string | null;
+  topics: string[];
+  allowed_actions: ModeratorAction[];
+  invitation_reason: string;
+  admin_note: string | null;
+  status: ModeratorInvitationStatus;
+  expires_at: string | null;
+  accepted_by_user_id: string | null;
+  accepted_at: string | null;
+  acceptance_full_name: string | null;
+  acceptance_location: string | null;
+  acceptance_reason: string | null;
+  acceptance_experience: string | null;
+  acceptance_affiliation: string | null;
+  conflict_of_interest: string | null;
+  reviewed_by_admin_id: string | null;
+  reviewed_at: string | null;
+  review_reason: string | null;
+  created_at: string;
+  updated_at: string;
 };
 
 export async function listAdminUsers(
@@ -124,6 +176,73 @@ export async function listRoleCatalog(getToken: GetToken) {
   return (await response.json()) as RoleCatalogItem[];
 }
 
+export async function listModeratorInvitations(getToken: GetToken) {
+  const response = await croxApiFetch("/api/v1/admin/moderator-invitations", {
+    getToken,
+  });
+
+  if (!response.ok) {
+    throw new Error(
+      await croxApiErrorMessage(response, "Moderator invitations could not be loaded."),
+    );
+  }
+
+  return (await response.json()) as ModeratorInvitation[];
+}
+
+export async function createModeratorInvitation(
+  payload: {
+    email: string;
+    state: string;
+    district?: string | null;
+    topics: string[];
+    allowed_actions: ModeratorAction[];
+    invitation_reason: string;
+    admin_note?: string | null;
+  },
+  getToken: GetToken,
+) {
+  const response = await croxApiFetch("/api/v1/admin/moderator-invitations", {
+    method: "POST",
+    getToken,
+    body: JSON.stringify(payload),
+  });
+
+  if (!response.ok) {
+    throw new Error(
+      await croxApiErrorMessage(response, "Moderator invitation could not be created."),
+    );
+  }
+
+  return (await response.json()) as ModeratorInvitation;
+}
+
+export async function reviewModeratorInvitation(
+  invitationId: string,
+  payload: {
+    status: Extract<ModeratorInvitationStatus, "approved" | "rejected" | "cancelled">;
+    review_reason: string;
+  },
+  getToken: GetToken,
+) {
+  const response = await croxApiFetch(
+    `/api/v1/admin/moderator-invitations/${invitationId}/review`,
+    {
+      method: "PATCH",
+      getToken,
+      body: JSON.stringify(payload),
+    },
+  );
+
+  if (!response.ok) {
+    throw new Error(
+      await croxApiErrorMessage(response, "Moderator invitation could not be reviewed."),
+    );
+  }
+
+  return (await response.json()) as ModeratorInvitation;
+}
+
 export async function updateAdminUserRole(
   userId: string,
   platformRole: CroxPlatformRole,
@@ -163,6 +282,37 @@ export async function updateAdminUserRestriction(
   if (!response.ok) {
     throw new Error(
       await croxApiErrorMessage(response, "Account restriction could not be updated."),
+    );
+  }
+
+  return (await response.json()) as AdminUser;
+}
+
+export async function updateAdminUserClipUploadAccess(
+  userId: string,
+  payload: {
+    enabled: boolean;
+    reason: string;
+    expires_at?: string | null;
+    scope_type?: "global" | "state" | "district" | "issue";
+    state?: string | null;
+    district?: string | null;
+    issue_id?: string | null;
+  },
+  getToken: GetToken,
+) {
+  const response = await croxApiFetch(
+    `/api/v1/admin/users/${userId}/clip-upload-access`,
+    {
+      method: "PATCH",
+      getToken,
+      body: JSON.stringify(payload),
+    },
+  );
+
+  if (!response.ok) {
+    throw new Error(
+      await croxApiErrorMessage(response, "Clip upload access could not be updated."),
     );
   }
 

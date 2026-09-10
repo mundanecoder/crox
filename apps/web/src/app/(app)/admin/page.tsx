@@ -8,14 +8,20 @@ import { TableBodySkeleton } from "@/components/app/loading-skeletons";
 import { Button } from "@/components/ui/button";
 import { useCurrentCroxUser } from "@/hooks/current-crox-user-provider";
 import {
+  createModeratorInvitation,
   listAdminUserRestrictionHistory,
   listAdminUsers,
+  listModeratorInvitations,
   listRoleCatalog,
+  reviewModeratorInvitation,
+  updateAdminUserClipUploadAccess,
   updateAdminUserRole,
   updateAdminUserRestriction,
   updateRolePermissions,
   type AdminUser,
   type AdminUserRestrictionHistoryItem,
+  type ModeratorAction,
+  type ModeratorInvitation,
   type RoleCatalogItem,
 } from "@/lib/crox-admin";
 import {
@@ -23,6 +29,7 @@ import {
   type CroxAccountStatus,
   type CroxPlatformRole,
 } from "@/lib/crox-permissions";
+import { listPublicIssues, type Issue } from "@/lib/crox-issues";
 import { cn } from "@/lib/utils";
 
 const roleLabels = {
@@ -64,6 +71,18 @@ type RestrictionDraft = {
   internalNote: string;
 };
 
+type ClipGrantScopeType = "global" | "state" | "district" | "issue";
+
+type ClipGrantDraft = {
+  user: AdminUser;
+  scopeType: ClipGrantScopeType;
+  state: string;
+  district: string;
+  issueId: string;
+  expiresAt: string;
+  reason: string;
+};
+
 type RestrictionHistoryState = {
   user: AdminUser;
   items: AdminUserRestrictionHistoryItem[];
@@ -71,11 +90,20 @@ type RestrictionHistoryState = {
   error: string | null;
 };
 
+type ModeratorInviteDraft = {
+  email: string;
+  state: string;
+  district: string;
+  invitationReason: string;
+  adminNote: string;
+};
+
 const permissionLabels: Record<string, string> = {
   "admin:manage_roles": "Manage roles",
   "admin:view_audit": "View audit trail",
   "issue:create": "Create issue",
   "issue:view": "View issues",
+  "issue_request:auto_approve": "Auto-approve issue request",
   "issue_request:create": "Create issue request",
   "issue_request:assign_reviewer": "Assign reviewer",
   "issue_request:review_issue_request": "Review issue request",
@@ -83,6 +111,11 @@ const permissionLabels: Record<string, string> = {
   "issue_request:view_queue": "View request queue",
   "moderation:review_issue_request": "Moderate issue request",
   "moderation:view_queue": "View moderation queue",
+};
+
+const moderatorActionLabels: Record<ModeratorAction, string> = {
+  create_issue_requests: "Create issue requests",
+  review_issue_requests: "Review issue requests",
 };
 
 export default function AdminPage() {
@@ -96,6 +129,21 @@ export default function AdminPage() {
     offset: 0,
   });
   const [roleCatalog, setRoleCatalog] = useState<RoleCatalogItem[]>([]);
+  const [moderatorInvitations, setModeratorInvitations] = useState<
+    ModeratorInvitation[]
+  >([]);
+  const [issueRooms, setIssueRooms] = useState<Issue[]>([]);
+  const [moderatorInviteDraft, setModeratorInviteDraft] =
+    useState<ModeratorInviteDraft>({
+      email: "",
+      state: "Assam",
+      district: "",
+      invitationReason: "",
+      adminNote: "",
+    });
+  const [isCreatingModeratorInvite, setIsCreatingModeratorInvite] = useState(false);
+  const [reviewingModeratorInviteId, setReviewingModeratorInviteId] =
+    useState<string | null>(null);
   const [isLoadingAdminData, setIsLoadingAdminData] = useState(false);
   const [actionUserId, setActionUserId] = useState<string | null>(null);
   const [userSearch, setUserSearch] = useState("");
@@ -107,9 +155,11 @@ export default function AdminPage() {
     useState<CroxPlatformRole | null>(null);
   const [restrictionDraft, setRestrictionDraft] =
     useState<RestrictionDraft | null>(null);
+  const [clipGrantDraft, setClipGrantDraft] = useState<ClipGrantDraft | null>(null);
   const [restrictionHistory, setRestrictionHistory] =
     useState<RestrictionHistoryState | null>(null);
   const [isSavingRestriction, setIsSavingRestriction] = useState(false);
+  const [isSavingClipGrant, setIsSavingClipGrant] = useState(false);
   const [permissionDrafts, setPermissionDrafts] = useState<
     Record<CroxPlatformRole, string[]>
   >({
@@ -131,7 +181,12 @@ export default function AdminPage() {
     setErrorMessage(null);
 
     try {
-      const [nextUserPage, nextRoleCatalog] = await Promise.all([
+      const [
+        nextUserPage,
+        nextRoleCatalog,
+        nextModeratorInvitations,
+        nextIssueRooms,
+      ] = await Promise.all([
         listAdminUsers(getToken, {
           limit: userPage.limit,
           offset: nextOffset,
@@ -141,9 +196,13 @@ export default function AdminPage() {
           search: userSearch,
         }),
         listRoleCatalog(getToken),
+        listModeratorInvitations(getToken),
+        listPublicIssues(),
       ]);
       setUserPage(nextUserPage);
       setRoleCatalog(nextRoleCatalog);
+      setModeratorInvitations(nextModeratorInvitations);
+      setIssueRooms(nextIssueRooms);
       setPermissionDrafts(roleCatalogToDrafts(nextRoleCatalog));
     } catch (error) {
       setErrorMessage(
@@ -287,6 +346,84 @@ export default function AdminPage() {
     }
   }
 
+  async function createModeratorInvite() {
+    const email = moderatorInviteDraft.email.trim();
+    const state = moderatorInviteDraft.state.trim();
+    const reason = moderatorInviteDraft.invitationReason.trim();
+    if (!email || !state || reason.length < 5) {
+      setErrorMessage("Add invite email, assigned state, and invitation reason.");
+      return;
+    }
+
+    setIsCreatingModeratorInvite(true);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      const invitation = await createModeratorInvitation(
+        {
+          email,
+          state,
+          district: moderatorInviteDraft.district.trim() || null,
+          topics: [],
+          allowed_actions: ["create_issue_requests", "review_issue_requests"],
+          invitation_reason: reason,
+          admin_note: moderatorInviteDraft.adminNote.trim() || null,
+        },
+        getToken,
+      );
+      setModeratorInvitations((current) => [invitation, ...current]);
+      setModeratorInviteDraft({
+        email: "",
+        state: "Assam",
+        district: "",
+        invitationReason: "",
+        adminNote: "",
+      });
+      setStatusMessage("Moderator invite created. Copy the invite link and send it manually.");
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error ? error.message : "Moderator invite could not be created.",
+      );
+    } finally {
+      setIsCreatingModeratorInvite(false);
+    }
+  }
+
+  async function reviewModeratorInvite(
+    invitation: ModeratorInvitation,
+    status: "approved" | "rejected" | "cancelled",
+  ) {
+    const reason =
+      status === "approved"
+        ? "Approved for assigned moderator scope."
+        : status === "rejected"
+          ? "Not approved for moderator access."
+          : "Moderator invitation cancelled.";
+    setReviewingModeratorInviteId(invitation.id);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      const updatedInvitation = await reviewModeratorInvitation(
+        invitation.id,
+        { status, review_reason: reason },
+        getToken,
+      );
+      setModeratorInvitations((current) =>
+        current.map((item) =>
+          item.id === updatedInvitation.id ? updatedInvitation : item,
+        ),
+      );
+      setStatusMessage(`Moderator invitation ${status.replace("_", " ")}.`);
+      await loadAdminData(userPage.offset);
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error ? error.message : "Moderator invitation could not be reviewed.",
+      );
+    } finally {
+      setReviewingModeratorInviteId(null);
+    }
+  }
+
   function openRestrictionDialog(
     adminUser: AdminUser,
     accountStatus: CroxAccountStatus,
@@ -363,6 +500,102 @@ export default function AdminPage() {
       );
     } finally {
       setIsSavingRestriction(false);
+      setActionUserId(null);
+    }
+  }
+
+  function openClipGrantDialog(adminUser: AdminUser) {
+    setClipGrantDraft({
+      user: adminUser,
+      scopeType: "state",
+      state: "",
+      district: "",
+      issueId: "",
+      expiresAt: "",
+      reason: "Trusted contributor can upload issue clips.",
+    });
+  }
+
+  async function updateClipUploadAccess(adminUser: AdminUser, enabled: boolean) {
+    setActionUserId(adminUser.id);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      const updatedUser = await updateAdminUserClipUploadAccess(
+        adminUser.id,
+        {
+          enabled,
+          reason: enabled
+            ? "Trusted contributor can upload issue clips."
+            : "Clip upload access revoked by admin.",
+          expires_at: null,
+        },
+        getToken,
+      );
+      setUserPage((current) => ({
+        ...current,
+        items: current.items.map((item) =>
+          item.id === updatedUser.id ? updatedUser : item,
+        ),
+      }));
+      setStatusMessage(
+        `${enabled ? "Granted" : "Revoked"} clip upload access for ${displayUserName(updatedUser)}.`,
+      );
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : "Clip upload access could not be updated.",
+      );
+    } finally {
+      setActionUserId(null);
+    }
+  }
+
+  async function saveClipGrant() {
+    if (!clipGrantDraft) return;
+
+    setIsSavingClipGrant(true);
+    setActionUserId(clipGrantDraft.user.id);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      const updatedUser = await updateAdminUserClipUploadAccess(
+        clipGrantDraft.user.id,
+        {
+          enabled: true,
+          reason: clipGrantDraft.reason,
+          expires_at: clipGrantDraft.expiresAt
+            ? new Date(clipGrantDraft.expiresAt).toISOString()
+            : null,
+          scope_type: clipGrantDraft.scopeType,
+          state:
+            clipGrantDraft.scopeType === "state" ||
+            clipGrantDraft.scopeType === "district"
+              ? clipGrantDraft.state
+              : null,
+          district:
+            clipGrantDraft.scopeType === "district" ? clipGrantDraft.district : null,
+          issue_id: clipGrantDraft.scopeType === "issue" ? clipGrantDraft.issueId : null,
+        },
+        getToken,
+      );
+      setUserPage((current) => ({
+        ...current,
+        items: current.items.map((item) =>
+          item.id === updatedUser.id ? updatedUser : item,
+        ),
+      }));
+      setClipGrantDraft(null);
+      setStatusMessage(`Granted scoped clip upload access for ${displayUserName(updatedUser)}.`);
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : "Clip upload access could not be updated.",
+      );
+    } finally {
+      setIsSavingClipGrant(false);
       setActionUserId(null);
     }
   }
@@ -466,7 +699,7 @@ export default function AdminPage() {
                 <div>
                   <h2 className="text-sm font-bold">Role access</h2>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    Edit the backend policy used by protected routes.
+                    Toggle `issue_request:create` for normal users to open or pause public issue requests.
                   </p>
                 </div>
                 <Button
@@ -490,6 +723,20 @@ export default function AdminPage() {
                 onTogglePermission={togglePermission}
               />
             </section>
+
+            <ModeratorInvitationsSection
+              draft={moderatorInviteDraft}
+              invitations={moderatorInvitations}
+              isCreating={isCreatingModeratorInvite}
+              reviewingInvitationId={reviewingModeratorInviteId}
+              onCreate={() => void createModeratorInvite()}
+              onDraftChange={(patch) =>
+                setModeratorInviteDraft((current) => ({ ...current, ...patch }))
+              }
+              onReview={(invitation, status) =>
+                void reviewModeratorInvite(invitation, status)
+              }
+            />
 
             <section className="overflow-hidden rounded-xl bg-muted/18 ring-1 ring-border/20 dark:ring-white/8">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/25 px-4 py-3 dark:border-white/8">
@@ -602,7 +849,7 @@ export default function AdminPage() {
                       <th className="w-[21%] px-3 py-3">Email</th>
                       <th className="w-[14%] px-3 py-3">Role</th>
                       <th className="w-[12%] px-3 py-3">Account</th>
-                      <th className="w-[12%] px-3 py-3">Onboarding</th>
+                      <th className="w-[12%] px-3 py-3">Access</th>
                       <th className="w-[8%] px-3 py-3">Joined</th>
                       <th className="w-[10%] px-3 py-3 text-right">Actions</th>
                     </tr>
@@ -682,22 +929,48 @@ export default function AdminPage() {
                             </div>
                           </td>
                           <td className="px-3 py-3">
-                            <span
-                              className={cn(
-                                "inline-flex rounded-full px-2 py-1 text-[11px] font-bold",
-                                adminUser.onboarding_completed_at
-                                  ? "bg-brand/10 text-brand"
-                                  : "bg-muted text-muted-foreground",
-                              )}
-                            >
-                              {adminUser.onboarding_completed_at ? "Complete" : "Pending"}
-                            </span>
+                            <div className="flex flex-col items-start gap-1">
+                              <span
+                                className={cn(
+                                  "inline-flex rounded-full px-2 py-1 text-[11px] font-bold",
+                                  adminUser.onboarding_completed_at
+                                    ? "bg-brand/10 text-brand"
+                                    : "bg-muted text-muted-foreground",
+                                )}
+                              >
+                                {adminUser.onboarding_completed_at ? "Onboarded" : "Pending"}
+                              </span>
+                              {hasClipUploadAccess(adminUser) ? (
+                                <span
+                                  className="inline-flex max-w-[180px] rounded-full bg-sky-500/10 px-2 py-1 text-[11px] font-bold text-sky-700 ring-1 ring-sky-500/20 dark:text-sky-300"
+                                  title={clipUploadAccessSummary(adminUser)}
+                                >
+                                  <span className="truncate">
+                                    {clipUploadAccessSummary(adminUser)}
+                                  </span>
+                                </span>
+                              ) : null}
+                            </div>
                           </td>
                           <td className="px-3 py-3 text-xs font-medium text-muted-foreground">
                             {formatDate(adminUser.created_at)}
                           </td>
                           <td className="px-3 py-3 text-right">
                             <div className="flex flex-wrap justify-end gap-1.5">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="secondary"
+                                disabled={isSelf || actionUserId === adminUser.id}
+                                onClick={() =>
+                                  hasClipUploadAccess(adminUser)
+                                    ? void updateClipUploadAccess(adminUser, false)
+                                    : openClipGrantDialog(adminUser)
+                                }
+                                className="h-8 cursor-pointer px-2 text-xs disabled:cursor-not-allowed"
+                              >
+                                {hasClipUploadAccess(adminUser) ? "Revoke clips" : "Allow clips"}
+                              </Button>
                               <Button
                                 type="button"
                                 size="sm"
@@ -848,6 +1121,19 @@ export default function AdminPage() {
               />
             ) : null}
 
+            {clipGrantDraft ? (
+              <ClipGrantDialog
+                draft={clipGrantDraft}
+                issueRooms={issueRooms}
+                isSaving={isSavingClipGrant}
+                onChange={setClipGrantDraft}
+                onClose={() => {
+                  if (!isSavingClipGrant) setClipGrantDraft(null);
+                }}
+                onSubmit={() => void saveClipGrant()}
+              />
+            ) : null}
+
             {restrictionHistory ? (
               <RestrictionHistoryDialog
                 history={restrictionHistory}
@@ -873,6 +1159,417 @@ function RoleCountCard({ role, value }: { role: CroxPlatformRole; value: number 
       </p>
     </div>
   );
+}
+
+function ClipGrantDialog({
+  draft,
+  issueRooms,
+  isSaving,
+  onChange,
+  onClose,
+  onSubmit,
+}: {
+  draft: ClipGrantDraft;
+  issueRooms: Issue[];
+  isSaving: boolean;
+  onChange: (draft: ClipGrantDraft) => void;
+  onClose: () => void;
+  onSubmit: () => void;
+}) {
+  const needsState = draft.scopeType === "state" || draft.scopeType === "district";
+  const needsDistrict = draft.scopeType === "district";
+  const needsIssue = draft.scopeType === "issue";
+  const isInvalid =
+    draft.reason.trim().length < 5 ||
+    (needsState && !draft.state.trim()) ||
+    (needsDistrict && !draft.district.trim()) ||
+    (needsIssue && !draft.issueId.trim());
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-background/78 p-4 backdrop-blur-xl"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Grant clip upload access"
+    >
+      <div className="w-full max-w-xl overflow-hidden rounded-xl bg-background ring-1 ring-border/30 dark:ring-white/10">
+        <div className="flex items-start justify-between gap-4 border-b border-border/25 px-5 py-4 dark:border-white/8">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-[0.18em] text-brand">
+              Clip access
+            </p>
+            <h2 className="mt-1 text-lg font-bold">Grant upload access</h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {displayUserName(draft.user)} · {draft.user.email ?? "No email"}
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={isSaving}
+            onClick={onClose}
+            className="inline-flex size-9 cursor-pointer items-center justify-center rounded-lg text-muted-foreground ring-1 ring-border/25 transition hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+            aria-label="Close clip access dialog"
+          >
+            <Icon icon="material-symbols:close-rounded" className="size-5" />
+          </button>
+        </div>
+
+        <div className="space-y-4 px-5 py-4">
+          <label className="block space-y-2">
+            <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              Scope
+            </span>
+            <select
+              value={draft.scopeType}
+              disabled={isSaving}
+              onChange={(event) =>
+                onChange({
+                  ...draft,
+                  scopeType: event.target.value as ClipGrantScopeType,
+                })
+              }
+              className="h-10 w-full cursor-pointer rounded-lg bg-background px-3 text-sm font-bold outline-none ring-1 ring-border/30 transition focus:ring-brand disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <option value="global">All issue rooms</option>
+              <option value="state">One state</option>
+              <option value="district">One district</option>
+              <option value="issue">One issue room</option>
+            </select>
+          </label>
+
+          {needsState ? (
+            <div className="grid gap-2 sm:grid-cols-2">
+              <label className="block space-y-2">
+                <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                  State
+                </span>
+                <input
+                  value={draft.state}
+                  disabled={isSaving}
+                  onChange={(event) =>
+                    onChange({ ...draft, state: event.target.value })
+                  }
+                  placeholder="Assam"
+                  className="h-10 w-full rounded-lg bg-background px-3 text-sm outline-none ring-1 ring-border/30 transition focus:ring-brand disabled:opacity-60"
+                />
+              </label>
+              {needsDistrict ? (
+                <label className="block space-y-2">
+                  <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                    District
+                  </span>
+                  <input
+                    value={draft.district}
+                    disabled={isSaving}
+                    onChange={(event) =>
+                      onChange({ ...draft, district: event.target.value })
+                    }
+                    placeholder="Barpeta"
+                    className="h-10 w-full rounded-lg bg-background px-3 text-sm outline-none ring-1 ring-border/30 transition focus:ring-brand disabled:opacity-60"
+                  />
+                </label>
+              ) : null}
+            </div>
+          ) : null}
+
+          {needsIssue ? (
+            <label className="block space-y-2">
+              <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                Issue room
+              </span>
+              <select
+                value={draft.issueId}
+                disabled={isSaving}
+                onChange={(event) =>
+                  onChange({ ...draft, issueId: event.target.value })
+                }
+                className="h-10 w-full cursor-pointer rounded-lg bg-background px-3 text-sm font-semibold outline-none ring-1 ring-border/30 transition focus:ring-brand disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <option value="">Select an approved issue room</option>
+                {issueRooms.map((issue) => (
+                  <option key={issue.id} value={issue.id}>
+                    {issue.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+
+          <label className="block space-y-2">
+            <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              Expires
+            </span>
+            <input
+              type="datetime-local"
+              value={draft.expiresAt}
+              disabled={isSaving}
+              onChange={(event) =>
+                onChange({ ...draft, expiresAt: event.target.value })
+              }
+              className="h-10 w-full rounded-lg bg-background px-3 text-sm outline-none ring-1 ring-border/30 transition focus:ring-brand disabled:opacity-60"
+            />
+            <span className="block text-xs text-muted-foreground">
+              Leave empty for no expiry.
+            </span>
+          </label>
+
+          <label className="block space-y-2">
+            <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              Reason
+            </span>
+            <textarea
+              value={draft.reason}
+              disabled={isSaving}
+              onChange={(event) =>
+                onChange({ ...draft, reason: event.target.value })
+              }
+              rows={3}
+              placeholder="Why this user should be allowed to upload clips."
+              className="w-full resize-none rounded-lg bg-background px-3 py-2 text-sm leading-6 outline-none ring-1 ring-border/30 transition placeholder:text-muted-foreground/70 focus:ring-brand disabled:opacity-60"
+            />
+          </label>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border/25 px-5 py-4 dark:border-white/8">
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={isSaving}
+            onClick={onClose}
+            className="cursor-pointer disabled:cursor-not-allowed"
+          >
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            disabled={isSaving || isInvalid}
+            onClick={onSubmit}
+            className="cursor-pointer disabled:cursor-not-allowed"
+          >
+            {isSaving ? (
+              <Icon
+                icon="material-symbols:progress-activity"
+                className="size-4 animate-spin"
+                aria-hidden="true"
+              />
+            ) : null}
+            Grant access
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ModeratorInvitationsSection({
+  draft,
+  invitations,
+  isCreating,
+  reviewingInvitationId,
+  onCreate,
+  onDraftChange,
+  onReview,
+}: {
+  draft: ModeratorInviteDraft;
+  invitations: ModeratorInvitation[];
+  isCreating: boolean;
+  reviewingInvitationId: string | null;
+  onCreate: () => void;
+  onDraftChange: (patch: Partial<ModeratorInviteDraft>) => void;
+  onReview: (
+    invitation: ModeratorInvitation,
+    status: "approved" | "rejected" | "cancelled",
+  ) => void;
+}) {
+  return (
+    <section className="rounded-xl bg-muted/18 ring-1 ring-border/20 dark:ring-white/8">
+      <div className="border-b border-border/25 px-4 py-3 dark:border-white/8">
+        <h2 className="text-sm font-bold">Moderator invites</h2>
+        <p className="mt-1 text-xs text-muted-foreground">
+          Invite trusted people, collect their acceptance form, then approve a state-scoped moderator assignment.
+        </p>
+      </div>
+
+      <div className="grid gap-3 p-4 lg:grid-cols-[18rem_minmax(0,1fr)]">
+        <div className="space-y-3 rounded-lg bg-background/45 p-3 ring-1 ring-border/20 dark:ring-white/8">
+          <label className="block space-y-1.5">
+            <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              Invite email
+            </span>
+            <input
+              value={draft.email}
+              onChange={(event) => onDraftChange({ email: event.target.value })}
+              placeholder="person@example.com"
+              className="h-10 w-full rounded-lg bg-background px-3 text-xs font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+            />
+          </label>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-1">
+            <label className="block space-y-1.5">
+              <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                State
+              </span>
+              <input
+                value={draft.state}
+                onChange={(event) => onDraftChange({ state: event.target.value })}
+                placeholder="Assam"
+                className="h-10 w-full rounded-lg bg-background px-3 text-xs font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+              />
+            </label>
+            <label className="block space-y-1.5">
+              <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                District
+              </span>
+              <input
+                value={draft.district}
+                onChange={(event) => onDraftChange({ district: event.target.value })}
+                placeholder="Optional"
+                className="h-10 w-full rounded-lg bg-background px-3 text-xs font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+              />
+            </label>
+          </div>
+          <label className="block space-y-1.5">
+            <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              Reason
+            </span>
+            <textarea
+              value={draft.invitationReason}
+              onChange={(event) =>
+                onDraftChange({ invitationReason: event.target.value })
+              }
+              rows={3}
+              placeholder="Why this person should moderate this area."
+              className="w-full resize-none rounded-lg bg-background px-3 py-2 text-xs font-semibold leading-5 outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+            />
+          </label>
+          <Button
+            type="button"
+            size="sm"
+            disabled={isCreating}
+            onClick={onCreate}
+            className="w-full bg-brand text-primary-foreground hover:bg-brand/90"
+          >
+            <Icon icon="material-symbols:send-rounded" className="size-4" aria-hidden="true" />
+            {isCreating ? "Creating..." : "Create invite"}
+          </Button>
+        </div>
+
+        <div className="space-y-2">
+          {invitations.length === 0 ? (
+            <div className="rounded-lg bg-background/45 p-4 text-sm text-muted-foreground ring-1 ring-border/20 dark:ring-white/8">
+              No moderator invitations yet.
+            </div>
+          ) : null}
+          {invitations.map((invitation) => {
+            const inviteUrl = moderatorInviteUrl(invitation.token);
+            const canApprove = invitation.status === "accepted_pending_review";
+            const canCancel = invitation.status === "pending";
+            return (
+              <article
+                key={invitation.id}
+                className="rounded-lg bg-background/45 p-3 ring-1 ring-border/20 dark:ring-white/8"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-bold">{invitation.email}</span>
+                      <span className="rounded-full bg-muted/30 px-2 py-0.5 text-[10px] font-black uppercase tracking-[0.12em] text-muted-foreground">
+                        {invitation.status.replaceAll("_", " ")}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {invitation.state}
+                      {invitation.district ? ` / ${invitation.district}` : ""} ·{" "}
+                      {invitation.allowed_actions
+                        .map((action) => moderatorActionLabels[action])
+                        .join(", ")}
+                    </p>
+                    {invitation.acceptance_reason ? (
+                      <p className="mt-2 line-clamp-2 text-xs leading-5 text-muted-foreground">
+                        {invitation.acceptance_reason}
+                      </p>
+                    ) : null}
+                  </div>
+                  <div className="flex flex-wrap justify-end gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => void navigator.clipboard.writeText(inviteUrl)}
+                    >
+                      <Icon icon="material-symbols:content-copy-rounded" className="size-4" aria-hidden="true" />
+                      Copy link
+                    </Button>
+                    {canApprove ? (
+                      <>
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={reviewingInvitationId === invitation.id}
+                          onClick={() => onReview(invitation, "approved")}
+                          className="bg-brand text-primary-foreground hover:bg-brand/90"
+                        >
+                          Approve
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          disabled={reviewingInvitationId === invitation.id}
+                          onClick={() => onReview(invitation, "rejected")}
+                        >
+                          Reject
+                        </Button>
+                      </>
+                    ) : null}
+                    {canCancel ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        disabled={reviewingInvitationId === invitation.id}
+                        onClick={() => onReview(invitation, "cancelled")}
+                      >
+                        Cancel
+                      </Button>
+                    ) : null}
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function moderatorInviteUrl(token: string) {
+  const path = `/moderator-invite/${token}`;
+  if (typeof window === "undefined") return path;
+  return `${window.location.origin}${path}`;
+}
+
+function hasClipUploadAccess(user: Pick<AdminUser, "active_capabilities">) {
+  return user.active_capabilities.includes("issue_video:create");
+}
+
+function clipUploadAccessSummary(user: AdminUser) {
+  const grants = user.active_capability_grants.filter(
+    (grant) => grant.capability === "issue_video:create",
+  );
+  if (grants.length === 0) return "Clip upload";
+
+  const grant = grants[0];
+  const scope =
+    grant.scope_type === "global"
+      ? "all rooms"
+      : grant.scope_type === "state"
+        ? grant.state || "state"
+        : grant.scope_type === "district"
+          ? [grant.state, grant.district].filter(Boolean).join(" / ") || "district"
+          : "issue room";
+  const expiry = grant.expires_at ? ` until ${formatDate(grant.expires_at)}` : "";
+  return `Clips: ${scope}${expiry}`;
 }
 
 function RolePermissionMatrix({
