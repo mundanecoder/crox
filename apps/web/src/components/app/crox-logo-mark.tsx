@@ -4,14 +4,14 @@ export function CroxLogoMark({ className }: { className?: string }) {
   return (
     <span
       className={cn(
-        "flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-brand/12 shadow-md shadow-brand/15 ring-1 ring-brand/20",
+        "flex size-8 shrink-0 items-center justify-center text-brand",
         className,
       )}
       aria-hidden="true"
     >
       <svg
         viewBox="0 0 1000 1000"
-        className="size-[82%] text-brand"
+        className="size-full"
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
       >
