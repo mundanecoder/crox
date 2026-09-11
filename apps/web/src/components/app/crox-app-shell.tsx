@@ -479,8 +479,8 @@ function CroxAccountMenu() {
     user?.fullName ?? user?.firstName ?? "Croxz user",
   );
   const email = croxUser?.show_email_on_profile
-    ? user?.primaryEmailAddress?.emailAddress ?? "Signed in"
-    : "Email hidden";
+    ? user?.primaryEmailAddress?.emailAddress
+    : null;
 
   function openMenu() {
     const trigger = triggerRef.current;
@@ -553,9 +553,11 @@ function CroxAccountMenu() {
               <UserAvatar imageUrl={user?.imageUrl} name={displayName} size="md" />
               <span className="min-w-0">
                 <span className="block truncate text-[13px] font-semibold">{displayName}</span>
-                <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-                  {email}
-                </span>
+                {email ? (
+                  <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                    {email}
+                  </span>
+                ) : null}
               </span>
             </div>
           </div>

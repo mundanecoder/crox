@@ -214,8 +214,8 @@ function CroxNavbarAccountMenu() {
     user?.fullName ?? user?.firstName ?? "Croxz user",
   );
   const email = croxUser?.show_email_on_profile
-    ? user?.primaryEmailAddress?.emailAddress ?? "Signed in"
-    : "Email hidden";
+    ? user?.primaryEmailAddress?.emailAddress
+    : null;
 
   return (
     <div className="relative">
@@ -234,7 +234,9 @@ function CroxNavbarAccountMenu() {
         <div className="absolute right-0 top-12 z-50 w-64 overflow-hidden rounded-2xl bg-popover shadow-2xl ring-1 ring-border/35 dark:ring-white/10">
           <div className="border-b border-border/25 p-3 dark:border-white/8">
             <p className="truncate text-sm font-bold">{displayName}</p>
-            <p className="mt-0.5 truncate text-xs text-muted-foreground">{email}</p>
+            {email ? (
+              <p className="mt-0.5 truncate text-xs text-muted-foreground">{email}</p>
+            ) : null}
           </div>
           <div className="p-1.5">
             <Link
