@@ -3,7 +3,13 @@
 import { useAuth, useUser } from "@clerk/nextjs";
 import { Icon } from "@iconify/react";
 import Link from "next/link";
-import { type Dispatch, FormEvent, type SetStateAction, useState } from "react";
+import {
+  type Dispatch,
+  FormEvent,
+  type SetStateAction,
+  useEffect,
+  useState,
+} from "react";
 
 import {
   IssueAttachmentControls,
@@ -14,7 +20,7 @@ import {
   IssueLocationPicker,
   type IssueCoordinates,
 } from "@/components/app/issue-location-picker";
-import { IssueRequestPreviewCard } from "@/components/app/issue-request-preview-card";
+import { IssueRequestPreviewDialog } from "@/components/app/issue-request-preview-dialog";
 import { UserAvatar } from "@/components/app/user-avatar";
 import { Button } from "@/components/ui/button";
 import { useCurrentCroxUser } from "@/hooks/current-crox-user-provider";
@@ -32,11 +38,19 @@ import {
   issueTopicOptions,
   normalizeCustomIssueTopic,
 } from "@/lib/issue-taxonomy";
+import {
+  issueTypeLabel,
+  issueTypeOptions,
+  type IssueType,
+  type IssueUrgencyLevel,
+  urgencyLabel,
+  urgencyOptions,
+} from "@/lib/issue-brief";
 import { issueHelpOptions, toggleIssueHelpType } from "@/lib/issue-help";
 import { cn } from "@/lib/utils";
 
 export function FeedComposer() {
-  const { getToken } = useAuth();
+  const { getToken, isSignedIn } = useAuth();
   const { user } = useUser();
   const { user: croxUser } = useCurrentCroxUser();
   const restrictionMessage = getRestrictionMessage(croxUser);
@@ -44,6 +58,13 @@ export function FeedComposer() {
   const [selectedTopic, setSelectedTopic] = useState("education");
   const [customTopic, setCustomTopic] = useState("");
   const [selectedScope, setSelectedScope] = useState("District");
+  const [issueType, setIssueType] = useState<IssueType | "">("");
+  const [shortSummary, setShortSummary] = useState("");
+  const [urgencyLevel, setUrgencyLevel] = useState<IssueUrgencyLevel | "">("");
+  const [whyNow, setWhyNow] = useState("");
+  const [publicInterestReason, setPublicInterestReason] = useState("");
+  const [state, setState] = useState(croxUser?.state ?? "");
+  const [district, setDistrict] = useState(croxUser?.district ?? "");
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [location, setLocation] = useState("");
@@ -54,6 +75,7 @@ export function FeedComposer() {
   const [attachments, setAttachments] = useState<SelectedIssueAttachment[]>([]);
   const [isExpanded, setIsExpanded] = useState(false);
   const [isMapOpen, setIsMapOpen] = useState(false);
+  const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -69,23 +91,67 @@ export function FeedComposer() {
     attachment.file.type.startsWith("image/"),
   ).length;
 
+  useEffect(() => {
+    if (!croxUser) return;
+    const frameId = window.requestAnimationFrame(() => {
+      setState((current) => current || croxUser.state || "");
+      setDistrict((current) => current || croxUser.district || "");
+    });
+    return () => window.cancelAnimationFrame(frameId);
+  }, [croxUser]);
+
   async function submitRequest(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setErrorMessage(null);
     setStatusMessage(null);
+
+    if (!isSignedIn) {
+      setErrorMessage("Sign in to request an issue.");
+      return;
+    }
 
     if (isAccountRestricted) {
       setErrorMessage(restrictionMessage);
       return;
     }
 
-    if (title.trim().length < 8) {
-      setErrorMessage("Add a clearer issue title.");
+    if (title.trim().length < 12) {
+      setErrorMessage("Add a clearer issue title with at least 12 characters.");
       return;
     }
 
-    if (description.trim().length < 20) {
-      setErrorMessage("Add a few more facts for moderators.");
+    if (!issueType) {
+      setErrorMessage("Select the issue type.");
+      return;
+    }
+
+    if (shortSummary.trim().length < 30 || shortSummary.trim().length > 220) {
+      setErrorMessage("Add a public summary between 30 and 220 characters.");
+      return;
+    }
+
+    if (description.trim().length < 80) {
+      setErrorMessage("Add a detailed problem statement with at least 80 characters.");
+      return;
+    }
+
+    if (!urgencyLevel) {
+      setErrorMessage("Select the urgency level.");
+      return;
+    }
+
+    if (whyNow.trim().length < 30) {
+      setErrorMessage("Explain why this issue should be opened now.");
+      return;
+    }
+
+    if (publicInterestReason.trim().length < 30) {
+      setErrorMessage("Explain why this is a public-interest issue.");
+      return;
+    }
+
+    if (state.trim().length < 2) {
+      setErrorMessage("Add the state for this issue.");
       return;
     }
 
@@ -110,11 +176,6 @@ export function FeedComposer() {
       return;
     }
 
-    if (imageEvidenceCount < 2) {
-      setErrorMessage("Add at least two issue photos before submitting.");
-      return;
-    }
-
     const attachmentsToUpload = attachments;
     setIsSubmitting(true);
     setSubmissionProgress({ phase: "creating" });
@@ -133,7 +194,14 @@ export function FeedComposer() {
           title: title.trim(),
           description: description.trim(),
           topic: topicValue,
+          issue_type: issueType,
+          short_summary: shortSummary.trim(),
+          urgency_level: urgencyLevel,
+          why_now: whyNow.trim(),
+          public_interest_reason: publicInterestReason.trim(),
           scope: selectedScope,
+          state: state.trim(),
+          district: district.trim() || null,
           location: location.trim(),
           latitude: Number(coordinates.latitude.toFixed(6)),
           longitude: Number(coordinates.longitude.toFixed(6)),
@@ -185,6 +253,13 @@ export function FeedComposer() {
       }
       setTitle("");
       setDescription("");
+      setIssueType("");
+      setShortSummary("");
+      setUrgencyLevel("");
+      setWhyNow("");
+      setPublicInterestReason("");
+      setState(croxUser?.state ?? "");
+      setDistrict(croxUser?.district ?? "");
       setLocation("");
       setCoordinates(null);
       setEvidenceNote("");
@@ -354,13 +429,93 @@ export function FeedComposer() {
           </label>
           <label className="grid gap-1.5">
             <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
-              Facts for review
+              Short public summary
+            </span>
+            <textarea
+              value={shortSummary}
+              onChange={(event) => setShortSummary(event.target.value)}
+              rows={2}
+              placeholder="One public-facing summary that can appear in the feed."
+              className="w-full resize-none rounded-lg bg-background/82 px-3 py-2.5 text-sm leading-5 outline-none ring-1 ring-border/30 transition placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-brand"
+            />
+          </label>
+
+          <label className="grid gap-1.5">
+            <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              Detailed problem statement
             </span>
             <textarea
               value={description}
               onChange={(event) => setDescription(event.target.value)}
+              rows={4}
+              placeholder="What happened, where it is happening, why it matters publicly, and what proof exists?"
+              className="w-full resize-none rounded-lg bg-background/82 px-3 py-2.5 text-sm leading-5 outline-none ring-1 ring-border/30 transition placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-brand"
+            />
+          </label>
+        </div>
+
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          <label className="grid gap-1.5">
+            <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              Issue type
+            </span>
+            <select
+              value={issueType}
+              onChange={(event) => setIssueType(event.target.value as IssueType)}
+              className="h-10 w-full rounded-lg bg-background/82 px-3 text-xs font-semibold outline-none ring-1 ring-border/30 transition focus-visible:ring-2 focus-visible:ring-brand"
+            >
+              <option value="">Select issue type</option>
+              {issueTypeOptions.map((type) => (
+                <option key={type.value} value={type.value}>
+                  {type.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="grid gap-1.5">
+            <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              Urgency
+            </span>
+            <select
+              value={urgencyLevel}
+              onChange={(event) =>
+                setUrgencyLevel(event.target.value as IssueUrgencyLevel)
+              }
+              className="h-10 w-full rounded-lg bg-background/82 px-3 text-xs font-semibold outline-none ring-1 ring-border/30 transition focus-visible:ring-2 focus-visible:ring-brand"
+            >
+              <option value="">Select urgency</option>
+              {urgencyOptions.map((urgency) => (
+                <option key={urgency.value} value={urgency.value}>
+                  {urgency.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <label className="grid gap-1.5">
+            <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              Why now?
+            </span>
+            <textarea
+              value={whyNow}
+              onChange={(event) => setWhyNow(event.target.value)}
               rows={3}
-              placeholder="What happened, who is affected, when it started, and what proof exists?"
+              placeholder="What changed, what deadline exists, or what harm is ongoing?"
+              className="w-full resize-none rounded-lg bg-background/82 px-3 py-2.5 text-sm leading-5 outline-none ring-1 ring-border/30 transition placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-brand"
+            />
+          </label>
+          <label className="grid gap-1.5">
+            <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              Public-interest reason
+            </span>
+            <textarea
+              value={publicInterestReason}
+              onChange={(event) => setPublicInterestReason(event.target.value)}
+              rows={3}
+              placeholder="Why is this bigger than a private complaint?"
               className="w-full resize-none rounded-lg bg-background/82 px-3 py-2.5 text-sm leading-5 outline-none ring-1 ring-border/30 transition placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-brand"
             />
           </label>
@@ -412,6 +567,31 @@ export function FeedComposer() {
             Pin: {coordinates.latitude.toFixed(5)}, {coordinates.longitude.toFixed(5)}
           </p>
         ) : null}
+
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <label className="grid gap-1.5">
+            <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              State
+            </span>
+            <input
+              value={state}
+              onChange={(event) => setState(event.target.value)}
+              placeholder="Assam"
+              className="h-10 w-full rounded-lg bg-background/82 px-3 text-sm font-semibold outline-none ring-1 ring-border/30 transition placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-brand"
+            />
+          </label>
+          <label className="grid gap-1.5">
+            <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              District
+            </span>
+            <input
+              value={district}
+              onChange={(event) => setDistrict(event.target.value)}
+              placeholder="Barpeta"
+              className="h-10 w-full rounded-lg bg-background/82 px-3 text-sm font-semibold outline-none ring-1 ring-border/30 transition placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-brand"
+            />
+          </label>
+        </div>
 
         <div className="mt-4 grid gap-2">
           <div className="flex items-center justify-between gap-2">
@@ -535,10 +715,11 @@ export function FeedComposer() {
         <p
           className={cn(
             "mt-2 text-xs font-semibold",
-            imageEvidenceCount >= 2 ? "text-brand" : "text-muted-foreground",
+            imageEvidenceCount > 0 ? "text-brand" : "text-muted-foreground",
           )}
         >
-          {imageEvidenceCount}/2 required issue photos added.
+          {imageEvidenceCount} issue photo{imageEvidenceCount === 1 ? "" : "s"} added.
+          Evidence can be attached now or added after the issue room exists.
         </p>
 
         <div className="mt-4">
@@ -549,30 +730,27 @@ export function FeedComposer() {
           />
         </div>
 
-        <div className="mt-4 grid gap-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
-              Public preview
-            </span>
-            <span className="text-[11px] font-medium text-muted-foreground">
-              Shown only after moderator approval.
-            </span>
+        <div className="mt-4 rounded-lg bg-muted/20 p-3 ring-1 ring-border/20 dark:ring-white/8">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                Public preview
+              </p>
+              <p className="mt-1 text-[11px] font-medium text-muted-foreground">
+                Shown only after moderator approval.
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="shrink-0"
+              onClick={() => setIsPreviewOpen(true)}
+            >
+              <Icon icon="material-symbols:visibility-rounded" className="size-4" aria-hidden="true" />
+              Preview
+            </Button>
           </div>
-          <IssueRequestPreviewCard
-            attachments={attachments}
-            creatorImageUrl={user?.imageUrl}
-            creatorName={user?.fullName ?? user?.firstName ?? "Croxz user"}
-            description={description}
-            location={location}
-            scope={selectedScope}
-            showCreatorName={showCreatorName}
-            title={title}
-            topicLabel={
-              selectedTopic === "other"
-                ? customTopic.trim() || "Custom category"
-                : selectedTopicOption?.label ?? selectedTopic
-            }
-          />
         </div>
 
         {statusMessage ? (
@@ -606,6 +784,27 @@ export function FeedComposer() {
         </div>
       </form>
       )}
+      <IssueRequestPreviewDialog
+        isOpen={isPreviewOpen}
+        onClose={() => setIsPreviewOpen(false)}
+        preview={{
+          attachments,
+          creatorImageUrl: user?.imageUrl,
+          creatorName: user?.fullName ?? user?.firstName ?? "Croxz user",
+          description,
+          issueTypeLabel: issueTypeLabel(issueType),
+          location,
+          scope: selectedScope,
+          showCreatorName,
+          shortSummary,
+          title,
+          topicLabel:
+            selectedTopic === "other"
+              ? customTopic.trim() || "Custom category"
+              : selectedTopicOption?.label ?? selectedTopic,
+          urgencyLabel: urgencyLabel(urgencyLevel),
+        }}
+      />
     </section>
   );
 }

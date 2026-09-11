@@ -25,7 +25,7 @@ export function ProfileFollowButton({
   initialFollowerCount,
   profileUserId,
 }: ProfileFollowButtonProps) {
-  const { getToken } = useAuth();
+  const { getToken, isSignedIn } = useAuth();
   const { user } = useCurrentCroxUser();
   const [relationship, setRelationship] = useState<ProfileRelationship | null>(null);
   const [hasRequestedContact, setHasRequestedContact] = useState(false);
@@ -40,7 +40,7 @@ export function ProfileFollowButton({
   useEffect(() => {
     let isCancelled = false;
 
-    if (!user || isOwnProfile) return;
+    if (!isSignedIn || !user || isOwnProfile) return;
 
     async function loadRelationship() {
       try {
@@ -60,7 +60,7 @@ export function ProfileFollowButton({
     return () => {
       isCancelled = true;
     };
-  }, [getToken, handle, isOwnProfile, user]);
+  }, [getToken, handle, isOwnProfile, isSignedIn, user]);
 
   const buttonLabel = useMemo(() => {
     if (isSaving) return "Saving";
@@ -68,7 +68,7 @@ export function ProfileFollowButton({
   }, [isSaving, visibleRelationship?.is_following]);
 
   async function toggleFollow() {
-    if (!user || isOwnProfile || isSaving) return;
+    if (!isSignedIn || !user || isOwnProfile || isSaving) return;
     setIsSaving(true);
     setError(null);
 
@@ -89,7 +89,7 @@ export function ProfileFollowButton({
   }
 
   async function requestContact() {
-    if (!user || isOwnProfile || isRequestingContact) return;
+    if (!isSignedIn || !user || isOwnProfile || isRequestingContact) return;
     setIsRequestingContact(true);
     setError(null);
 

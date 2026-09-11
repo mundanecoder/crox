@@ -4,6 +4,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from crox.issue_requests.models import IssueRequestAttachmentType
+from crox.issue_requests.models import IssueRequestType, IssueUrgencyLevel
 from crox.issue_requests.schemas import normalize_help_types
 from crox.issues.models import (
     IssueChallengeStatus,
@@ -500,6 +501,21 @@ class IssueResponse(BaseModel):
     title: str
     description: str
     topic: str
+    issue_type: IssueRequestType | None
+    short_summary: str | None
+    urgency_level: IssueUrgencyLevel | None
+    why_now: str | None
+    public_interest_reason: str | None
+    affected_groups: list[str] | None = None
+    affected_scope: str | None
+    impact_started_at: str | None
+    is_recurring: bool | None = False
+    responsible_parties: list[str] | None = None
+    prior_complaint_reference: str | None
+    official_document_note: str | None
+    desired_outcomes: list[str] | None = None
+    first_public_action: str | None
+    supporting_links: list[str] | None = None
     scope: str
     state: str | None
     district: str | None

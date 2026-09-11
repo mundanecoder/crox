@@ -10,6 +10,7 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import type { IssueType, IssueUrgencyLevel } from "@/lib/issue-brief";
 
 export type IssueStatus = "Evidence gathering" | "Moderator review" | "Action planned" | "Live hearing";
 
@@ -17,6 +18,21 @@ export type IssueRoom = {
   slug: string;
   title: string;
   topic: string;
+  issueType?: IssueType | null;
+  issueTypeLabel?: string;
+  urgencyLevel?: IssueUrgencyLevel | null;
+  whyNow?: string | null;
+  publicInterestReason?: string | null;
+  affectedGroups?: string[];
+  affectedScope?: string | null;
+  impactStartedAt?: string | null;
+  isRecurring?: boolean | null;
+  responsibleParties?: string[];
+  priorComplaintReference?: string | null;
+  officialDocumentNote?: string | null;
+  desiredOutcomes?: string[];
+  firstPublicAction?: string | null;
+  supportingLinks?: string[];
   status: IssueStatus;
   scope: string;
   state?: string;

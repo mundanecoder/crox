@@ -21,6 +21,26 @@ class DuplicateCheckStatus(StrEnum):
     POSSIBLE_DUPLICATE = "possible_duplicate"
 
 
+class IssueRequestType(StrEnum):
+    SERVICE_FAILURE = "service_failure"
+    PUBLIC_SAFETY_RISK = "public_safety_risk"
+    CORRUPTION_OR_FUND_MISUSE = "corruption_or_fund_misuse"
+    ENVIRONMENTAL_HARM = "environmental_harm"
+    RIGHTS_VIOLATION = "rights_violation"
+    INFRASTRUCTURE_DAMAGE = "infrastructure_damage"
+    ADMINISTRATIVE_NEGLECT = "administrative_neglect"
+    EMERGENCY_RESPONSE_FAILURE = "emergency_response_failure"
+    PUBLIC_HEALTH_RISK = "public_health_risk"
+    OTHER = "other"
+
+
+class IssueUrgencyLevel(StrEnum):
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    EMERGENCY = "emergency"
+
+
 class IssueRequestAttachmentType(StrEnum):
     IMAGE = "image"
     VIDEO = "video"
@@ -47,6 +67,27 @@ class IssueRequest(Base):
     title: Mapped[str] = mapped_column(String(160))
     description: Mapped[str] = mapped_column(Text)
     topic: Mapped[str] = mapped_column(String(80), index=True)
+    issue_type: Mapped[IssueRequestType | None] = mapped_column(
+        String(80), nullable=True, index=True
+    )
+    short_summary: Mapped[str | None] = mapped_column(String(220), nullable=True)
+    urgency_level: Mapped[IssueUrgencyLevel | None] = mapped_column(
+        String(40), nullable=True, index=True
+    )
+    why_now: Mapped[str | None] = mapped_column(Text, nullable=True)
+    public_interest_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    affected_groups: Mapped[list[str]] = mapped_column(JSON, default=list)
+    affected_scope: Mapped[str | None] = mapped_column(Text, nullable=True)
+    impact_started_at: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    is_recurring: Mapped[bool] = mapped_column(Boolean, default=False)
+    responsible_parties: Mapped[list[str]] = mapped_column(JSON, default=list)
+    prior_complaint_reference: Mapped[str | None] = mapped_column(
+        String(220), nullable=True
+    )
+    official_document_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    desired_outcomes: Mapped[list[str]] = mapped_column(JSON, default=list)
+    first_public_action: Mapped[str | None] = mapped_column(Text, nullable=True)
+    supporting_links: Mapped[list[str]] = mapped_column(JSON, default=list)
     scope: Mapped[str] = mapped_column(String(40), index=True)
     state: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
     district: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
@@ -86,6 +127,45 @@ class IssueRequest(Base):
     pending_title: Mapped[str | None] = mapped_column(String(160), nullable=True)
     pending_description: Mapped[str | None] = mapped_column(Text, nullable=True)
     pending_topic: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    pending_issue_type: Mapped[IssueRequestType | None] = mapped_column(
+        String(80), nullable=True
+    )
+    pending_short_summary: Mapped[str | None] = mapped_column(
+        String(220), nullable=True
+    )
+    pending_urgency_level: Mapped[IssueUrgencyLevel | None] = mapped_column(
+        String(40), nullable=True
+    )
+    pending_why_now: Mapped[str | None] = mapped_column(Text, nullable=True)
+    pending_public_interest_reason: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
+    pending_affected_groups: Mapped[list[str] | None] = mapped_column(
+        JSON, nullable=True
+    )
+    pending_affected_scope: Mapped[str | None] = mapped_column(Text, nullable=True)
+    pending_impact_started_at: Mapped[str | None] = mapped_column(
+        String(120), nullable=True
+    )
+    pending_is_recurring: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    pending_responsible_parties: Mapped[list[str] | None] = mapped_column(
+        JSON, nullable=True
+    )
+    pending_prior_complaint_reference: Mapped[str | None] = mapped_column(
+        String(220), nullable=True
+    )
+    pending_official_document_note: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
+    pending_desired_outcomes: Mapped[list[str] | None] = mapped_column(
+        JSON, nullable=True
+    )
+    pending_first_public_action: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
+    pending_supporting_links: Mapped[list[str] | None] = mapped_column(
+        JSON, nullable=True
+    )
     pending_scope: Mapped[str | None] = mapped_column(String(40), nullable=True)
     pending_state: Mapped[str | None] = mapped_column(String(80), nullable=True)
     pending_district: Mapped[str | None] = mapped_column(String(80), nullable=True)

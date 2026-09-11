@@ -93,6 +93,11 @@ export function FeedIssueActions({
   }, [discussionCount, getToken, isLoaded, isSignedIn, slug]);
 
   async function toggleSupport() {
+    if (!isSignedIn) {
+      setCommentError("Sign in to support this issue.");
+      return;
+    }
+
     const nextValue = !state.isSupporting;
     setPendingAction("support");
     try {
@@ -115,6 +120,11 @@ export function FeedIssueActions({
   }
 
   async function toggleAffected() {
+    if (!isSignedIn) {
+      setCommentError("Sign in to mark yourself affected.");
+      return;
+    }
+
     const nextValue = !state.isAffected;
     setPendingAction("affected");
     try {
@@ -141,6 +151,11 @@ export function FeedIssueActions({
     setCommentError(null);
     setCommentStatus(null);
 
+    if (!isSignedIn) {
+      setCommentError("Sign in to add a comment.");
+      return;
+    }
+
     if (commentBody.trim().length < 2) {
       setCommentError("Add a comment before submitting.");
       return;
@@ -156,6 +171,11 @@ export function FeedIssueActions({
   }
 
   async function postComment() {
+    if (!isSignedIn) {
+      setCommentError("Sign in to add a comment.");
+      return;
+    }
+
     setIsSubmittingComment(true);
     try {
       await createIssueComment(slug, { body: commentBody.trim() }, getToken);
@@ -176,6 +196,11 @@ export function FeedIssueActions({
   }
 
   async function confirmArticle19AndSubmit() {
+    if (!isSignedIn) {
+      setGateErrorMessage("Sign in to continue.");
+      return;
+    }
+
     setGateErrorMessage(null);
     setIsAcknowledging(true);
     try {

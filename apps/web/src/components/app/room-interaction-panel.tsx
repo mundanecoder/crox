@@ -45,6 +45,11 @@ export function RoomInteractionPanel({ issue }: { issue: Issue }) {
   }, [getToken, isLoaded, isSignedIn, issue.slug]);
 
   async function toggleWatch() {
+    if (!isSignedIn) {
+      setErrorMessage("Sign in to watch this room.");
+      return;
+    }
+
     setPendingAction("watch");
     setErrorMessage(null);
     try {
@@ -68,6 +73,11 @@ export function RoomInteractionPanel({ issue }: { issue: Issue }) {
   }
 
   async function toggleAffected() {
+    if (!isSignedIn) {
+      setErrorMessage("Sign in to mark yourself affected.");
+      return;
+    }
+
     setPendingAction("affected");
     setErrorMessage(null);
     try {

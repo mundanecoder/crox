@@ -33,12 +33,12 @@ export function RightRail() {
 
       <section className="rounded-xl bg-muted/18 p-3 ring-1 ring-border/25 dark:ring-white/8">
         <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-[13px] font-semibold">Trending accountability</h2>
-          <Icon icon="material-symbols:local-fire-department-rounded" className="size-4 shrink-0 text-brand" aria-hidden="true" />
+          <h2 className="text-[13px] font-semibold">Urgent rooms</h2>
+          <Icon icon="material-symbols:emergency-home-rounded" className="size-4 shrink-0 text-brand" aria-hidden="true" />
         </div>
         <div className="space-y-2.5 text-[13px]">
           <div className="rounded-lg bg-background/64 p-2.5 leading-5 text-muted-foreground ring-1 ring-border/20 dark:ring-white/8">
-            Trending issues will appear after real room activity is available.
+            High-urgency public issues will appear here after moderator approval.
           </div>
         </div>
       </section>

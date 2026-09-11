@@ -1,6 +1,6 @@
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import and_, delete, desc, func, literal, or_, select, union_all
+from sqlalchemy import and_, case, delete, desc, func, literal, or_, select, union_all
 from sqlalchemy.orm import Session
 
 from crox.issue_requests.models import IssueRequest
@@ -59,11 +59,18 @@ class IssueRepository:
         return self._db
 
     def list_published(self) -> list[Issue]:
+        urgency_rank = case(
+            (Issue.urgency_level == "emergency", 0),
+            (Issue.urgency_level == "high", 1),
+            (Issue.urgency_level == "medium", 2),
+            (Issue.urgency_level == "low", 3),
+            else_=4,
+        )
         return list(
             self._db.scalars(
                 select(Issue)
                 .where(self._public_issue_filter())
-                .order_by(desc(Issue.created_at))
+                .order_by(urgency_rank, desc(Issue.created_at))
             )
         )
 
@@ -1360,6 +1367,21 @@ class IssueRepository:
             title=issue_request.title,
             description=issue_request.description,
             topic=issue_request.topic,
+            issue_type=issue_request.issue_type,
+            short_summary=issue_request.short_summary,
+            urgency_level=issue_request.urgency_level,
+            why_now=issue_request.why_now,
+            public_interest_reason=issue_request.public_interest_reason,
+            affected_groups=issue_request.affected_groups or [],
+            affected_scope=issue_request.affected_scope,
+            impact_started_at=issue_request.impact_started_at,
+            is_recurring=issue_request.is_recurring,
+            responsible_parties=issue_request.responsible_parties or [],
+            prior_complaint_reference=issue_request.prior_complaint_reference,
+            official_document_note=issue_request.official_document_note,
+            desired_outcomes=issue_request.desired_outcomes or [],
+            first_public_action=issue_request.first_public_action,
+            supporting_links=issue_request.supporting_links or [],
             scope=issue_request.scope,
             state=issue_request.state,
             district=issue_request.district,
@@ -1386,6 +1408,21 @@ class IssueRepository:
         issue.title = issue_request.title
         issue.description = issue_request.description
         issue.topic = issue_request.topic
+        issue.issue_type = issue_request.issue_type
+        issue.short_summary = issue_request.short_summary
+        issue.urgency_level = issue_request.urgency_level
+        issue.why_now = issue_request.why_now
+        issue.public_interest_reason = issue_request.public_interest_reason
+        issue.affected_groups = issue_request.affected_groups or []
+        issue.affected_scope = issue_request.affected_scope
+        issue.impact_started_at = issue_request.impact_started_at
+        issue.is_recurring = issue_request.is_recurring
+        issue.responsible_parties = issue_request.responsible_parties or []
+        issue.prior_complaint_reference = issue_request.prior_complaint_reference
+        issue.official_document_note = issue_request.official_document_note
+        issue.desired_outcomes = issue_request.desired_outcomes or []
+        issue.first_public_action = issue_request.first_public_action
+        issue.supporting_links = issue_request.supporting_links or []
         issue.scope = issue_request.scope
         issue.state = issue_request.state
         issue.district = issue_request.district

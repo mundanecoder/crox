@@ -184,7 +184,7 @@ function toggleValue(values: string[], value: string) {
 
 export function CroxOnboarding() {
   const router = useRouter();
-  const { getToken } = useAuth();
+  const { getToken, isSignedIn } = useAuth();
   const { user } = useUser();
   const { user: croxUser, isLoading: isCroxUserLoading, refresh } = useCurrentCroxUser();
   const [stepIndex, setStepIndex] = useState(0);
@@ -340,6 +340,10 @@ export function CroxOnboarding() {
     setIsSaving(true);
 
     try {
+      if (!isSignedIn) {
+        throw new Error("Sign in again to finish onboarding.");
+      }
+
       const response = await croxApiFetch("/api/v1/users/me/onboarding", {
         method: "PUT",
         getToken,

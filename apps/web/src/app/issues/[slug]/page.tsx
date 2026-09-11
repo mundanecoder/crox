@@ -516,6 +516,29 @@ function CaseFileSummary({
           This room gathers public evidence, affected-citizen signals, discussion,
           clips and help offers around one approved civic issue.
         </p>
+        <div className="mt-4 grid gap-2">
+          <CaseInfoRow label="Why now" value={issue.whyNow} />
+          <CaseInfoRow
+            label="Public interest"
+            value={issue.publicInterestReason}
+          />
+          <CaseInfoRow
+            label="Affected"
+            value={caseListDisplay(issue.affectedGroups, issue.affectedScope)}
+          />
+          <CaseInfoRow
+            label="Responsible"
+            value={caseListDisplay(issue.responsibleParties)}
+          />
+          <CaseInfoRow
+            label="First action"
+            value={issue.firstPublicAction}
+          />
+          <CaseInfoRow
+            label="Sources"
+            value={caseListDisplay(issue.supportingLinks)}
+          />
+        </div>
         <div className="mt-4 flex flex-wrap gap-2">
           {issue.needs.map((need) => (
             <span
@@ -535,6 +558,34 @@ function CaseFileSummary({
       </section>
     </div>
   );
+}
+
+function CaseInfoRow({
+  label,
+  value,
+}: {
+  label: string;
+  value: string | null | undefined;
+}) {
+  if (!value) return null;
+
+  return (
+    <div className="grid gap-1 rounded-lg bg-background/55 p-3 ring-1 ring-border/20 dark:ring-white/8 sm:grid-cols-[8rem_1fr]">
+      <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
+        {label}
+      </p>
+      <p className="break-words text-sm leading-6 text-foreground">{value}</p>
+    </div>
+  );
+}
+
+function caseListDisplay(
+  values: string[] | null | undefined,
+  fallback?: string | null,
+) {
+  const visibleValues = values?.filter(Boolean) ?? [];
+  if (visibleValues.length > 0) return visibleValues.join(", ");
+  return fallback ?? null;
 }
 
 function CaseMetric({

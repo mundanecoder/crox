@@ -47,7 +47,19 @@ class IssueRequestService:
         duplicate_filter_bits = build_issue_bloom_filter(
             IssueDuplicateInput(
                 title=payload.title,
-                description=payload.description,
+                description=" ".join(
+                    [
+                        payload.short_summary or "",
+                        payload.description,
+                        payload.why_now or "",
+                        payload.public_interest_reason or "",
+                        payload.affected_scope or "",
+                        payload.impact_started_at or "",
+                        " ".join(payload.affected_groups),
+                        " ".join(payload.responsible_parties),
+                        " ".join(payload.desired_outcomes),
+                    ]
+                ),
                 topic=payload.topic,
                 scope=payload.scope,
                 location=payload.location,
@@ -72,6 +84,21 @@ class IssueRequestService:
             title=payload.title,
             description=payload.description,
             topic=payload.topic,
+            issue_type=payload.issue_type,
+            short_summary=payload.short_summary,
+            urgency_level=payload.urgency_level,
+            why_now=payload.why_now,
+            public_interest_reason=payload.public_interest_reason,
+            affected_groups=payload.affected_groups,
+            affected_scope=payload.affected_scope,
+            impact_started_at=payload.impact_started_at,
+            is_recurring=payload.is_recurring,
+            responsible_parties=payload.responsible_parties,
+            prior_complaint_reference=payload.prior_complaint_reference,
+            official_document_note=payload.official_document_note,
+            desired_outcomes=payload.desired_outcomes,
+            first_public_action=payload.first_public_action,
+            supporting_links=payload.supporting_links,
             scope=payload.scope,
             state=payload.state,
             district=payload.district,
@@ -168,7 +195,19 @@ class IssueRequestService:
         duplicate_filter_bits = build_issue_bloom_filter(
             IssueDuplicateInput(
                 title=payload.title,
-                description=payload.description,
+                description=" ".join(
+                    [
+                        payload.short_summary or "",
+                        payload.description,
+                        payload.why_now or "",
+                        payload.public_interest_reason or "",
+                        payload.affected_scope or "",
+                        payload.impact_started_at or "",
+                        " ".join(payload.affected_groups),
+                        " ".join(payload.responsible_parties),
+                        " ".join(payload.desired_outcomes),
+                    ]
+                ),
                 topic=payload.topic,
                 scope=payload.scope,
                 location=payload.location,
@@ -691,9 +730,30 @@ class IssueRequestService:
         issue_request.title = payload.title
         issue_request.description = payload.description
         issue_request.topic = payload.topic
+        issue_request.issue_type = payload.issue_type or issue_request.issue_type
+        issue_request.short_summary = payload.short_summary or issue_request.short_summary
+        issue_request.urgency_level = (
+            payload.urgency_level or issue_request.urgency_level
+        )
+        issue_request.why_now = payload.why_now or issue_request.why_now
+        issue_request.public_interest_reason = (
+            payload.public_interest_reason or issue_request.public_interest_reason
+        )
+        issue_request.affected_groups = payload.affected_groups
+        issue_request.affected_scope = payload.affected_scope
+        issue_request.impact_started_at = payload.impact_started_at
+        issue_request.is_recurring = payload.is_recurring
+        issue_request.responsible_parties = payload.responsible_parties
+        issue_request.prior_complaint_reference = payload.prior_complaint_reference
+        issue_request.official_document_note = payload.official_document_note
+        issue_request.desired_outcomes = payload.desired_outcomes
+        issue_request.first_public_action = payload.first_public_action
+        issue_request.supporting_links = payload.supporting_links
         issue_request.scope = payload.scope
-        issue_request.state = payload.state
-        issue_request.district = payload.district
+        issue_request.state = payload.state or issue_request.state
+        issue_request.district = (
+            payload.district if payload.district is not None else issue_request.district
+        )
         issue_request.location = payload.location
         issue_request.latitude = payload.latitude
         issue_request.longitude = payload.longitude
@@ -718,9 +778,32 @@ class IssueRequestService:
         issue_request.pending_title = payload.title
         issue_request.pending_description = payload.description
         issue_request.pending_topic = payload.topic
+        issue_request.pending_issue_type = payload.issue_type or issue_request.issue_type
+        issue_request.pending_short_summary = (
+            payload.short_summary or issue_request.short_summary
+        )
+        issue_request.pending_urgency_level = (
+            payload.urgency_level or issue_request.urgency_level
+        )
+        issue_request.pending_why_now = payload.why_now or issue_request.why_now
+        issue_request.pending_public_interest_reason = (
+            payload.public_interest_reason or issue_request.public_interest_reason
+        )
+        issue_request.pending_affected_groups = payload.affected_groups
+        issue_request.pending_affected_scope = payload.affected_scope
+        issue_request.pending_impact_started_at = payload.impact_started_at
+        issue_request.pending_is_recurring = payload.is_recurring
+        issue_request.pending_responsible_parties = payload.responsible_parties
+        issue_request.pending_prior_complaint_reference = payload.prior_complaint_reference
+        issue_request.pending_official_document_note = payload.official_document_note
+        issue_request.pending_desired_outcomes = payload.desired_outcomes
+        issue_request.pending_first_public_action = payload.first_public_action
+        issue_request.pending_supporting_links = payload.supporting_links
         issue_request.pending_scope = payload.scope
-        issue_request.pending_state = payload.state
-        issue_request.pending_district = payload.district
+        issue_request.pending_state = payload.state or issue_request.state
+        issue_request.pending_district = (
+            payload.district if payload.district is not None else issue_request.district
+        )
         issue_request.pending_location = payload.location
         issue_request.pending_latitude = payload.latitude
         issue_request.pending_longitude = payload.longitude
@@ -741,6 +824,27 @@ class IssueRequestService:
         issue_request.pending_title = issue_request.title
         issue_request.pending_description = issue_request.description
         issue_request.pending_topic = issue_request.topic
+        issue_request.pending_issue_type = issue_request.issue_type
+        issue_request.pending_short_summary = issue_request.short_summary
+        issue_request.pending_urgency_level = issue_request.urgency_level
+        issue_request.pending_why_now = issue_request.why_now
+        issue_request.pending_public_interest_reason = (
+            issue_request.public_interest_reason
+        )
+        issue_request.pending_affected_groups = list(issue_request.affected_groups or [])
+        issue_request.pending_affected_scope = issue_request.affected_scope
+        issue_request.pending_impact_started_at = issue_request.impact_started_at
+        issue_request.pending_is_recurring = issue_request.is_recurring
+        issue_request.pending_responsible_parties = list(
+            issue_request.responsible_parties or []
+        )
+        issue_request.pending_prior_complaint_reference = (
+            issue_request.prior_complaint_reference
+        )
+        issue_request.pending_official_document_note = issue_request.official_document_note
+        issue_request.pending_desired_outcomes = list(issue_request.desired_outcomes or [])
+        issue_request.pending_first_public_action = issue_request.first_public_action
+        issue_request.pending_supporting_links = list(issue_request.supporting_links or [])
         issue_request.pending_scope = issue_request.scope
         issue_request.pending_state = issue_request.state
         issue_request.pending_district = issue_request.district
@@ -766,6 +870,38 @@ class IssueRequestService:
         issue_request.title = issue_request.pending_title
         issue_request.description = issue_request.pending_description or ""
         issue_request.topic = issue_request.pending_topic or issue_request.topic
+        issue_request.issue_type = (
+            issue_request.pending_issue_type or issue_request.issue_type
+        )
+        issue_request.short_summary = (
+            issue_request.pending_short_summary or issue_request.short_summary
+        )
+        issue_request.urgency_level = (
+            issue_request.pending_urgency_level or issue_request.urgency_level
+        )
+        issue_request.why_now = issue_request.pending_why_now or issue_request.why_now
+        issue_request.public_interest_reason = (
+            issue_request.pending_public_interest_reason
+            or issue_request.public_interest_reason
+        )
+        issue_request.affected_groups = issue_request.pending_affected_groups or []
+        issue_request.affected_scope = issue_request.pending_affected_scope
+        issue_request.impact_started_at = issue_request.pending_impact_started_at
+        issue_request.is_recurring = (
+            issue_request.pending_is_recurring
+            if issue_request.pending_is_recurring is not None
+            else issue_request.is_recurring
+        )
+        issue_request.responsible_parties = (
+            issue_request.pending_responsible_parties or []
+        )
+        issue_request.prior_complaint_reference = (
+            issue_request.pending_prior_complaint_reference
+        )
+        issue_request.official_document_note = issue_request.pending_official_document_note
+        issue_request.desired_outcomes = issue_request.pending_desired_outcomes or []
+        issue_request.first_public_action = issue_request.pending_first_public_action
+        issue_request.supporting_links = issue_request.pending_supporting_links or []
         issue_request.scope = issue_request.pending_scope or issue_request.scope
         issue_request.state = issue_request.pending_state
         issue_request.district = issue_request.pending_district
@@ -793,6 +929,21 @@ class IssueRequestService:
         issue_request.pending_title = None
         issue_request.pending_description = None
         issue_request.pending_topic = None
+        issue_request.pending_issue_type = None
+        issue_request.pending_short_summary = None
+        issue_request.pending_urgency_level = None
+        issue_request.pending_why_now = None
+        issue_request.pending_public_interest_reason = None
+        issue_request.pending_affected_groups = None
+        issue_request.pending_affected_scope = None
+        issue_request.pending_impact_started_at = None
+        issue_request.pending_is_recurring = None
+        issue_request.pending_responsible_parties = None
+        issue_request.pending_prior_complaint_reference = None
+        issue_request.pending_official_document_note = None
+        issue_request.pending_desired_outcomes = None
+        issue_request.pending_first_public_action = None
+        issue_request.pending_supporting_links = None
         issue_request.pending_scope = None
         issue_request.pending_state = None
         issue_request.pending_district = None
@@ -812,6 +963,33 @@ class IssueRequestService:
             (issue_request.title, issue_request.pending_title),
             (issue_request.description, issue_request.pending_description),
             (issue_request.topic, issue_request.pending_topic),
+            (issue_request.issue_type, issue_request.pending_issue_type),
+            (issue_request.short_summary, issue_request.pending_short_summary),
+            (issue_request.urgency_level, issue_request.pending_urgency_level),
+            (issue_request.why_now, issue_request.pending_why_now),
+            (
+                issue_request.public_interest_reason,
+                issue_request.pending_public_interest_reason,
+            ),
+            (issue_request.affected_groups, issue_request.pending_affected_groups),
+            (issue_request.affected_scope, issue_request.pending_affected_scope),
+            (issue_request.impact_started_at, issue_request.pending_impact_started_at),
+            (issue_request.is_recurring, issue_request.pending_is_recurring),
+            (
+                issue_request.responsible_parties,
+                issue_request.pending_responsible_parties,
+            ),
+            (
+                issue_request.prior_complaint_reference,
+                issue_request.pending_prior_complaint_reference,
+            ),
+            (
+                issue_request.official_document_note,
+                issue_request.pending_official_document_note,
+            ),
+            (issue_request.desired_outcomes, issue_request.pending_desired_outcomes),
+            (issue_request.first_public_action, issue_request.pending_first_public_action),
+            (issue_request.supporting_links, issue_request.pending_supporting_links),
             (issue_request.scope, issue_request.pending_scope),
             (issue_request.state, issue_request.pending_state),
             (issue_request.district, issue_request.pending_district),

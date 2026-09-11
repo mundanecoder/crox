@@ -9,6 +9,7 @@ from crox.core.database import create_all_for_tests
 from crox.issues.models import Issue, IssueStatus, IssueVideoUpdate, IssueVideoUpdateStatus
 from crox.users.models import User
 from crox.video_updates.processing import (
+    SplitVideoObjectStore,
     VideoProcessingError,
     VideoTranscodeResult,
     VideoUpdateProcessingService,
@@ -158,6 +159,46 @@ class VideoUpdateProcessingTest(unittest.TestCase):
         self.assertEqual(
             self.object_store.objects[video_update.thumbnail_object_key],
             b"thumbnail",
+        )
+
+    def test_processing_uses_private_source_and_public_outputs(self) -> None:
+        public_store = FakeObjectStore()
+        split_store = SplitVideoObjectStore(
+            private_store=self.object_store,
+            public_store=public_store,
+        )
+        video_update = self._add_processing_video_update(
+            title="Drain overflow update",
+            caption="Water level has reduced.",
+        )
+        service = VideoUpdateProcessingService(
+            self.db,
+            object_store=split_store,
+            transcoder=FakeTranscoder(),
+            frame_sampler=FakeFrameSampler(),
+            cdn_base_url="https://cdn.crox.test",
+        )
+
+        processed = service.process_one(video_update_id=video_update.id)
+
+        self.assertTrue(processed)
+        assert video_update.processed_object_key is not None
+        assert video_update.thumbnail_object_key is not None
+        self.assertNotIn(video_update.processed_object_key, self.object_store.objects)
+        self.assertNotIn(video_update.thumbnail_object_key, self.object_store.objects)
+        self.assertEqual(
+            public_store.objects[video_update.processed_object_key],
+            b"processed-video",
+        )
+        self.assertEqual(
+            public_store.objects[video_update.thumbnail_object_key],
+            b"thumbnail",
+        )
+        for index, frame_key in enumerate(video_update.safety_frame_object_keys, start=1):
+            self.assertEqual(public_store.objects[frame_key], f"frame-{index}".encode())
+        self.assertEqual(
+            video_update.cdn_url,
+            f"https://cdn.crox.test/{video_update.processed_object_key}",
         )
 
     def test_processing_unsafe_text_goes_to_review_without_transcoding(self) -> None:

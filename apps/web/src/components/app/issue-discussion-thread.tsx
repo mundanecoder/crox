@@ -110,6 +110,11 @@ function DiscussionComment({
     event.preventDefault();
     setErrorMessage(null);
 
+    if (!isSignedIn) {
+      setErrorMessage("Sign in to reply.");
+      return;
+    }
+
     if (replyBody.trim().length < 2) {
       setErrorMessage("Add a reply before posting.");
       return;
@@ -125,6 +130,11 @@ function DiscussionComment({
   }
 
   async function postReply() {
+    if (!isSignedIn) {
+      setErrorMessage("Sign in to reply.");
+      return;
+    }
+
     setIsSubmitting(true);
     try {
       await createIssueComment(
@@ -146,6 +156,11 @@ function DiscussionComment({
   }
 
   async function confirmArticle19AndSubmit() {
+    if (!isSignedIn) {
+      setGateErrorMessage("Sign in to continue.");
+      return;
+    }
+
     setGateErrorMessage(null);
     setIsAcknowledging(true);
     try {
@@ -165,6 +180,11 @@ function DiscussionComment({
   }
 
   async function deleteOwnComment() {
+    if (!isSignedIn) {
+      setErrorMessage("Sign in to delete your comment.");
+      return;
+    }
+
     if (!window.confirm("Delete this comment?")) return;
 
     setErrorMessage(null);

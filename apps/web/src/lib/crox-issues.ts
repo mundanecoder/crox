@@ -8,6 +8,12 @@ import type {
   IssueRoom,
   IssueStatus,
 } from "@/lib/crox-data";
+import type {
+  AffectedGroup,
+  DesiredOutcome,
+  IssueType,
+  IssueUrgencyLevel,
+} from "@/lib/issue-brief";
 
 type GetToken = () => Promise<string | null>;
 
@@ -24,6 +30,21 @@ export type Issue = {
   title: string;
   description: string;
   topic: string;
+  issue_type: IssueType | null;
+  short_summary: string | null;
+  urgency_level: IssueUrgencyLevel | null;
+  why_now: string | null;
+  public_interest_reason: string | null;
+  affected_groups: AffectedGroup[] | null;
+  affected_scope: string | null;
+  impact_started_at: string | null;
+  is_recurring: boolean | null;
+  responsible_parties: string[] | null;
+  prior_complaint_reference: string | null;
+  official_document_note: string | null;
+  desired_outcomes: DesiredOutcome[] | null;
+  first_public_action: string | null;
+  supporting_links: string[] | null;
   scope: string;
   state: string | null;
   district: string | null;
@@ -872,6 +893,25 @@ export function issueToRoom(issue: Issue): IssueRoom {
     slug: issue.slug,
     title: issue.title,
     topic: toTitleCase(issue.topic),
+    issueType: issue.issue_type,
+    issueTypeLabel: issue.issue_type ? toTitleCase(issue.issue_type.replaceAll("_", " ")) : undefined,
+    urgencyLevel: issue.urgency_level,
+    whyNow: issue.why_now,
+    publicInterestReason: issue.public_interest_reason,
+    affectedGroups: (issue.affected_groups ?? []).map((item) =>
+      toTitleCase(item.replaceAll("_", " ")),
+    ),
+    affectedScope: issue.affected_scope,
+    impactStartedAt: issue.impact_started_at,
+    isRecurring: issue.is_recurring,
+    responsibleParties: issue.responsible_parties ?? [],
+    priorComplaintReference: issue.prior_complaint_reference,
+    officialDocumentNote: issue.official_document_note,
+    desiredOutcomes: (issue.desired_outcomes ?? []).map((item) =>
+      toTitleCase(item.replaceAll("_", " ")),
+    ),
+    firstPublicAction: issue.first_public_action,
+    supportingLinks: issue.supporting_links ?? [],
     status: mapIssueStatus(issue.status),
     scope: issue.scope,
     state: issue.state ?? undefined,
@@ -882,7 +922,7 @@ export function issueToRoom(issue: Issue): IssueRoom {
         ? `${issue.latitude.toFixed(5)}, ${issue.longitude.toFixed(5)}`
         : "Location pending",
     lngLat: [issue.longitude ?? 82.8, issue.latitude ?? 22.8],
-    summary: issue.description,
+    summary: issue.short_summary || issue.description,
     image: issue.primary_image_url ?? undefined,
     createdBy: issue.creator_display_name,
     createdByHandle: issue.creator_handle,
@@ -905,9 +945,19 @@ export function issueToRoom(issue: Issue): IssueRoom {
     affectedCount: issue.affected_count,
     affected: formatCount(issue.affected_count),
     supporters: formatCount(issue.watcher_count),
-    needs: ["Evidence review", "Local verification", "Moderator updates"],
-    accountable: [],
-    progress: ["Issue approved", "Room opened", "Evidence review started"],
+    needs:
+      issue.desired_outcomes && issue.desired_outcomes.length > 0
+        ? issue.desired_outcomes.map((item) => toTitleCase(item.replaceAll("_", " ")))
+        : ["Evidence review", "Local verification", "Moderator updates"],
+    accountable:
+      issue.responsible_parties && issue.responsible_parties.length > 0
+        ? issue.responsible_parties
+        : ["Responsibility under review"],
+    progress: [
+      "Issue approved",
+      "Room opened",
+      issue.first_public_action ?? "Evidence review started",
+    ],
     experts: [],
     evidenceItems: issue.evidence_note
       ? [

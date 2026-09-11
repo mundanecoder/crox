@@ -15,6 +15,7 @@ import { UserAvatar } from "@/components/app/user-avatar";
 import { Button } from "@/components/ui/button";
 import type { IssueRoom } from "@/lib/crox-data";
 import { topicIcons } from "@/lib/crox-data";
+import { urgencyLabel } from "@/lib/issue-brief";
 
 export function IssueCard({ issue, compact = false }: { issue: IssueRoom; compact?: boolean }) {
   const TopicIcon = topicIcons[issue.topic] ?? BadgeCheck;
@@ -56,6 +57,12 @@ export function IssueCard({ issue, compact = false }: { issue: IssueRoom; compac
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-2">
+              {issue.urgencyLevel ? (
+                <span className="hidden items-center gap-1.5 rounded-md bg-destructive/10 px-2 py-1 text-[11px] font-semibold text-destructive sm:inline-flex">
+                  <Icon icon="material-symbols:emergency-home-rounded" className="size-3.5" aria-hidden="true" />
+                  {urgencyLabel(issue.urgencyLevel)}
+                </span>
+              ) : null}
               <span className="hidden items-center gap-1.5 rounded-md bg-brand/8 px-2 py-1 text-[11px] font-semibold text-brand sm:inline-flex">
                 <span className="size-1.5 rounded-full bg-brand" aria-hidden="true" />
                 {issue.status}
@@ -97,6 +104,12 @@ export function IssueCard({ issue, compact = false }: { issue: IssueRoom; compac
             <MapPin className="size-3.5" aria-hidden="true" />
             {issue.scope} · {issue.location}
           </p>
+
+          {issue.issueTypeLabel ? (
+            <p className="mt-2 text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">
+              {issue.issueTypeLabel}
+            </p>
+          ) : null}
 
           <p className="mt-3 text-sm leading-6 text-muted-foreground">{issue.summary}</p>
 

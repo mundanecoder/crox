@@ -1,5 +1,11 @@
 import { croxApiErrorMessage, croxApiFetch, croxApiUrl } from "@/lib/crox-api";
 import type { CroxPlatformRole } from "@/lib/crox-permissions";
+import type {
+  AffectedGroup,
+  DesiredOutcome,
+  IssueType,
+  IssueUrgencyLevel,
+} from "@/lib/issue-brief";
 
 type GetToken = () => Promise<string | null>;
 
@@ -18,6 +24,21 @@ export type IssueRequest = {
   title: string;
   description: string;
   topic: string;
+  issue_type: IssueType | null;
+  short_summary: string | null;
+  urgency_level: IssueUrgencyLevel | null;
+  why_now: string | null;
+  public_interest_reason: string | null;
+  affected_groups: AffectedGroup[] | null;
+  affected_scope: string | null;
+  impact_started_at: string | null;
+  is_recurring: boolean | null;
+  responsible_parties: string[] | null;
+  prior_complaint_reference: string | null;
+  official_document_note: string | null;
+  desired_outcomes: DesiredOutcome[] | null;
+  first_public_action: string | null;
+  supporting_links: string[] | null;
   scope: string;
   state: string | null;
   district: string | null;
@@ -40,6 +61,21 @@ export type IssueRequest = {
   pending_title: string | null;
   pending_description: string | null;
   pending_topic: string | null;
+  pending_issue_type: IssueType | null;
+  pending_short_summary: string | null;
+  pending_urgency_level: IssueUrgencyLevel | null;
+  pending_why_now: string | null;
+  pending_public_interest_reason: string | null;
+  pending_affected_groups: AffectedGroup[] | null;
+  pending_affected_scope: string | null;
+  pending_impact_started_at: string | null;
+  pending_is_recurring: boolean | null;
+  pending_responsible_parties: string[] | null;
+  pending_prior_complaint_reference: string | null;
+  pending_official_document_note: string | null;
+  pending_desired_outcomes: DesiredOutcome[] | null;
+  pending_first_public_action: string | null;
+  pending_supporting_links: string[] | null;
   pending_scope: string | null;
   pending_state: string | null;
   pending_district: string | null;
@@ -132,6 +168,21 @@ export type IssueRequestCreatePayload = {
   title: string;
   description: string;
   topic: string;
+  issue_type?: IssueType | null;
+  short_summary?: string | null;
+  urgency_level?: IssueUrgencyLevel | null;
+  why_now?: string | null;
+  public_interest_reason?: string | null;
+  affected_groups?: AffectedGroup[] | null;
+  affected_scope?: string | null;
+  impact_started_at?: string | null;
+  is_recurring?: boolean | null;
+  responsible_parties?: string[] | null;
+  prior_complaint_reference?: string | null;
+  official_document_note?: string | null;
+  desired_outcomes?: DesiredOutcome[] | null;
+  first_public_action?: string | null;
+  supporting_links?: string[] | null;
   scope: string;
   state?: string | null;
   district?: string | null;

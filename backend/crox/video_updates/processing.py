@@ -145,6 +145,36 @@ class SignedUrlVideoObjectStore:
         )
 
 
+class SplitVideoObjectStore:
+    def __init__(
+        self,
+        *,
+        private_store: VideoObjectStore,
+        public_store: VideoObjectStore,
+    ) -> None:
+        self._private_store = private_store
+        self._public_store = public_store
+
+    def download_to_path(self, *, storage_key: str, destination_path: Path) -> None:
+        self._private_store.download_to_path(
+            storage_key=storage_key,
+            destination_path=destination_path,
+        )
+
+    def upload_from_path(
+        self,
+        *,
+        storage_key: str,
+        source_path: Path,
+        content_type: str,
+    ) -> None:
+        self._public_store.upload_from_path(
+            storage_key=storage_key,
+            source_path=source_path,
+            content_type=content_type,
+        )
+
+
 class FFmpegVideoTranscoder:
     _bitrate_attempts = ("900k", "700k", "500k")
 
