@@ -1245,6 +1245,109 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(body["approved_help_types"], [])
 
+    async def test_issue_request_records_issue_brief_fields(self) -> None:
+        response = await self.client.post(
+            "/api/v1/issue-requests",
+            json={
+                "title": "Waterlogging near Hatigaon market",
+                "description": (
+                    "Residents and shopkeepers report repeated flooding across "
+                    "the market road after rain, blocking access to transport, "
+                    "school routes, and nearby clinics."
+                ),
+                "topic": "water",
+                "issue_type": "public_safety_risk",
+                "short_summary": "Repeated waterlogging blocks a public market road.",
+                "urgency_level": "high",
+                "why_now": "The flooding has returned this week and traffic is being diverted.",
+                "public_interest_reason": (
+                    "The road is a shared public route used by commuters, "
+                    "students, patients, and local businesses."
+                ),
+                "affected_groups": ["residents", "commuters", "students"],
+                "affected_scope": "Daily market traffic, school routes, and nearby clinic access.",
+                "impact_started_at": "After this week's heavy rain",
+                "is_recurring": True,
+                "responsible_parties": [
+                    "Guwahati Municipal Corporation",
+                    "Public Works Department",
+                ],
+                "prior_complaint_reference": "Local ward complaint from August",
+                "official_document_note": "No official document is available yet.",
+                "desired_outcomes": ["inspection", "repair", "public_reply"],
+                "first_public_action": (
+                    "Publish the issue room and ask the responsible departments for a public response."
+                ),
+                "supporting_links": ["https://example.com/waterlogging-report"],
+                "scope": "District",
+                "state": "Assam",
+                "district": "Guwahati",
+                "location": "Hatigaon, Assam",
+                "latitude": 26.1319,
+                "longitude": 91.7862,
+                "evidence_note": "Photos from the market road.",
+                "show_creator_name": False,
+                "requested_help_types": ["local_verification"],
+            },
+            headers={"Authorization": "Bearer bootstrap-admin"},
+        )
+
+        self.assertEqual(response.status_code, 201)
+        body = response.json()
+        self.assertEqual(body["issue_type"], "public_safety_risk")
+        self.assertEqual(
+            body["short_summary"], "Repeated waterlogging blocks a public market road."
+        )
+        self.assertEqual(body["urgency_level"], "high")
+        self.assertEqual(
+            body["why_now"],
+            "The flooding has returned this week and traffic is being diverted.",
+        )
+        self.assertIn("shared public route", body["public_interest_reason"])
+        self.assertEqual(
+            body["affected_groups"], ["residents", "commuters", "students"]
+        )
+        self.assertEqual(body["impact_started_at"], "After this week's heavy rain")
+        self.assertTrue(body["is_recurring"])
+        self.assertEqual(
+            body["responsible_parties"],
+            ["Guwahati Municipal Corporation", "Public Works Department"],
+        )
+        self.assertEqual(
+            body["desired_outcomes"], ["inspection", "repair", "public_reply"]
+        )
+        self.assertEqual(
+            body["supporting_links"], ["https://example.com/waterlogging-report"]
+        )
+
+    async def test_issue_request_rejects_invalid_issue_brief_fields(self) -> None:
+        response = await self.client.post(
+            "/api/v1/issue-requests",
+            json={
+                "title": "Waterlogging near Hatigaon market",
+                "description": (
+                    "Residents and shopkeepers report repeated flooding across "
+                    "the market road after rain, blocking access to transport, "
+                    "school routes, and nearby clinics."
+                ),
+                "topic": "water",
+                "issue_type": "not_a_supported_type",
+                "short_summary": "Too short.",
+                "urgency_level": "very_urgent",
+                "why_now": "Too short.",
+                "public_interest_reason": "Too short.",
+                "scope": "District",
+                "state": "Assam",
+                "location": "Hatigaon, Assam",
+                "latitude": 26.1319,
+                "longitude": 91.7862,
+                "evidence_note": "Photos from the market road.",
+            },
+            headers={"Authorization": "Bearer bootstrap-admin"},
+        )
+
+        self.assertEqual(response.status_code, 422)
+
     async def test_issue_request_approval_requires_two_image_evidence_files(self) -> None:
         session_factory = self.app.state.db_session_factory
         with session_factory() as db:
@@ -2119,6 +2222,26 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 "title": "Nalbari road shoulder collapse",
                 "description": "The road shoulder near Nalbari market has collapsed after rain.",
                 "topic": "roads",
+                "issue_type": "infrastructure_damage",
+                "short_summary": "Road shoulder collapse is creating a safety risk.",
+                "urgency_level": "emergency",
+                "why_now": "The damaged shoulder is active after rain and may worsen quickly.",
+                "public_interest_reason": (
+                    "This affects a public market road used by daily commuters "
+                    "and requires visible civic response."
+                ),
+                "affected_groups": ["commuters", "local_businesses"],
+                "affected_scope": "Market access road used by daily commuters and local shops.",
+                "impact_started_at": "This monsoon",
+                "is_recurring": True,
+                "responsible_parties": ["Public Works Department"],
+                "prior_complaint_reference": "Unknown",
+                "official_document_note": "No official document was attached.",
+                "desired_outcomes": ["inspection", "repair"],
+                "first_public_action": (
+                    "Open the public room and request an inspection response from the department."
+                ),
+                "supporting_links": ["https://example.com/nalbari-road"],
                 "scope": "District",
                 "state": "Assam",
                 "district": "Nalbari",
@@ -2144,6 +2267,21 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(issues), 1)
         self.assertEqual(issues[0]["title"], "Nalbari road shoulder collapse")
         self.assertEqual(issues[0]["source_issue_request_id"], body["id"])
+        self.assertEqual(issues[0]["issue_type"], "infrastructure_damage")
+        self.assertEqual(issues[0]["urgency_level"], "emergency")
+        self.assertEqual(
+            issues[0]["short_summary"],
+            "Road shoulder collapse is creating a safety risk.",
+        )
+        self.assertEqual(issues[0]["affected_groups"], ["commuters", "local_businesses"])
+        self.assertEqual(
+            issues[0]["affected_scope"],
+            "Market access road used by daily commuters and local shops.",
+        )
+        self.assertTrue(issues[0]["is_recurring"])
+        self.assertEqual(issues[0]["responsible_parties"], ["Public Works Department"])
+        self.assertEqual(issues[0]["desired_outcomes"], ["inspection", "repair"])
+        self.assertEqual(issues[0]["supporting_links"], ["https://example.com/nalbari-road"])
 
     async def test_scoped_moderator_possible_duplicate_stays_in_review_queue(self) -> None:
         session_factory = self.app.state.db_session_factory
@@ -6789,9 +6927,31 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                     title="Public water issue",
                     description="Approved issues should be readable without sign-in.",
                     topic="water",
+                    issue_type="service_failure",
+                    short_summary="Approved issue is readable without sign-in.",
+                    urgency_level="low",
+                    why_now="This is part of the public issue room listing.",
+                    public_interest_reason="The issue room is visible for public accountability.",
                     scope="Locality",
                     location="Hatigaon, Assam",
                     evidence_note="Waterlogged public road.",
+                )
+            )
+            db.add(
+                Issue(
+                    creator_user_id=normal_user.id,
+                    slug="public-emergency-issue",
+                    title="Public emergency issue",
+                    description="Emergency issues should appear before lower urgency public rooms.",
+                    topic="safety",
+                    issue_type="public_safety_risk",
+                    short_summary="Emergency room should rank ahead of low urgency.",
+                    urgency_level="emergency",
+                    why_now="Immediate safety risk needs attention before low urgency issues.",
+                    public_interest_reason="The room affects public safety and shared infrastructure.",
+                    scope="Locality",
+                    location="Guwahati, Assam",
+                    evidence_note="Emergency field report.",
                 )
             )
             db.commit()
@@ -6799,7 +6959,8 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         response = await self.client.get("/api/v1/issues")
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()[0]["slug"], "public-water-issue")
+        self.assertEqual(response.json()[0]["slug"], "public-emergency-issue")
+        self.assertEqual(response.json()[0]["urgency_level"], "emergency")
 
     async def test_approved_issue_detail_is_public_by_slug(self) -> None:
         session_factory = self.app.state.db_session_factory

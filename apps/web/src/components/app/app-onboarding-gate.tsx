@@ -1,5 +1,6 @@
 "use client";
 
+import { useAuth } from "@clerk/nextjs";
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
 import type { ReactNode } from "react";
@@ -12,6 +13,7 @@ import { useCurrentCroxUser } from "@/hooks/current-crox-user-provider";
 
 export function AppOnboardingGate({ children }: { children: ReactNode }) {
   const router = useRouter();
+  const { isLoaded: isAuthLoaded, isSignedIn } = useAuth();
   const { user, isLoading, error, refresh } = useCurrentCroxUser();
   const mustCompleteOnboarding =
     Boolean(user) && !user?.onboarding_completed_at;
@@ -22,7 +24,7 @@ export function AppOnboardingGate({ children }: { children: ReactNode }) {
     }
   }, [mustCompleteOnboarding, router]);
 
-  if (isLoading || mustCompleteOnboarding) {
+  if (!isAuthLoaded || !isSignedIn || isLoading || mustCompleteOnboarding) {
     return <AccountGateSkeleton />;
   }
 

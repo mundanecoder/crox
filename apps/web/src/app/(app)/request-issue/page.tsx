@@ -23,7 +23,7 @@ import {
   IssueLocationPicker,
   type IssueCoordinates,
 } from "@/components/app/issue-location-picker";
-import { IssueRequestPreviewCard } from "@/components/app/issue-request-preview-card";
+import { IssueRequestPreviewDialog } from "@/components/app/issue-request-preview-dialog";
 import { Button } from "@/components/ui/button";
 import { useCurrentCroxUser } from "@/hooks/current-crox-user-provider";
 import {
@@ -38,6 +38,19 @@ import {
   issueTopicOptions,
   normalizeCustomIssueTopic,
 } from "@/lib/issue-taxonomy";
+import {
+  affectedGroupOptions,
+  desiredOutcomeOptions,
+  issueTypeLabel,
+  issueTypeOptions,
+  type AffectedGroup,
+  type DesiredOutcome,
+  type IssueType,
+  type IssueUrgencyLevel,
+  toggleCaseListValue,
+  urgencyLabel,
+  urgencyOptions,
+} from "@/lib/issue-brief";
 import { issueHelpOptions, toggleIssueHelpType } from "@/lib/issue-help";
 import { can } from "@/lib/crox-permissions";
 import { cn } from "@/lib/utils";
@@ -54,6 +67,21 @@ export default function RequestIssuePage() {
   const [selectedTopic, setSelectedTopic] = useState(getInitialTopic);
   const [customTopic, setCustomTopic] = useState(getInitialCustomTopic);
   const [selectedScope, setSelectedScope] = useState("District");
+  const [issueType, setIssueType] = useState<IssueType | "">("");
+  const [shortSummary, setShortSummary] = useState("");
+  const [urgencyLevel, setUrgencyLevel] = useState<IssueUrgencyLevel | "">("");
+  const [whyNow, setWhyNow] = useState("");
+  const [publicInterestReason, setPublicInterestReason] = useState("");
+  const [affectedGroups, setAffectedGroups] = useState<AffectedGroup[]>([]);
+  const [affectedScope, setAffectedScope] = useState("");
+  const [impactStartedAt, setImpactStartedAt] = useState("");
+  const [isRecurring, setIsRecurring] = useState(false);
+  const [responsibleParties, setResponsibleParties] = useState("");
+  const [priorComplaintReference, setPriorComplaintReference] = useState("");
+  const [officialDocumentNote, setOfficialDocumentNote] = useState("");
+  const [desiredOutcomes, setDesiredOutcomes] = useState<DesiredOutcome[]>([]);
+  const [firstPublicAction, setFirstPublicAction] = useState("");
+  const [supportingLinks, setSupportingLinks] = useState("");
   const [state, setState] = useState(croxUser?.state ?? "");
   const [district, setDistrict] = useState(croxUser?.district ?? "");
   const [title, setTitle] = useState("");
@@ -66,6 +94,7 @@ export default function RequestIssuePage() {
   const [attachments, setAttachments] = useState<SelectedIssueAttachment[]>([]);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submissionProgress, setSubmissionProgress] =
     useState<IssueSubmissionProgress | null>(null);
@@ -105,8 +134,11 @@ export default function RequestIssuePage() {
 
   useEffect(() => {
     if (!croxUser) return;
-    setState((current) => current || croxUser.state || "");
-    setDistrict((current) => current || croxUser.district || "");
+    const frameId = window.requestAnimationFrame(() => {
+      setState((current) => current || croxUser.state || "");
+      setDistrict((current) => current || croxUser.district || "");
+    });
+    return () => window.cancelAnimationFrame(frameId);
   }, [croxUser]);
 
   async function refreshMine() {
@@ -154,33 +186,78 @@ export default function RequestIssuePage() {
       return;
     }
 
-    if (title.trim().length < 8) {
-      setErrorMessage("Add a clearer issue title.");
+    if (title.trim().length < 12) {
+      setErrorMessage("Add a clearer issue title with at least 12 characters.");
       return;
     }
 
-    if (description.trim().length < 20) {
-      setErrorMessage("Add a few more facts for moderators.");
+    if (!issueType) {
+      setErrorMessage("Select the issue type.");
+      return;
+    }
+
+    if (shortSummary.trim().length < 30 || shortSummary.trim().length > 220) {
+      setErrorMessage("Add a public summary between 30 and 220 characters.");
+      return;
+    }
+
+    if (description.trim().length < 80) {
+      setErrorMessage("Add a detailed problem statement with at least 80 characters.");
+      return;
+    }
+
+    if (!urgencyLevel) {
+      setErrorMessage("Select the urgency level.");
+      return;
+    }
+
+    if (whyNow.trim().length < 30) {
+      setErrorMessage("Explain why this issue should be opened now.");
+      return;
+    }
+
+    if (publicInterestReason.trim().length < 30) {
+      setErrorMessage("Explain why this is a public-interest issue.");
+      return;
+    }
+
+    if (affectedGroups.length === 0) {
+      setErrorMessage("Select who is affected.");
+      return;
+    }
+
+    if (affectedScope.trim().length < 10) {
+      setErrorMessage("Add the affected count, area, or public scope.");
+      return;
+    }
+
+    if (responsibleParties.trim().length < 2) {
+      setErrorMessage("Add who should respond, or write unknown.");
+      return;
+    }
+
+    if (desiredOutcomes.length === 0) {
+      setErrorMessage("Select at least one desired outcome.");
+      return;
+    }
+
+    if (firstPublicAction.trim().length < 20) {
+      setErrorMessage("Add the first public action Croxz should support.");
+      return;
+    }
+
+    if (state.trim().length < 2) {
+      setErrorMessage("Add the state for this issue.");
       return;
     }
 
     if (location.trim().length < 2) {
-      setErrorMessage("Add the place name.");
+      setErrorMessage("Add the primary place name.");
       return;
     }
 
     if (!coordinates) {
       setErrorMessage("Choose the issue location on the map.");
-      return;
-    }
-
-    if (state.trim().length < 2) {
-      setErrorMessage("Add the state for this issue.");
-      return;
-    }
-
-    if (state.trim().length < 2) {
-      setErrorMessage("Add the state for this issue.");
       return;
     }
 
@@ -191,12 +268,6 @@ export default function RequestIssuePage() {
 
     if (selectedTopic === "other" && topicValue.length < 2) {
       setErrorMessage("Name the category for this issue.");
-      return;
-    }
-
-    if (imageEvidenceCount < 2) {
-      setErrorMessage("Add at least two issue photos before submitting.");
-      evidenceSectionRef.current?.scrollIntoView({ block: "center" });
       return;
     }
 
@@ -218,6 +289,21 @@ export default function RequestIssuePage() {
           title: title.trim(),
           description: description.trim(),
           topic: topicValue,
+          issue_type: issueType,
+          short_summary: shortSummary.trim(),
+          urgency_level: urgencyLevel,
+          why_now: whyNow.trim(),
+          public_interest_reason: publicInterestReason.trim(),
+          affected_groups: affectedGroups,
+          affected_scope: affectedScope.trim(),
+          impact_started_at: impactStartedAt.trim() || null,
+          is_recurring: isRecurring,
+          responsible_parties: splitTextareaList(responsibleParties),
+          prior_complaint_reference: priorComplaintReference.trim() || null,
+          official_document_note: officialDocumentNote.trim() || null,
+          desired_outcomes: desiredOutcomes,
+          first_public_action: firstPublicAction.trim(),
+          supporting_links: splitTextareaList(supportingLinks),
           scope: selectedScope,
           state: state.trim(),
           district: district.trim() || null,
@@ -272,6 +358,21 @@ export default function RequestIssuePage() {
       }
       setTitle("");
       setDescription("");
+      setIssueType("");
+      setShortSummary("");
+      setUrgencyLevel("");
+      setWhyNow("");
+      setPublicInterestReason("");
+      setAffectedGroups([]);
+      setAffectedScope("");
+      setImpactStartedAt("");
+      setIsRecurring(false);
+      setResponsibleParties("");
+      setPriorComplaintReference("");
+      setOfficialDocumentNote("");
+      setDesiredOutcomes([]);
+      setFirstPublicAction("");
+      setSupportingLinks("");
       setState(croxUser?.state ?? "");
       setDistrict(croxUser?.district ?? "");
       setLocation("");
@@ -334,10 +435,27 @@ export default function RequestIssuePage() {
       {canCreateIssueRequest ? (
       <form className="space-y-5 px-4 py-5" onSubmit={submitRequest}>
         <section className="rounded-xl bg-muted/20 p-4 ring-1 ring-border/20 dark:ring-white/8">
-          <h2 className="text-sm font-bold">What should moderators review?</h2>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p className="text-[11px] font-black uppercase tracking-[0.16em] text-brand">
+                Issue brief
+              </p>
+              <h2 className="mt-1 text-sm font-bold">
+                What is happening, where, why it matters, and why now?
+              </h2>
+            </div>
+            <span className="rounded-full bg-background/70 px-2.5 py-1 text-[11px] font-bold text-muted-foreground ring-1 ring-border/20 dark:ring-white/8">
+              Section 1 of 7
+            </span>
+          </div>
           <div className="mt-4 space-y-4">
             <label className="block space-y-2">
-              <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">Issue title</span>
+              <span className="flex items-center justify-between gap-3 text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                Issue title
+                <span className="text-[10px] normal-case tracking-normal text-muted-foreground">
+                  Min 12 characters
+                </span>
+              </span>
               <input
                 ref={titleInputRef}
                 value={title}
@@ -346,47 +464,55 @@ export default function RequestIssuePage() {
                 className="h-12 w-full rounded-lg bg-background px-4 text-sm font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
               />
             </label>
-            <label className="block space-y-2">
-              <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">Facts for review</span>
-              <textarea
-                value={description}
-                onChange={(event) => setDescription(event.target.value)}
-                rows={5}
-                placeholder="Explain who is affected, where it is happening, when it started, what proof exists, and why it needs public review."
-                className="w-full resize-none rounded-lg bg-background px-4 py-3 text-sm leading-6 outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
-              />
-            </label>
-          </div>
-        </section>
 
-        <section className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-          <Panel title="Topic">
-            <label className="block space-y-1.5">
-              <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
-                Select issue topic
-              </span>
-              <select
-                value={selectedTopic}
-                onChange={(event) => setSelectedTopic(event.target.value)}
-                className="h-10 w-full rounded-lg bg-background px-3 text-xs font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
-              >
-                {issueTopicOptions.map((type) => (
-                  <option key={type.value} value={type.value}>
-                    {type.label}
-                  </option>
-                ))}
-              </select>
-              <span className="block text-[11px] leading-4 text-muted-foreground">
-                {selectedTopicOption?.hint}
-              </span>
-            </label>
-          </Panel>
-
-          {selectedTopic === "other" ? (
-            <Panel title="Custom category">
+            <div className="grid gap-3 md:grid-cols-2">
               <label className="block space-y-1.5">
                 <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
-                  Category name
+                  Topic / category
+                </span>
+                <select
+                  value={selectedTopic}
+                  onChange={(event) => setSelectedTopic(event.target.value)}
+                  className="h-10 w-full rounded-lg bg-background px-3 text-xs font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+                >
+                  {issueTopicOptions.map((type) => (
+                    <option key={type.value} value={type.value}>
+                      {type.label}
+                    </option>
+                  ))}
+                </select>
+                <span className="block text-[11px] leading-4 text-muted-foreground">
+                  {selectedTopicOption?.hint}
+                </span>
+              </label>
+
+              <label className="block space-y-1.5">
+                <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                  Issue type
+                </span>
+                <select
+                  value={issueType}
+                  onChange={(event) => setIssueType(event.target.value as IssueType)}
+                  className="h-10 w-full rounded-lg bg-background px-3 text-xs font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+                >
+                  <option value="">Select issue type</option>
+                  {issueTypeOptions.map((type) => (
+                    <option key={type.value} value={type.value}>
+                      {type.label}
+                    </option>
+                  ))}
+                </select>
+                <span className="block text-[11px] leading-4 text-muted-foreground">
+                  {issueTypeOptions.find((option) => option.value === issueType)?.hint ??
+                    "Choose the public-interest frame for review."}
+                </span>
+              </label>
+            </div>
+
+            {selectedTopic === "other" ? (
+              <label className="block space-y-1.5">
+                <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                  Custom category
                 </span>
                 <input
                   value={customTopic}
@@ -395,31 +521,291 @@ export default function RequestIssuePage() {
                   className="h-10 w-full rounded-lg bg-background px-3 text-xs font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
                 />
               </label>
-            </Panel>
-          ) : null}
+            ) : null}
 
-          <Panel title="Scope">
-            <label className="block space-y-1.5">
-              <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
-                Select public reach
+            <label className="block space-y-2">
+              <span className="flex items-center justify-between gap-3 text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                Short public summary
+                <span className="text-[10px] normal-case tracking-normal text-muted-foreground">
+                  {shortSummary.trim().length}/220
+                </span>
               </span>
-              <select
-                value={selectedScope}
-                onChange={(event) => setSelectedScope(event.target.value)}
-                className="h-10 w-full rounded-lg bg-background px-3 text-xs font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
-              >
-                {issueScopeOptions.map((scope) => (
-                  <option key={scope.label} value={scope.label}>
-                    {scope.label}
-                  </option>
-                ))}
-              </select>
-              <span className="block text-[11px] leading-4 text-muted-foreground">
-                {selectedScopeOption?.hint}
-              </span>
+              <textarea
+                value={shortSummary}
+                onChange={(event) => setShortSummary(event.target.value)}
+                rows={3}
+                placeholder="One public-facing summary that can appear in the feed."
+                className="w-full resize-none rounded-lg bg-background px-4 py-3 text-sm leading-6 outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+              />
             </label>
-          </Panel>
+
+            <label className="block space-y-2">
+              <span className="flex items-center justify-between gap-3 text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                Detailed problem statement
+                <span className="text-[10px] normal-case tracking-normal text-muted-foreground">
+                  Min 80 characters
+                </span>
+              </span>
+              <textarea
+                value={description}
+                onChange={(event) => setDescription(event.target.value)}
+                rows={5}
+                placeholder="Explain the problem clearly enough for moderators, journalists, lawyers, or local volunteers to understand the public issue."
+                className="w-full resize-none rounded-lg bg-background px-4 py-3 text-sm leading-6 outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+              />
+            </label>
+
+            <div className="grid gap-3 md:grid-cols-2">
+              <label className="block space-y-1.5">
+                <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                  Urgency level
+                </span>
+                <select
+                  value={urgencyLevel}
+                  onChange={(event) =>
+                    setUrgencyLevel(event.target.value as IssueUrgencyLevel)
+                  }
+                  className="h-10 w-full rounded-lg bg-background px-3 text-xs font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+                >
+                  <option value="">Select urgency</option>
+                  {urgencyOptions.map((urgency) => (
+                    <option key={urgency.value} value={urgency.value}>
+                      {urgency.label}
+                    </option>
+                  ))}
+                </select>
+                <span className="block text-[11px] leading-4 text-muted-foreground">
+                  {urgencyOptions.find((option) => option.value === urgencyLevel)
+                    ?.hint ?? "Choose how quickly this needs attention."}
+                </span>
+              </label>
+
+              <label className="block space-y-1.5">
+                <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                  Public reach
+                </span>
+                <select
+                  value={selectedScope}
+                  onChange={(event) => setSelectedScope(event.target.value)}
+                  className="h-10 w-full rounded-lg bg-background px-3 text-xs font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+                >
+                  {issueScopeOptions.map((scope) => (
+                    <option key={scope.label} value={scope.label}>
+                      {scope.label}
+                    </option>
+                  ))}
+                </select>
+                <span className="block text-[11px] leading-4 text-muted-foreground">
+                  {selectedScopeOption?.hint}
+                </span>
+              </label>
+            </div>
+
+            <div className="grid gap-3 md:grid-cols-2">
+              <label className="block space-y-2">
+                <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                  Why now?
+                </span>
+                <textarea
+                  value={whyNow}
+                  onChange={(event) => setWhyNow(event.target.value)}
+                  rows={4}
+                  placeholder="Explain what changed, what deadline exists, or what harm is ongoing."
+                  className="w-full resize-none rounded-lg bg-background px-4 py-3 text-sm leading-6 outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+                />
+              </label>
+              <label className="block space-y-2">
+                <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                  Public-interest reason
+                </span>
+                <textarea
+                  value={publicInterestReason}
+                  onChange={(event) => setPublicInterestReason(event.target.value)}
+                  rows={4}
+                  placeholder="Explain why this is bigger than a private complaint."
+                  className="w-full resize-none rounded-lg bg-background px-4 py-3 text-sm leading-6 outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+                />
+              </label>
+            </div>
+          </div>
         </section>
+
+        <Panel title="Impact">
+          <div className="space-y-4">
+            <div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm font-semibold text-muted-foreground">
+                  Who is affected?
+                </p>
+                <span className="text-[11px] font-medium text-muted-foreground">
+                  Required
+                </span>
+              </div>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {affectedGroupOptions.map((option) => {
+                  const isSelected = affectedGroups.includes(option.value);
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      onClick={() =>
+                        setAffectedGroups((current) =>
+                          toggleCaseListValue(current, option.value),
+                        )
+                      }
+                      className={cn(
+                        "rounded-lg px-3 py-2 text-xs font-bold ring-1 transition",
+                        isSelected
+                          ? "bg-brand text-primary-foreground ring-brand"
+                          : "bg-background text-muted-foreground ring-border/25 hover:text-foreground",
+                      )}
+                    >
+                      {option.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="grid gap-3 md:grid-cols-2">
+              <label className="block space-y-2">
+                <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                  Count, area, or scope affected
+                </span>
+                <textarea
+                  value={affectedScope}
+                  onChange={(event) => setAffectedScope(event.target.value)}
+                  rows={3}
+                  placeholder="Example: Around 300 families, one market road, and two school routes are affected."
+                  className="w-full resize-none rounded-lg bg-background px-4 py-3 text-sm leading-6 outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+                />
+              </label>
+              <div className="space-y-3">
+                <label className="block space-y-2">
+                  <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                    Since when?
+                  </span>
+                  <input
+                    value={impactStartedAt}
+                    onChange={(event) => setImpactStartedAt(event.target.value)}
+                    placeholder="Example: Since June 2026 / after last monsoon"
+                    className="h-11 w-full rounded-lg bg-background px-3 text-sm font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+                  />
+                </label>
+                <label className="flex items-center justify-between gap-3 rounded-lg bg-background px-3 py-3 ring-1 ring-border/25">
+                  <span>
+                    <span className="block text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                      Recurring issue
+                    </span>
+                    <span className="mt-1 block text-xs text-muted-foreground">
+                      Mark this if the problem keeps returning.
+                    </span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={isRecurring}
+                    onChange={(event) => setIsRecurring(event.target.checked)}
+                    className="size-4 accent-brand"
+                  />
+                </label>
+              </div>
+            </div>
+          </div>
+        </Panel>
+
+        <Panel title="Accountability">
+          <div className="grid gap-4 md:grid-cols-2">
+            <label className="block space-y-2">
+              <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                Who should respond?
+              </span>
+              <textarea
+                value={responsibleParties}
+                onChange={(event) => setResponsibleParties(event.target.value)}
+                rows={4}
+                placeholder="Add departments, contractors, authorities, or write unknown. One per line."
+                className="w-full resize-none rounded-lg bg-background px-4 py-3 text-sm leading-6 outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+              />
+            </label>
+            <div className="space-y-3">
+              <label className="block space-y-2">
+                <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                  Previous complaint / reference
+                </span>
+                <input
+                  value={priorComplaintReference}
+                  onChange={(event) => setPriorComplaintReference(event.target.value)}
+                  placeholder="Complaint number, RTI number, petition reference, or none"
+                  className="h-11 w-full rounded-lg bg-background px-3 text-sm font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+                />
+              </label>
+              <label className="block space-y-2">
+                <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                  Official document note
+                </span>
+                <textarea
+                  value={officialDocumentNote}
+                  onChange={(event) => setOfficialDocumentNote(event.target.value)}
+                  rows={3}
+                  placeholder="Mention notices, tenders, orders, budgets, court papers, or official replies."
+                  className="w-full resize-none rounded-lg bg-background px-4 py-3 text-sm leading-6 outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+                />
+              </label>
+            </div>
+          </div>
+        </Panel>
+
+        <Panel title="Action needed">
+          <div className="space-y-4">
+            <div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm font-semibold text-muted-foreground">
+                  What outcome should happen?
+                </p>
+                <span className="text-[11px] font-medium text-muted-foreground">
+                  Required
+                </span>
+              </div>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {desiredOutcomeOptions.map((option) => {
+                  const isSelected = desiredOutcomes.includes(option.value);
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      onClick={() =>
+                        setDesiredOutcomes((current) =>
+                          toggleCaseListValue(current, option.value),
+                        )
+                      }
+                      className={cn(
+                        "rounded-lg px-3 py-2 text-xs font-bold ring-1 transition",
+                        isSelected
+                          ? "bg-brand text-primary-foreground ring-brand"
+                          : "bg-background text-muted-foreground ring-border/25 hover:text-foreground",
+                      )}
+                    >
+                      {option.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <label className="block space-y-2">
+              <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                First public action
+              </span>
+              <textarea
+                value={firstPublicAction}
+                onChange={(event) => setFirstPublicAction(event.target.value)}
+                rows={3}
+                placeholder="Example: Ask the district authority for a written public response and inspection date."
+                className="w-full resize-none rounded-lg bg-background px-4 py-3 text-sm leading-6 outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+              />
+            </label>
+          </div>
+        </Panel>
 
         <Panel title="Help needed">
           <div className="grid gap-3">
@@ -536,16 +922,31 @@ export default function RequestIssuePage() {
             <p
               className={cn(
                 "mt-3 rounded-lg px-3 py-2 text-xs font-semibold",
-                imageEvidenceCount >= 2
+                imageEvidenceCount > 0
                   ? "bg-brand/10 text-brand"
                   : "bg-background text-muted-foreground ring-1 ring-border/20",
               )}
             >
-              {imageEvidenceCount}/2 required issue photos added. Other evidence files
-              are optional.
+              {imageEvidenceCount} issue photo{imageEvidenceCount === 1 ? "" : "s"} added.
+              Evidence can be attached now or added after the issue room exists.
             </p>
           </Panel>
         </section>
+
+        <Panel title="Supporting documents">
+          <label className="block space-y-2">
+            <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              Source links
+            </span>
+            <textarea
+              value={supportingLinks}
+              onChange={(event) => setSupportingLinks(event.target.value)}
+              rows={4}
+              placeholder="Add news links, public documents, official pages, or social posts. One link per line."
+              className="w-full resize-none rounded-lg bg-background px-4 py-3 text-sm leading-6 outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+            />
+          </label>
+        </Panel>
 
         <section className="rounded-xl bg-muted/20 p-4 ring-1 ring-border/20 dark:ring-white/8">
           <IssueBylineChoice
@@ -555,31 +956,63 @@ export default function RequestIssuePage() {
           />
         </section>
 
-        <Panel title="Public preview">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <p className="text-sm font-semibold text-muted-foreground">
-              Review how the issue card will look after moderator approval.
-            </p>
-            <span className="rounded-full bg-background/70 px-2.5 py-1 text-[11px] font-bold text-muted-foreground ring-1 ring-border/20 dark:ring-white/8">
-              Not public yet
-            </span>
+        <Panel title="Review before submit">
+          <div className="grid gap-3 md:grid-cols-2">
+            <ReviewFact label="Problem" value={title || "Title not added yet"} />
+            <ReviewFact
+              label="Urgency"
+              value={urgencyLabel(urgencyLevel) ?? "Urgency not selected"}
+            />
+            <ReviewFact
+              label="Affected"
+              value={
+                affectedGroups.length > 0
+                  ? `${affectedGroups.length} group${affectedGroups.length === 1 ? "" : "s"} selected`
+                  : "Affected people not selected"
+              }
+            />
+            <ReviewFact
+              label="Responsible"
+              value={
+                splitTextareaList(responsibleParties).join(", ") ||
+                "Responsible party not added"
+              }
+            />
+            <ReviewFact
+              label="Requested action"
+              value={
+                desiredOutcomes.length > 0
+                  ? `${desiredOutcomes.length} action${desiredOutcomes.length === 1 ? "" : "s"} selected`
+                  : "Action not selected"
+              }
+            />
+            <ReviewFact
+              label="Location"
+              value={coordinates ? `${location || "Pinned location"} is pinned` : "Map pin not set"}
+            />
           </div>
-          <IssueRequestPreviewCard
-            attachments={attachments}
-            creatorImageUrl={user?.imageUrl}
-            creatorName={user?.fullName ?? user?.firstName ?? "Croxz user"}
-            description={description}
-            location={location}
-            scope={selectedScope}
-            showCreatorName={showCreatorName}
-            title={title}
-            topicLabel={
-              selectedTopic === "other"
-                ? customTopic.trim() || "Custom category"
-                : selectedTopicOption?.label ?? selectedTopic
-            }
-          />
         </Panel>
+
+        <section className="rounded-xl bg-muted/20 p-4 ring-1 ring-border/20 dark:ring-white/8">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-bold text-foreground">Public preview</p>
+              <p className="mt-1 text-xs font-medium text-muted-foreground">
+                Shown only after moderator approval.
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="shrink-0"
+              onClick={() => setIsPreviewOpen(true)}
+            >
+              <Icon icon="material-symbols:visibility-rounded" className="size-4" aria-hidden="true" />
+              Preview
+            </Button>
+          </div>
+        </section>
 
         <section className="rounded-xl bg-brand/10 p-4 ring-1 ring-brand/15">
           <div className="flex items-start gap-3">
@@ -656,6 +1089,27 @@ export default function RequestIssuePage() {
           ))
         )}
       </section>
+      <IssueRequestPreviewDialog
+        isOpen={isPreviewOpen}
+        onClose={() => setIsPreviewOpen(false)}
+        preview={{
+          attachments,
+          creatorImageUrl: user?.imageUrl,
+          creatorName: user?.fullName ?? user?.firstName ?? "Croxz user",
+          description,
+          issueTypeLabel: issueTypeLabel(issueType),
+          location,
+          scope: selectedScope,
+          showCreatorName,
+          shortSummary,
+          title,
+          topicLabel:
+            selectedTopic === "other"
+              ? customTopic.trim() || "Custom category"
+              : selectedTopicOption?.label ?? selectedTopic,
+          urgencyLabel: urgencyLabel(urgencyLevel),
+        }}
+      />
     </>
   );
 }
@@ -700,6 +1154,24 @@ const Panel = ({
     </section>
   );
 };
+
+function ReviewFact({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-lg bg-background/70 p-3 ring-1 ring-border/20 dark:ring-white/8">
+      <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
+        {label}
+      </p>
+      <p className="mt-1 text-sm font-semibold text-foreground">{value}</p>
+    </div>
+  );
+}
+
+function splitTextareaList(value: string) {
+  return value
+    .split(/\r?\n|,/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
 
 type IssueSubmissionProgress =
   | { phase: "creating" }

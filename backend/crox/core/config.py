@@ -83,6 +83,60 @@ class Settings:
     storage_provider: str = field(
         default_factory=lambda: os.getenv("CROX_STORAGE_PROVIDER", "local")
     )
+    private_storage_provider: str = field(
+        default_factory=lambda: os.getenv(
+            "CROX_PRIVATE_STORAGE_PROVIDER",
+            os.getenv("CROX_STORAGE_PROVIDER", "local"),
+        )
+    )
+    private_storage_bucket_name: str | None = field(
+        default_factory=lambda: os.getenv(
+            "CROX_PRIVATE_STORAGE_BUCKET_NAME",
+            os.getenv("CROX_B2_BUCKET_NAME"),
+        )
+    )
+    private_storage_endpoint_url: str | None = field(
+        default_factory=lambda: os.getenv(
+            "CROX_PRIVATE_STORAGE_ENDPOINT_URL",
+            os.getenv("CROX_B2_ENDPOINT_URL"),
+        )
+    )
+    private_storage_key_id: str | None = field(
+        default_factory=lambda: os.getenv(
+            "CROX_PRIVATE_STORAGE_KEY_ID",
+            os.getenv("CROX_B2_KEY_ID"),
+        )
+    )
+    private_storage_application_key: str | None = field(
+        default_factory=lambda: os.getenv(
+            "CROX_PRIVATE_STORAGE_APPLICATION_KEY",
+            os.getenv("CROX_B2_APPLICATION_KEY"),
+        )
+    )
+    private_storage_region: str | None = field(
+        default_factory=lambda: os.getenv("CROX_PRIVATE_STORAGE_REGION")
+    )
+    public_storage_provider: str | None = field(
+        default_factory=lambda: os.getenv("CROX_PUBLIC_STORAGE_PROVIDER")
+    )
+    public_storage_bucket_name: str | None = field(
+        default_factory=lambda: os.getenv("CROX_PUBLIC_STORAGE_BUCKET_NAME")
+    )
+    public_storage_endpoint_url: str | None = field(
+        default_factory=lambda: os.getenv("CROX_PUBLIC_STORAGE_ENDPOINT_URL")
+    )
+    public_storage_key_id: str | None = field(
+        default_factory=lambda: os.getenv("CROX_PUBLIC_STORAGE_KEY_ID")
+    )
+    public_storage_application_key: str | None = field(
+        default_factory=lambda: os.getenv("CROX_PUBLIC_STORAGE_APPLICATION_KEY")
+    )
+    public_storage_region: str | None = field(
+        default_factory=lambda: os.getenv("CROX_PUBLIC_STORAGE_REGION")
+    )
+    public_storage_base_url: str | None = field(
+        default_factory=lambda: os.getenv("CROX_PUBLIC_STORAGE_BASE_URL")
+    )
     b2_bucket_name: str | None = field(
         default_factory=lambda: os.getenv("CROX_B2_BUCKET_NAME")
     )

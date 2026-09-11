@@ -50,27 +50,27 @@ class StorageConfigurationError(RuntimeError):
     pass
 
 
-class B2S3StorageSigner:
-    def __init__(self, settings: Settings) -> None:
-        if not settings.b2_bucket_name:
-            raise StorageConfigurationError("CROX_B2_BUCKET_NAME is not configured.")
-        if not settings.b2_endpoint_url:
-            raise StorageConfigurationError("CROX_B2_ENDPOINT_URL is not configured.")
-        if not settings.b2_key_id:
-            raise StorageConfigurationError("CROX_B2_KEY_ID is not configured.")
-        if not settings.b2_application_key:
-            raise StorageConfigurationError("CROX_B2_APPLICATION_KEY is not configured.")
+@dataclass(frozen=True, slots=True)
+class S3StorageConfig:
+    bucket_name: str
+    endpoint_url: str
+    access_key: str
+    secret_key: str
+    region: str | None = None
 
-        self._bucket_name = settings.b2_bucket_name.strip()
-        self._endpoint_url = settings.b2_endpoint_url.strip().rstrip("/")
-        self._access_key = settings.b2_key_id.strip()
-        self._secret_key = settings.b2_application_key.strip()
+
+class S3StorageSigner:
+    def __init__(self, config: S3StorageConfig) -> None:
+        self._bucket_name = config.bucket_name.strip()
+        self._endpoint_url = config.endpoint_url.strip().rstrip("/")
+        self._access_key = config.access_key.strip()
+        self._secret_key = config.secret_key.strip()
         parsed = urlparse(self._endpoint_url)
         host_parts = parsed.netloc.split(".")
-        self._region = (
+        self._region = config.region or (
             host_parts[1]
             if len(host_parts) >= 4 and host_parts[0] == "s3"
-            else "us-west-004"
+            else "auto"
         )
 
     def create_upload_url(
@@ -235,6 +235,14 @@ class B2S3StorageSigner:
         return f"{self._endpoint_url}/{quote(self._bucket_name)}/{quote(storage_key, safe='/-_.~')}"
 
 
+class B2S3StorageSigner(S3StorageSigner):
+    def __init__(self, settings: Settings) -> None:
+        config = _private_storage_config(settings)
+        if config is None:
+            raise StorageConfigurationError("Private object storage is not configured.")
+        super().__init__(config)
+
+
 def _signing_key(secret_key: str, *, date_stamp: str, region: str) -> bytes:
     date_key = hmac.new(
         f"AWS4{secret_key}".encode(), date_stamp.encode(), sha256
@@ -273,9 +281,102 @@ class DisabledStorageSigner:
 
 
 def create_storage_signer(settings: Settings) -> StorageSigner:
-    if settings.storage_provider != "b2":
+    provider = settings.private_storage_provider or settings.storage_provider
+    if provider == "local" and settings.storage_provider in {"b2", "s3"}:
+        provider = settings.storage_provider
+    if provider not in {"b2", "s3"}:
         return DisabledStorageSigner()
     try:
-        return B2S3StorageSigner(settings)
+        config = _private_storage_config(settings)
+        if config is None:
+            return DisabledStorageSigner()
+        return S3StorageSigner(config)
     except StorageConfigurationError:
         return DisabledStorageSigner()
+
+
+def create_public_storage_signer(settings: Settings) -> StorageSigner | None:
+    if not _has_public_storage_configuration(settings):
+        return None
+    if (settings.public_storage_provider or "s3") not in {"s3", "b2"}:
+        raise StorageConfigurationError("CROX_PUBLIC_STORAGE_PROVIDER must be s3 or b2.")
+    return S3StorageSigner(_public_storage_config(settings))
+
+
+def public_storage_base_url(settings: Settings) -> str | None:
+    value = settings.public_storage_base_url or settings.video_cdn_base_url
+    if not value:
+        return None
+    return value.strip().rstrip("/")
+
+
+def public_storage_url(settings: Settings, storage_key: str) -> str:
+    base_url = public_storage_base_url(settings)
+    if not base_url:
+        raise StorageConfigurationError(
+            "CROX_PUBLIC_STORAGE_BASE_URL or CROX_VIDEO_CDN_BASE_URL is not configured."
+        )
+    return f"{base_url}/{quote(storage_key, safe='/-_.~')}"
+
+
+def _private_storage_config(settings: Settings) -> S3StorageConfig | None:
+    bucket_name = settings.private_storage_bucket_name or settings.b2_bucket_name
+    endpoint_url = settings.private_storage_endpoint_url or settings.b2_endpoint_url
+    key_id = settings.private_storage_key_id or settings.b2_key_id
+    application_key = (
+        settings.private_storage_application_key or settings.b2_application_key
+    )
+
+    if not bucket_name:
+        raise StorageConfigurationError("CROX_PRIVATE_STORAGE_BUCKET_NAME is not configured.")
+    if not endpoint_url:
+        raise StorageConfigurationError("CROX_PRIVATE_STORAGE_ENDPOINT_URL is not configured.")
+    if not key_id:
+        raise StorageConfigurationError("CROX_PRIVATE_STORAGE_KEY_ID is not configured.")
+    if not application_key:
+        raise StorageConfigurationError(
+            "CROX_PRIVATE_STORAGE_APPLICATION_KEY is not configured."
+        )
+    return S3StorageConfig(
+        bucket_name=bucket_name,
+        endpoint_url=endpoint_url,
+        access_key=key_id,
+        secret_key=application_key,
+        region=settings.private_storage_region,
+    )
+
+
+def _public_storage_config(settings: Settings) -> S3StorageConfig:
+    missing = [
+        name
+        for name, value in {
+            "CROX_PUBLIC_STORAGE_BUCKET_NAME": settings.public_storage_bucket_name,
+            "CROX_PUBLIC_STORAGE_ENDPOINT_URL": settings.public_storage_endpoint_url,
+            "CROX_PUBLIC_STORAGE_KEY_ID": settings.public_storage_key_id,
+            "CROX_PUBLIC_STORAGE_APPLICATION_KEY": settings.public_storage_application_key,
+        }.items()
+        if not value
+    ]
+    if missing:
+        raise StorageConfigurationError(
+            f"Public object storage is missing: {', '.join(missing)}."
+        )
+    return S3StorageConfig(
+        bucket_name=settings.public_storage_bucket_name or "",
+        endpoint_url=settings.public_storage_endpoint_url or "",
+        access_key=settings.public_storage_key_id or "",
+        secret_key=settings.public_storage_application_key or "",
+        region=settings.public_storage_region,
+    )
+
+
+def _has_public_storage_configuration(settings: Settings) -> bool:
+    return any(
+        [
+            settings.public_storage_provider,
+            settings.public_storage_bucket_name,
+            settings.public_storage_endpoint_url,
+            settings.public_storage_key_id,
+            settings.public_storage_application_key,
+        ]
+    )

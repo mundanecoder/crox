@@ -30,6 +30,11 @@ export function IssueCommentComposer({ slug }: { slug: string }) {
     setErrorMessage(null);
     setStatusMessage(null);
 
+    if (!isSignedIn) {
+      setErrorMessage("Sign in to add a comment.");
+      return;
+    }
+
     if (body.trim().length < 2) {
       setErrorMessage("Add a comment before submitting.");
       return;
@@ -45,6 +50,11 @@ export function IssueCommentComposer({ slug }: { slug: string }) {
   }
 
   async function postComment() {
+    if (!isSignedIn) {
+      setErrorMessage("Sign in to add a comment.");
+      return;
+    }
+
     setIsSubmitting(true);
     try {
       await createIssueComment(slug, { body: body.trim() }, getToken);
@@ -61,6 +71,11 @@ export function IssueCommentComposer({ slug }: { slug: string }) {
   }
 
   async function confirmArticle19AndSubmit() {
+    if (!isSignedIn) {
+      setGateErrorMessage("Sign in to continue.");
+      return;
+    }
+
     setGateErrorMessage(null);
     setIsAcknowledging(true);
     try {

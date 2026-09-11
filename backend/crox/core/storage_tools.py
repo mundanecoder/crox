@@ -4,7 +4,12 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from crox.core.config import get_settings
-from crox.storage import StorageConfigurationError, create_storage_signer
+from crox.storage import (
+    StorageConfigurationError,
+    create_public_storage_signer,
+    create_storage_signer,
+    public_storage_url,
+)
 
 
 def check() -> None:
@@ -37,6 +42,7 @@ def check() -> None:
             raise SystemExit(
                 "storage_check=failed reason=upload_cors_preflight_failed"
             )
+        public_result = _check_public_storage(settings)
     except StorageConfigurationError as exc:
         raise SystemExit(f"storage_check=failed reason={exc}") from exc
     except OSError as exc:
@@ -51,10 +57,39 @@ def check() -> None:
                 "bytes": len(downloaded),
                 "matches": downloaded == body,
                 **cors_result,
+                **public_result,
             },
             sort_keys=True,
         )
     )
+
+
+def _check_public_storage(settings) -> dict[str, object]:
+    signer = create_public_storage_signer(settings)
+    if signer is None:
+        return {
+            "public_storage_checked": False,
+            "public_storage_ok": False,
+        }
+
+    storage_key = f"diagnostics/public-probe-{uuid4()}.txt"
+    body = b"crox public storage probe"
+    signer.upload_object(
+        storage_key=storage_key,
+        content_type="text/plain",
+        body=body,
+    )
+    with urlopen(public_storage_url(settings, storage_key), timeout=30) as response:
+        downloaded = response.read()
+        status_code = response.status
+    if downloaded != body:
+        raise SystemExit("storage_check=failed reason=public_download_mismatch")
+    return {
+        "public_storage_checked": True,
+        "public_storage_ok": True,
+        "public_download_status": status_code,
+        "public_bytes": len(downloaded),
+    }
 
 
 def _check_upload_cors(

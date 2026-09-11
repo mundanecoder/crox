@@ -16,6 +16,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column
 
 from crox.core.database import Base
+from crox.issue_requests.models import IssueRequestType, IssueUrgencyLevel
 
 
 class IssueStatus(StrEnum):
@@ -189,6 +190,27 @@ class Issue(Base):
     title: Mapped[str] = mapped_column(String(160))
     description: Mapped[str] = mapped_column(Text)
     topic: Mapped[str] = mapped_column(String(80), index=True)
+    issue_type: Mapped[IssueRequestType | None] = mapped_column(
+        String(80), nullable=True, index=True
+    )
+    short_summary: Mapped[str | None] = mapped_column(String(220), nullable=True)
+    urgency_level: Mapped[IssueUrgencyLevel | None] = mapped_column(
+        String(40), nullable=True, index=True
+    )
+    why_now: Mapped[str | None] = mapped_column(Text, nullable=True)
+    public_interest_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    affected_groups: Mapped[list[str]] = mapped_column(JSON, default=list)
+    affected_scope: Mapped[str | None] = mapped_column(Text, nullable=True)
+    impact_started_at: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    is_recurring: Mapped[bool] = mapped_column(Boolean, default=False)
+    responsible_parties: Mapped[list[str]] = mapped_column(JSON, default=list)
+    prior_complaint_reference: Mapped[str | None] = mapped_column(
+        String(220), nullable=True
+    )
+    official_document_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    desired_outcomes: Mapped[list[str]] = mapped_column(JSON, default=list)
+    first_public_action: Mapped[str | None] = mapped_column(Text, nullable=True)
+    supporting_links: Mapped[list[str]] = mapped_column(JSON, default=list)
     scope: Mapped[str] = mapped_column(String(40), index=True)
     state: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
     district: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)

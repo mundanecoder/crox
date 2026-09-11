@@ -9,6 +9,7 @@ import {
   Film,
   Heart,
   Headphones,
+  Siren,
   MapPin,
   MessageCircle,
   Paperclip,
@@ -22,29 +23,37 @@ import { UserAvatar } from "@/components/app/user-avatar";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
+export type IssueRequestPreviewCardProps = {
+  attachments: SelectedIssueAttachment[];
+  className?: string;
+  creatorImageUrl?: string | null;
+  creatorName: string;
+  description: string;
+  issueTypeLabel?: string | null;
+  location: string;
+  scope: string;
+  showCreatorName: boolean;
+  shortSummary?: string;
+  title: string;
+  topicLabel: string;
+  urgencyLabel?: string | null;
+};
+
 export function IssueRequestPreviewCard({
   attachments,
   className,
   creatorImageUrl,
   creatorName,
   description,
+  issueTypeLabel,
   location,
   scope,
   showCreatorName,
+  shortSummary,
   title,
   topicLabel,
-}: {
-  attachments: SelectedIssueAttachment[];
-  className?: string;
-  creatorImageUrl?: string | null;
-  creatorName: string;
-  description: string;
-  location: string;
-  scope: string;
-  showCreatorName: boolean;
-  title: string;
-  topicLabel: string;
-}) {
+  urgencyLabel,
+}: IssueRequestPreviewCardProps) {
   const [activeIndex, setActiveIndex] = useState(0);
   const visibleAttachments = attachments.filter(
     (attachment) => attachment.previewUrl || attachment.file.type,
@@ -103,9 +112,14 @@ export function IssueRequestPreviewCard({
           </p>
 
           <p className="mt-3 whitespace-pre-line text-sm leading-6 text-muted-foreground">
-            {description.trim() ||
-              "Your facts, affected people, timeline and proof summary will appear here."}
+            {shortSummary?.trim() ||
+              "Your short public summary will appear here."}
           </p>
+
+          <div className="mt-3 rounded-lg bg-muted/35 p-3 text-sm leading-6 text-muted-foreground">
+            {description.trim() ||
+              "Your detailed problem statement will appear here."}
+          </div>
 
           {activeAttachment ? (
             <div className="mt-4 overflow-hidden rounded-xl bg-muted/25">
@@ -158,6 +172,8 @@ export function IssueRequestPreviewCard({
             <PreviewStat icon={Paperclip} label={`${evidenceCount} evidence`} />
             <PreviewStat icon={MessageCircle} label="0 discussion" />
             <PreviewStat icon={BadgeCheck} label={topicLabel} />
+            {issueTypeLabel ? <PreviewStat icon={FileText} label={issueTypeLabel} /> : null}
+            {urgencyLabel ? <PreviewStat icon={Siren} label={urgencyLabel} /> : null}
           </div>
         </div>
       </div>

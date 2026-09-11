@@ -498,6 +498,13 @@ function CroxAccountMenu() {
     setIsOpen((value) => !value);
   }
 
+  function handleSignOut() {
+    setIsOpen(false);
+    void signOut(() => {
+      window.location.assign("/");
+    });
+  }
+
   useEffect(() => {
     if (!isOpen) return;
 
@@ -584,7 +591,7 @@ function CroxAccountMenu() {
           <div className="border-t border-border/25 p-2 dark:border-white/8">
             <button
               type="button"
-              onClick={() => void signOut({ redirectUrl: "/" })}
+              onClick={handleSignOut}
               className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[13px] font-semibold text-destructive transition hover:bg-destructive/10"
             >
               <Icon icon="material-symbols:logout-rounded" className="size-4" aria-hidden="true" />
