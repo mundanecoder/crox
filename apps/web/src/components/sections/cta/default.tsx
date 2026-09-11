@@ -40,7 +40,7 @@ export default function CTA() {
             Start with one real issue. Build pressure with facts.
           </h2>
           <p className="mx-auto mt-5 max-w-2xl text-base font-medium leading-7 text-muted-foreground sm:text-lg">
-            Democracy should not end at voting. Crox gives people a public place
+            Democracy should not end at voting. Croxz gives people a public place
             to raise issues with evidence, review them responsibly, and work
             together until there is a visible path forward.
           </p>

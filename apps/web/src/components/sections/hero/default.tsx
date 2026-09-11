@@ -60,7 +60,7 @@ export default function Hero() {
           </h1>
 
           <p className="text-md animate-appear relative z-10 max-w-[760px] font-medium text-muted-foreground opacity-0 delay-100 sm:text-xl">
-            Crox turns public issues into rooms for evidence, help, and action.
+            Croxz turns public issues into rooms for evidence, help, and action.
             People request issues, moderators verify them, and communities keep
             the public record moving.
           </p>
@@ -147,7 +147,7 @@ function FeaturedIssue({ issue }: { issue: (typeof issueCards)[number] }) {
             </p>
             <p className="mt-2 max-w-xl text-sm font-semibold leading-6 text-foreground">
               Floods in Assam disrupt homes, roads, schools, health access, and
-              relief delivery. Crox turns each public claim into a room where
+              relief delivery. Croxz turns each public claim into a room where
               people can submit proof, coordinate help, and track who must
               respond.
             </p>

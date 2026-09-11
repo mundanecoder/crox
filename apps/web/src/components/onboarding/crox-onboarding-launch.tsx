@@ -24,7 +24,7 @@ const reflectionLines = [
   "You know what...",
   "It is a never-ending list.",
   "Let us begin where it matters.",
-  "Welcome to Crox.",
+  "Welcome to Croxz.",
 ];
 
 const wordHighlightMs = 330;

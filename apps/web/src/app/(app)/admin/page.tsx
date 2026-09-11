@@ -2077,7 +2077,7 @@ function StatusPanel({ icon, title }: { icon: string; title: string }) {
 }
 
 function displayUserName(user: AdminUser) {
-  return user.display_name ?? user.username ?? user.email ?? "Crox user";
+  return user.display_name ?? user.username ?? user.email ?? "Croxz user";
 }
 
 function displayInitials(user: AdminUser) {

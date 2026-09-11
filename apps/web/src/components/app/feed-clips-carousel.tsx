@@ -503,7 +503,7 @@ function ClipIssueContext({ clip }: { clip: IssueVideoUpdate }) {
             />
             <div className="min-w-0">
               <p className="truncate text-sm font-black">
-                {clip.creator_display_name || "Crox user"}
+                {clip.creator_display_name || "Croxz user"}
               </p>
               <p className="truncate text-xs font-semibold text-white/54">
                 {clip.creator_handle ? `@${clip.creator_handle}` : "Clip creator"}
@@ -576,7 +576,7 @@ function ClipCommentsPanel({
   const { user } = useUser();
   const { user: croxUser, refresh } = useCurrentCroxUser();
   const currentUserName =
-    user?.fullName || user?.username || user?.primaryEmailAddress?.emailAddress || "Crox user";
+    user?.fullName || user?.username || user?.primaryEmailAddress?.emailAddress || "Croxz user";
   const [comments, setComments] = useState<PublicIssueComment[]>([]);
   const [body, setBody] = useState("");
   const [isLoading, setIsLoading] = useState(true);

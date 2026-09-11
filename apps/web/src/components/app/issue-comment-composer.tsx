@@ -105,7 +105,7 @@ export function IssueCommentComposer({ slug }: { slug: string }) {
         <div className="flex gap-3">
           <UserAvatar
             imageUrl={user?.imageUrl}
-            name={user?.fullName ?? user?.firstName ?? "Crox user"}
+            name={user?.fullName ?? user?.firstName ?? "Croxz user"}
             size="md"
           />
           <div className="min-w-0 flex-1">

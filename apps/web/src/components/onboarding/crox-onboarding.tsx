@@ -21,7 +21,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 
-import { CroxLogoMark } from "@/components/app/crox-logo-mark";
+import { CroxLogoMark, CroxzWordmark } from "@/components/app/crox-logo-mark";
 import { Button } from "@/components/ui/button";
 import { useCurrentCroxUser } from "@/hooks/current-crox-user-provider";
 import { croxApiErrorMessage, croxApiFetch } from "@/lib/crox-api";
@@ -333,7 +333,7 @@ export function CroxOnboarding() {
       setFieldErrors(allErrors);
       setStepIndex(firstInvalidStep);
       setShowCommitment(false);
-      setSaveError("Complete the highlighted fields before entering Crox.");
+      setSaveError("Complete the highlighted fields before entering Croxz.");
       return;
     }
 
@@ -368,7 +368,7 @@ export function CroxOnboarding() {
       setSaveError(
         error instanceof Error
           ? error.message
-          : "Could not reach Crox API. Check that the backend is running and try again.",
+          : "Could not reach Croxz API. Check that the backend is running and try again.",
       );
     } finally {
       setIsSaving(false);
@@ -383,7 +383,7 @@ export function CroxOnboarding() {
         <header className="flex items-center justify-between gap-4 rounded-2xl bg-background/58 px-4 py-3 backdrop-blur-xl ring-1 ring-border/25 dark:ring-white/8">
           <Link href="/" className="inline-flex items-center gap-2 text-lg font-bold">
             <CroxLogoMark />
-            Crox
+            <CroxzWordmark className="text-lg" />
           </Link>
           <span className="hidden truncate text-xs font-medium text-muted-foreground sm:block">
             {user?.primaryEmailAddress?.emailAddress ?? "Google account"}
@@ -399,7 +399,7 @@ export function CroxOnboarding() {
                   <p className="text-sm font-semibold text-brand">Sign in required</p>
                   <h1 className="font-serif text-3xl font-semibold">Continue with Google first.</h1>
                   <p className="text-sm leading-6 text-muted-foreground">
-                    Crox uses Google for login. Every new account starts as a normal user.
+                    Croxz uses Google for login. Every new account starts as a normal user.
                   </p>
                   <SignInButton mode="redirect" forceRedirectUrl="/feed">
                     <Button>Continue with Google</Button>
@@ -673,7 +673,7 @@ function AboutStep({
     <StepFrame
       eyebrow="About you"
       title={`Hi ${displayName}, welcome to the journey.`}
-      copy="Crox uses this to personalize your feed. No full address, ID, or document is needed here."
+      copy="Croxz uses this to personalize your feed. No full address, ID, or document is needed here."
     >
       <div className="grid max-w-5xl gap-4 md:grid-cols-2 xl:grid-cols-4">
         <Field label="Username" icon={Users} error={errors.username}>
@@ -846,8 +846,8 @@ function PreferencesStep({
   return (
     <StepFrame
       eyebrow="Preferences"
-      title="How should Crox route useful work to you?"
-      copy="Tell Crox how you want to participate and write a short note about how you could help."
+      title="How should Croxz route useful work to you?"
+      copy="Tell Croxz how you want to participate and write a short note about how you could help."
     >
       <div className="max-w-6xl space-y-3">
         <SectionPanel title="How can you participate?">

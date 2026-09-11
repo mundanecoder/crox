@@ -60,7 +60,7 @@ export default function Items() {
             Built for people working on one public issue together.
           </h2>
           <p className="mx-auto mt-5 max-w-2xl text-lg font-medium text-muted-foreground">
-            Crox connects affected people, citizens, moderators, lawyers,
+            Croxz connects affected people, citizens, moderators, lawyers,
             experts, activists, journalists, evidence, and public updates around
             the same issue room until the record is clear and the next action is
             visible.

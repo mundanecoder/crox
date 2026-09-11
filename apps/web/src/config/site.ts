@@ -1,5 +1,5 @@
 export const siteConfig = {
-  name: "Crox",
+  name: "Croxz",
   url: "/",
   getStartedUrl: "/sign-up",
   links: {
@@ -15,7 +15,7 @@ export const siteConfig = {
     {
       title: "A complaint is not a case.",
       description:
-        "Chats and posts can make pain visible for a day. Crox turns that pain into an issue room with location, evidence, affected people, and next action.",
+        "Chats and posts can make pain visible for a day. Croxz turns that pain into an issue room with location, evidence, affected people, and next action.",
     },
     {
       title: "Scattered proof loses power.",

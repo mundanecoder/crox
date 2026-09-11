@@ -19,13 +19,13 @@ const newsreader = Newsreader({
 });
 
 export const metadata: Metadata = {
-  title: "Crox | Public issues. Public accountability.",
+  title: "Croxz | Public issues. Public accountability.",
   description:
-    "Crox turns public issues into rooms for evidence, expert help, discussion, and accountable action.",
+    "Croxz turns public issues into rooms for evidence, expert help, discussion, and accountable action.",
   icons: {
-    icon: "/crox-mark.svg",
-    shortcut: "/crox-mark.svg",
-    apple: "/crox-mark.svg",
+    icon: "/croxz-logo.svg",
+    shortcut: "/croxz-logo.svg",
+    apple: "/croxz-logo.svg",
   },
 };
 

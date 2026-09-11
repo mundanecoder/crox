@@ -26,7 +26,7 @@ export default function Stats() {
           <div>
             <div className="inline-flex items-center gap-3 pb-3 before:h-px before:w-8 before:bg-linear-to-r before:from-transparent before:to-brand/50">
               <span className="inline-flex bg-linear-to-r from-brand to-foreground bg-clip-text text-sm font-medium text-transparent">
-                Why Crox exists
+                Why Croxz exists
               </span>
             </div>
             <h2 className="max-w-xl text-3xl font-semibold leading-tight text-foreground sm:text-5xl sm:leading-tight">
@@ -37,7 +37,7 @@ export default function Stats() {
           <p className="max-w-2xl text-base font-medium leading-7 text-muted-foreground sm:text-lg">
             People already raise their voice online. The problem is what happens
             next: proof gets buried, responsibility stays unclear, and the issue
-            disappears. Crox gives that energy a structure that can be checked,
+            disappears. Croxz gives that energy a structure that can be checked,
             joined, and acted on.
           </p>
         </div>
@@ -69,7 +69,7 @@ export default function Stats() {
 
         <div className="mt-4 rounded-2xl bg-brand/10 p-5 ring-1 ring-brand/25">
           <p className="max-w-4xl text-base font-semibold leading-7 text-foreground">
-            Crox is not built to make people shout louder. It is built to make
+            Croxz is not built to make people shout louder. It is built to make
             public problems harder to ignore.
           </p>
         </div>

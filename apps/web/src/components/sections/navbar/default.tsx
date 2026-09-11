@@ -14,7 +14,7 @@ import {
 import Link from "next/link";
 import { useState } from "react";
 
-import { CroxLogoMark } from "@/components/app/crox-logo-mark";
+import { CroxLogoMark, CroxzWordmark } from "@/components/app/crox-logo-mark";
 import { siteConfig } from "@/config/site";
 import { useCurrentCroxUser } from "@/hooks/current-crox-user-provider";
 import { croxPublicDisplayName } from "@/lib/crox-permissions";
@@ -43,7 +43,7 @@ export default function Navbar({
         <nav className="flex h-16 items-center justify-between rounded-b-xl border-x border-b border-border/55 bg-background/82 px-4 shadow-md backdrop-blur-xl dark:border-white/10 dark:bg-background/86">
           <a href={siteConfig.url} className="flex items-center gap-2 text-xl font-bold text-foreground">
             <CroxLogoMark />
-            {siteConfig.name}
+            <CroxzWordmark className="text-xl" />
           </a>
 
           <div className="hidden items-center gap-6 md:flex">
@@ -80,9 +80,6 @@ export default function Navbar({
               </SignUpButton>
             </Show>
             <Show when="signed-in">
-              <Button size="sm" className="h-10 px-4 text-xs" asChild>
-                <Link href="/feed">Open Feed</Link>
-              </Button>
               <CroxNavbarAccountMenu />
             </Show>
             <div className="relative">
@@ -148,17 +145,21 @@ export default function Navbar({
               <Show
                 when="signed-out"
                 fallback={
-                  <div className="grid gap-2">
-                    <Button size="sm" className="h-10 justify-center" asChild>
-                      <Link href="/feed" onClick={() => setIsMobileMenuOpen(false)}>
-                        Open Feed
-                      </Link>
-                    </Button>
-                    <Button variant="secondary" size="sm" className="h-10 justify-center" asChild>
-                      <Link href="/profile" onClick={() => setIsMobileMenuOpen(false)}>
-                        Civic profile
-                      </Link>
-                    </Button>
+                  <div className="grid gap-1">
+                    <Link
+                      href="/feed"
+                      onClick={() => setIsMobileMenuOpen(false)}
+                      className="rounded-lg px-3 py-2 text-sm font-semibold text-brand transition hover:bg-muted/65 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      Feed
+                    </Link>
+                    <Link
+                      href="/profile"
+                      onClick={() => setIsMobileMenuOpen(false)}
+                      className="rounded-lg px-3 py-2 text-sm font-semibold text-foreground/75 transition hover:bg-muted/65 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      Civic profile
+                    </Link>
                   </div>
                 }
               >
@@ -210,11 +211,11 @@ function CroxNavbarAccountMenu() {
   const [isOpen, setIsOpen] = useState(false);
   const displayName = croxPublicDisplayName(
     croxUser,
-    user?.fullName ?? user?.firstName ?? "Crox user",
+    user?.fullName ?? user?.firstName ?? "Croxz user",
   );
   const email = croxUser?.show_email_on_profile
-    ? user?.primaryEmailAddress?.emailAddress ?? "Signed in"
-    : "Email hidden";
+    ? user?.primaryEmailAddress?.emailAddress
+    : null;
 
   return (
     <div className="relative">
@@ -233,7 +234,9 @@ function CroxNavbarAccountMenu() {
         <div className="absolute right-0 top-12 z-50 w-64 overflow-hidden rounded-2xl bg-popover shadow-2xl ring-1 ring-border/35 dark:ring-white/10">
           <div className="border-b border-border/25 p-3 dark:border-white/8">
             <p className="truncate text-sm font-bold">{displayName}</p>
-            <p className="mt-0.5 truncate text-xs text-muted-foreground">{email}</p>
+            {email ? (
+              <p className="mt-0.5 truncate text-xs text-muted-foreground">{email}</p>
+            ) : null}
           </div>
           <div className="p-1.5">
             <Link

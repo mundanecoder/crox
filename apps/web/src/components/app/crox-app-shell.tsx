@@ -8,7 +8,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 
-import { CroxLogoMark } from "@/components/app/crox-logo-mark";
+import { CroxLogoMark, CroxzWordmark } from "@/components/app/crox-logo-mark";
 import { UserAvatar } from "@/components/app/user-avatar";
 import { Button } from "@/components/ui/button";
 import { useCurrentCroxUser } from "@/hooks/current-crox-user-provider";
@@ -123,7 +123,7 @@ export function CroxAppShell({
         <aside className="sticky top-0 z-30 hidden h-screen border-r border-border/35 bg-background/88 px-3 py-4 backdrop-blur-xl lg:block dark:border-white/8">
           <Link href="/" className="mb-7 inline-flex h-9 items-center gap-2 px-1 text-[15px] font-semibold">
             <CroxLogoMark />
-            Crox
+            <CroxzWordmark className="text-[15px]" />
           </Link>
 
           <nav className="space-y-1">
@@ -225,7 +225,7 @@ export function CroxAppShell({
           <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-border/35 bg-background/88 px-4 backdrop-blur-xl lg:hidden dark:border-white/8">
             <Link href="/" className="inline-flex items-center gap-2 text-base font-bold">
               <CroxLogoMark />
-              Crox
+              <CroxzWordmark className="text-base" />
             </Link>
             <div className="flex items-center gap-2">
               <NotificationBell />
@@ -476,11 +476,11 @@ function CroxAccountMenu() {
   const [menuPosition, setMenuPosition] = useState<{ left: number; top: number } | null>(null);
   const displayName = croxPublicDisplayName(
     croxUser,
-    user?.fullName ?? user?.firstName ?? "Crox user",
+    user?.fullName ?? user?.firstName ?? "Croxz user",
   );
   const email = croxUser?.show_email_on_profile
-    ? user?.primaryEmailAddress?.emailAddress ?? "Signed in"
-    : "Email hidden";
+    ? user?.primaryEmailAddress?.emailAddress
+    : null;
 
   function openMenu() {
     const trigger = triggerRef.current;
@@ -553,9 +553,11 @@ function CroxAccountMenu() {
               <UserAvatar imageUrl={user?.imageUrl} name={displayName} size="md" />
               <span className="min-w-0">
                 <span className="block truncate text-[13px] font-semibold">{displayName}</span>
-                <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-                  {email}
-                </span>
+                {email ? (
+                  <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                    {email}
+                  </span>
+                ) : null}
               </span>
             </div>
           </div>

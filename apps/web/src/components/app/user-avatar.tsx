@@ -20,7 +20,7 @@ export function UserAvatar({
   className?: string;
   size?: keyof typeof sizeClasses;
 }) {
-  const label = name?.trim() || "Crox user";
+  const label = name?.trim() || "Croxz user";
   const initials = label
     .split(" ")
     .map((part) => part[0])

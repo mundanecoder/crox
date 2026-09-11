@@ -262,7 +262,7 @@ function SummaryCard({
 function roleLabel(role: string) {
   if (role === "admin") return "Admin";
   if (role === "moderator") return "Moderator";
-  return "Crox user";
+  return "Croxz user";
 }
 
 function formatDate(value: string) {
