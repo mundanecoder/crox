@@ -80,9 +80,6 @@ export default function Navbar({
               </SignUpButton>
             </Show>
             <Show when="signed-in">
-              <Button size="sm" className="h-10 px-4 text-xs" asChild>
-                <Link href="/feed">Open Feed</Link>
-              </Button>
               <CroxNavbarAccountMenu />
             </Show>
             <div className="relative">
@@ -148,17 +145,21 @@ export default function Navbar({
               <Show
                 when="signed-out"
                 fallback={
-                  <div className="grid gap-2">
-                    <Button size="sm" className="h-10 justify-center" asChild>
-                      <Link href="/feed" onClick={() => setIsMobileMenuOpen(false)}>
-                        Open Feed
-                      </Link>
-                    </Button>
-                    <Button variant="secondary" size="sm" className="h-10 justify-center" asChild>
-                      <Link href="/profile" onClick={() => setIsMobileMenuOpen(false)}>
-                        Civic profile
-                      </Link>
-                    </Button>
+                  <div className="grid gap-1">
+                    <Link
+                      href="/feed"
+                      onClick={() => setIsMobileMenuOpen(false)}
+                      className="rounded-lg px-3 py-2 text-sm font-semibold text-brand transition hover:bg-muted/65 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      Feed
+                    </Link>
+                    <Link
+                      href="/profile"
+                      onClick={() => setIsMobileMenuOpen(false)}
+                      className="rounded-lg px-3 py-2 text-sm font-semibold text-foreground/75 transition hover:bg-muted/65 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      Civic profile
+                    </Link>
                   </div>
                 }
               >
