@@ -1,4 +1,5 @@
 import { Skeleton } from "@/components/ui/skeleton";
+import { Button } from "@/components/ui/button";
 
 export function AppPageSkeleton() {
   return (
@@ -44,6 +45,26 @@ export function AccountGateSkeleton() {
           </div>
         </aside>
       </div>
+    </main>
+  );
+}
+
+export function AccountGateError({ onRetry }: { onRetry: () => Promise<void> }) {
+  return (
+    <main className="flex min-h-screen items-center justify-center bg-background px-4 text-foreground">
+      <section className="w-full max-w-sm rounded-xl border border-border/50 bg-card p-5 text-center shadow-xl dark:border-white/10">
+        <p className="text-sm font-semibold text-brand">Account check failed</p>
+        <h1 className="mt-2 font-serif text-2xl font-semibold">
+          We could not load your Croxz account.
+        </h1>
+        <p className="mt-2 text-sm leading-6 text-muted-foreground">
+          Refresh the account check before entering the app. This keeps new users
+          on the onboarding flow.
+        </p>
+        <Button type="button" className="mt-5 w-full" onClick={() => void onRetry()}>
+          Retry
+        </Button>
+      </section>
     </main>
   );
 }

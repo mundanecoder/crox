@@ -2,6 +2,7 @@ import { ClerkProvider } from "@clerk/nextjs";
 import type { Metadata } from "next";
 import { Geist, Newsreader } from "next/font/google";
 import type { ReactNode } from "react";
+import { OnboardingRouteGate } from "@/components/app/onboarding-route-gate";
 import { CroxUserProvider } from "@/hooks/current-crox-user-provider";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./globals.css";
@@ -63,7 +64,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       </head>
       <body className="flex min-h-full flex-col bg-background text-foreground">
         <ClerkProvider>
-          <CroxUserProvider>{children}</CroxUserProvider>
+          <CroxUserProvider>
+            <OnboardingRouteGate>{children}</OnboardingRouteGate>
+          </CroxUserProvider>
         </ClerkProvider>
       </body>
     </html>

@@ -73,7 +73,7 @@ export default function Navbar({
                   Sign in
                 </button>
               </SignInButton>
-              <SignUpButton mode="redirect" forceRedirectUrl="/feed">
+              <SignUpButton mode="redirect" forceRedirectUrl="/onboarding">
                 <Button size="sm" className="h-10 px-4 text-xs">
                   Get Started
                 </Button>
@@ -164,7 +164,7 @@ export default function Navbar({
                 }
               >
                 <div className="grid gap-2">
-                  <SignUpButton mode="redirect" forceRedirectUrl="/feed">
+                  <SignUpButton mode="redirect" forceRedirectUrl="/onboarding">
                     <Button
                       type="button"
                       size="sm"
