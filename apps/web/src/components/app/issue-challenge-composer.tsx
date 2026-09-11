@@ -30,6 +30,11 @@ export function IssueChallengeComposer({ slug }: { slug: string }) {
     setErrorMessage(null);
     setStatusMessage(null);
 
+    if (!isSignedIn) {
+      setErrorMessage("Sign in to challenge this issue.");
+      return;
+    }
+
     if (details.trim().length < 10) {
       setErrorMessage("Add enough detail for moderators to check this challenge.");
       return;

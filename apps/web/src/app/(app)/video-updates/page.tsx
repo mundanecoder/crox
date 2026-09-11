@@ -105,16 +105,19 @@ export default function VideoUpdatesPage() {
   const isUploadRestricted = uploadRestriction !== null;
 
   useEffect(() => {
-    setSelectedIssueSlug((current) => {
-      if (uploadableIssues.length === 0) return "";
-      if (current && uploadableIssues.some((issue) => issue.slug === current)) {
-        return current;
-      }
-      if (uploadableIssues.some((issue) => issue.slug === issueFromQuery)) {
-        return issueFromQuery;
-      }
-      return uploadableIssues[0]?.slug || "";
+    const frameId = window.requestAnimationFrame(() => {
+      setSelectedIssueSlug((current) => {
+        if (uploadableIssues.length === 0) return "";
+        if (current && uploadableIssues.some((issue) => issue.slug === current)) {
+          return current;
+        }
+        if (uploadableIssues.some((issue) => issue.slug === issueFromQuery)) {
+          return issueFromQuery;
+        }
+        return uploadableIssues[0]?.slug || "";
+      });
     });
+    return () => window.cancelAnimationFrame(frameId);
   }, [issueFromQuery, uploadableIssues]);
 
   useEffect(() => {

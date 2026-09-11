@@ -72,6 +72,24 @@ CROX_B2_KEY_ID=
 CROX_B2_APPLICATION_KEY=
 ```
 
+Optional public processed-video storage:
+
+```bash
+CROX_PUBLIC_STORAGE_PROVIDER=s3
+CROX_PUBLIC_STORAGE_BUCKET_NAME=
+CROX_PUBLIC_STORAGE_ENDPOINT_URL=
+CROX_PUBLIC_STORAGE_KEY_ID=
+CROX_PUBLIC_STORAGE_APPLICATION_KEY=
+CROX_PUBLIC_STORAGE_REGION=auto
+CROX_PUBLIC_STORAGE_BASE_URL=https://cdn.croxz.in
+```
+
+When these public storage variables are present, the worker keeps raw user
+uploads in the private B2 bucket and writes processed public videos, thumbnails,
+and safety frames to the public bucket. `CROX_PUBLIC_STORAGE_BASE_URL` controls
+the public playback URL stored on published clips. If it is omitted, the worker
+falls back to `CROX_VIDEO_CDN_BASE_URL`.
+
 Set these on the API service:
 
 ```bash
@@ -126,14 +144,17 @@ NEXT_PUBLIC_CROX_API_BASE_URL=https://your-api-domain
 3. Add API environment variables.
 4. Deploy API and confirm `/health`.
 5. Create the video worker service from `backend`.
-6. Add the same database and B2 environment variables to the worker.
+6. Add the same database, private B2, and optional public storage environment
+   variables to the worker.
 7. Set the worker start command.
 8. Deploy worker and confirm logs show `processed_video_updates=0` when idle.
 9. Upload a test clip.
 10. Confirm the clip moves from `PROCESSING` to `PUBLISHED`, `REVIEW_REQUIRED`,
     or `PROCESSING_FAILED`.
 
-## Current Limitation
+## Processed Video Delivery
 
-Cloudflare CDN publishing is the next stage. Until CDN URLs are configured, the
-processed video can still be served through signed B2 download URLs for testing.
+If public storage is configured, processed clips are uploaded to the public
+bucket and exposed through `CROX_PUBLIC_STORAGE_BASE_URL`. If public storage is
+not configured, processed clips continue to use the private storage signer and
+signed download URLs for testing.

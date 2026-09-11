@@ -632,6 +632,11 @@ function ClipCommentsPanel({
     event.preventDefault();
     setErrorMessage(null);
 
+    if (!isSignedIn) {
+      setErrorMessage("Sign in to comment on this issue clip.");
+      return;
+    }
+
     if (body.trim().length < 2) {
       setErrorMessage("Add a comment before posting.");
       return;
@@ -647,6 +652,11 @@ function ClipCommentsPanel({
   }
 
   async function postComment() {
+    if (!isSignedIn) {
+      setErrorMessage("Sign in to comment on this issue clip.");
+      return;
+    }
+
     setIsSubmitting(true);
     try {
       const comment = await createIssueComment(
@@ -667,6 +677,11 @@ function ClipCommentsPanel({
   }
 
   async function confirmArticle19AndSubmit() {
+    if (!isSignedIn) {
+      setGateErrorMessage("Sign in to continue.");
+      return;
+    }
+
     setGateErrorMessage(null);
     setIsAcknowledging(true);
     try {
@@ -837,7 +852,7 @@ function ClipCommentItem({
   onDeleted: () => void;
   depth?: number;
 }) {
-  const { getToken } = useAuth();
+  const { getToken, isSignedIn } = useAuth();
   const { user: croxUser } = useCurrentCroxUser();
   const [isDeleting, setIsDeleting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -846,6 +861,11 @@ function ClipCommentItem({
   const canDelete = !isDeleted && croxUser?.id === comment.author_user_id;
 
   async function deleteOwnComment() {
+    if (!isSignedIn) {
+      setErrorMessage("Sign in to delete your comment.");
+      return;
+    }
+
     if (!window.confirm("Delete this comment?")) return;
 
     setErrorMessage(null);

@@ -217,6 +217,13 @@ function CroxNavbarAccountMenu() {
     ? user?.primaryEmailAddress?.emailAddress
     : null;
 
+  function handleSignOut() {
+    setIsOpen(false);
+    void signOut(() => {
+      window.location.assign("/");
+    });
+  }
+
   return (
     <div className="relative">
       <button
@@ -257,7 +264,7 @@ function CroxNavbarAccountMenu() {
             </Link>
             <button
               type="button"
-              onClick={() => void signOut({ redirectUrl: "/" })}
+              onClick={handleSignOut}
               className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-bold text-destructive transition hover:bg-destructive/10"
             >
               <LogOut className="size-4" aria-hidden="true" />

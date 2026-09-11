@@ -34,6 +34,11 @@ export function IssueSupportButton({
   const label = isSupporting ? "Remove support" : "Support";
 
   async function toggleSupport() {
+    if (!isSignedIn) {
+      setErrorMessage(`Sign in to support this ${kind}.`);
+      return;
+    }
+
     setIsSaving(true);
     setErrorMessage(null);
     try {

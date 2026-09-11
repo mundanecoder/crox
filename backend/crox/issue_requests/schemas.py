@@ -6,6 +6,8 @@ from crox.issue_requests.models import (
     IssueRequestAttachmentStatus,
     DuplicateCheckStatus,
     IssueRequestAttachmentType,
+    IssueRequestType,
+    IssueUrgencyLevel,
     IssueRequestStatus,
 )
 from crox.users.models import PlatformRole
@@ -39,6 +41,21 @@ class IssueRequestCreate(BaseModel):
     title: str = Field(min_length=8, max_length=160)
     description: str = Field(min_length=20, max_length=3000)
     topic: str = Field(min_length=2, max_length=80)
+    issue_type: IssueRequestType | None = None
+    short_summary: str | None = Field(default=None, max_length=220)
+    urgency_level: IssueUrgencyLevel | None = None
+    why_now: str | None = Field(default=None, max_length=1200)
+    public_interest_reason: str | None = Field(default=None, max_length=1200)
+    affected_groups: list[str] = Field(default_factory=list, max_length=12)
+    affected_scope: str | None = Field(default=None, max_length=1200)
+    impact_started_at: str | None = Field(default=None, max_length=120)
+    is_recurring: bool = False
+    responsible_parties: list[str] = Field(default_factory=list, max_length=12)
+    prior_complaint_reference: str | None = Field(default=None, max_length=220)
+    official_document_note: str | None = Field(default=None, max_length=1200)
+    desired_outcomes: list[str] = Field(default_factory=list, max_length=12)
+    first_public_action: str | None = Field(default=None, max_length=1200)
+    supporting_links: list[str] = Field(default_factory=list, max_length=10)
     scope: str = Field(min_length=2, max_length=40)
     state: str | None = Field(default=None, max_length=80)
     district: str | None = Field(default=None, max_length=80)
@@ -54,6 +71,75 @@ class IssueRequestCreate(BaseModel):
     def validate_requested_help_types(cls, values: list[str]) -> list[str]:
         return normalize_help_types(values)
 
+    @field_validator(
+        "affected_groups",
+        "responsible_parties",
+        "desired_outcomes",
+        "supporting_links",
+    )
+    @classmethod
+    def validate_case_lists(cls, values: list[str]) -> list[str]:
+        normalized: list[str] = []
+        for value in values:
+            item = value.strip()
+            if not item:
+                continue
+            if len(item) > 500:
+                raise ValueError("Case file list items must be 500 characters or fewer.")
+            if item not in normalized:
+                normalized.append(item)
+        return normalized
+
+    @field_validator("short_summary")
+    @classmethod
+    def validate_short_summary(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if len(value) < 30:
+            raise ValueError("Short public summary must be at least 30 characters.")
+        return value
+
+    @field_validator("why_now", "public_interest_reason")
+    @classmethod
+    def validate_brief_reason(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if len(value) < 30:
+            raise ValueError("Issue brief reasons must be at least 30 characters.")
+        return value
+
+    @field_validator(
+        "title",
+        "description",
+        "topic",
+        "short_summary",
+        "why_now",
+        "public_interest_reason",
+        "affected_scope",
+        "impact_started_at",
+        "prior_complaint_reference",
+        "official_document_note",
+        "first_public_action",
+        "scope",
+        "state",
+        "district",
+        "location",
+        "evidence_note",
+        mode="before",
+    )
+    @classmethod
+    def strip_text_fields(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return value.strip()
+
+    @field_validator("district", mode="after")
+    @classmethod
+    def normalize_optional_district(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return value or None
+
 
 class IssueRequestUpdate(IssueRequestCreate):
     pass
@@ -67,6 +153,21 @@ class IssueRequestResponse(BaseModel):
     title: str
     description: str
     topic: str
+    issue_type: IssueRequestType | None
+    short_summary: str | None
+    urgency_level: IssueUrgencyLevel | None
+    why_now: str | None
+    public_interest_reason: str | None
+    affected_groups: list[str] | None = None
+    affected_scope: str | None
+    impact_started_at: str | None
+    is_recurring: bool | None = False
+    responsible_parties: list[str] | None = None
+    prior_complaint_reference: str | None
+    official_document_note: str | None
+    desired_outcomes: list[str] | None = None
+    first_public_action: str | None
+    supporting_links: list[str] | None = None
     scope: str
     state: str | None
     district: str | None
@@ -89,6 +190,21 @@ class IssueRequestResponse(BaseModel):
     pending_title: str | None
     pending_description: str | None
     pending_topic: str | None
+    pending_issue_type: IssueRequestType | None
+    pending_short_summary: str | None
+    pending_urgency_level: IssueUrgencyLevel | None
+    pending_why_now: str | None
+    pending_public_interest_reason: str | None
+    pending_affected_groups: list[str] | None = None
+    pending_affected_scope: str | None
+    pending_impact_started_at: str | None
+    pending_is_recurring: bool | None
+    pending_responsible_parties: list[str] | None = None
+    pending_prior_complaint_reference: str | None
+    pending_official_document_note: str | None
+    pending_desired_outcomes: list[str] | None = None
+    pending_first_public_action: str | None
+    pending_supporting_links: list[str] | None = None
     pending_scope: str | None
     pending_state: str | None
     pending_district: str | None

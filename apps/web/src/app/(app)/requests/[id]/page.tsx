@@ -32,6 +32,21 @@ import {
   issueTopicOptions,
   normalizeCustomIssueTopic,
 } from "@/lib/issue-taxonomy";
+import {
+  affectedGroupLabel,
+  affectedGroupOptions,
+  desiredOutcomeLabel,
+  desiredOutcomeOptions,
+  issueTypeLabel,
+  issueTypeOptions,
+  type AffectedGroup,
+  type DesiredOutcome,
+  type IssueType,
+  type IssueUrgencyLevel,
+  toggleCaseListValue,
+  urgencyLabel,
+  urgencyOptions,
+} from "@/lib/issue-brief";
 import { issueHelpOptions, toggleIssueHelpType } from "@/lib/issue-help";
 import { cn } from "@/lib/utils";
 
@@ -320,10 +335,20 @@ function IssueRequestDetail({
               <span className="rounded-full bg-muted px-2.5 py-1 text-[11px] font-bold text-muted-foreground">
                 {request.scope}
               </span>
+              {request.issue_type ? (
+                <span className="rounded-full bg-muted px-2.5 py-1 text-[11px] font-bold text-muted-foreground">
+                  {issueTypeLabel(request.issue_type)}
+                </span>
+              ) : null}
+              {request.urgency_level ? (
+                <span className="rounded-full bg-destructive/10 px-2.5 py-1 text-[11px] font-bold text-destructive">
+                  {urgencyLabel(request.urgency_level)}
+                </span>
+              ) : null}
             </div>
             <h2 className="mt-3 text-xl font-black leading-7">{request.title}</h2>
             <p className="mt-2 max-w-3xl text-sm leading-6 text-muted-foreground">
-              {request.description}
+              {request.short_summary ?? request.description}
             </p>
           </div>
           <div className="rounded-lg bg-background/70 px-3 py-2 text-xs font-semibold text-muted-foreground ring-1 ring-border/20 dark:ring-white/8">
@@ -416,10 +441,71 @@ function IssueRequestDetail({
           </div>
 
           <section className="rounded-xl bg-muted/18 p-4 ring-1 ring-border/20 dark:ring-white/8">
-            <h3 className="text-sm font-bold">Evidence note</h3>
-            <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-muted-foreground">
-              {request.evidence_note || "No evidence note was added."}
-            </p>
+            <h3 className="text-sm font-bold">Issue brief</h3>
+            <div className="mt-3 grid gap-3 md:grid-cols-2">
+              <BriefDetail label="Detailed problem" value={request.description} />
+              <BriefDetail label="Why now?" value={request.why_now} />
+              <BriefDetail
+                label="Public-interest reason"
+                value={request.public_interest_reason}
+              />
+              <BriefDetail
+                label="Evidence note"
+                value={request.evidence_note || "No evidence note was added."}
+              />
+            </div>
+          </section>
+
+          <section className="rounded-xl bg-muted/18 p-4 ring-1 ring-border/20 dark:ring-white/8">
+            <h3 className="text-sm font-bold">Impact</h3>
+            <div className="mt-3 grid gap-3 md:grid-cols-2">
+              <ListDetail
+                label="Affected groups"
+                values={request.affected_groups?.map(affectedGroupLabel)}
+              />
+              <BriefDetail
+                label="Count, area, or scope affected"
+                value={request.affected_scope}
+              />
+              <BriefDetail label="Since when?" value={request.impact_started_at} />
+              <BriefDetail
+                label="Recurring"
+                value={request.is_recurring ? "Yes" : "No"}
+              />
+            </div>
+          </section>
+
+          <section className="rounded-xl bg-muted/18 p-4 ring-1 ring-border/20 dark:ring-white/8">
+            <h3 className="text-sm font-bold">Accountability</h3>
+            <div className="mt-3 grid gap-3 md:grid-cols-2">
+              <ListDetail
+                label="Who should respond?"
+                values={request.responsible_parties}
+              />
+              <BriefDetail
+                label="Previous complaint / reference"
+                value={request.prior_complaint_reference}
+              />
+              <BriefDetail
+                label="Official document note"
+                value={request.official_document_note}
+              />
+            </div>
+          </section>
+
+          <section className="rounded-xl bg-muted/18 p-4 ring-1 ring-border/20 dark:ring-white/8">
+            <h3 className="text-sm font-bold">Action needed</h3>
+            <div className="mt-3 grid gap-3 md:grid-cols-2">
+              <ListDetail
+                label="Desired outcomes"
+                values={request.desired_outcomes?.map(desiredOutcomeLabel)}
+              />
+              <BriefDetail
+                label="First public action"
+                value={request.first_public_action}
+              />
+              <ListDetail label="Source links" values={request.supporting_links} />
+            </div>
           </section>
 
           {hasCoordinates ? (
@@ -576,13 +662,123 @@ function FactItem({
   );
 }
 
+function BriefDetail({
+  label,
+  value,
+}: {
+  label: string;
+  value: string | null | undefined;
+}) {
+  if (!value) return null;
+
+  return (
+    <div className="rounded-lg bg-background/70 p-3 ring-1 ring-border/20 dark:ring-white/8">
+      <p className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+        {label}
+      </p>
+      <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-muted-foreground">
+        {value}
+      </p>
+    </div>
+  );
+}
+
+function ListDetail({
+  label,
+  values,
+}: {
+  label: string;
+  values: string[] | null | undefined;
+}) {
+  const visibleValues = values?.filter(Boolean) ?? [];
+  if (visibleValues.length === 0) return null;
+
+  return (
+    <div className="rounded-lg bg-background/70 p-3 ring-1 ring-border/20 dark:ring-white/8">
+      <p className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+        {label}
+      </p>
+      <div className="mt-2 flex flex-wrap gap-1.5">
+        {visibleValues.map((value) => (
+          <span
+            key={value}
+            className="rounded-full bg-muted px-2 py-1 text-xs font-bold text-muted-foreground"
+          >
+            {value}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function formatCaseList(values: string[] | null | undefined) {
+  const visibleValues = values?.filter(Boolean) ?? [];
+  return visibleValues.length ? visibleValues.join(", ") : null;
+}
+
 function PendingUpdateSummary({ request }: { request: IssueRequest }) {
   const rows = [
     ["Title", request.title, request.pending_title],
     ["Topic", request.topic, request.pending_topic],
+    ["Issue type", issueTypeLabel(request.issue_type), issueTypeLabel(request.pending_issue_type)],
+    ["Short summary", request.short_summary, request.pending_short_summary],
+    ["Urgency", urgencyLabel(request.urgency_level), urgencyLabel(request.pending_urgency_level)],
     ["Scope", request.scope, request.pending_scope],
     ["Location", request.location, request.pending_location],
     ["Description", request.description, request.pending_description],
+    ["Why now", request.why_now, request.pending_why_now],
+    [
+      "Public-interest reason",
+      request.public_interest_reason,
+      request.pending_public_interest_reason,
+    ],
+    [
+      "Affected groups",
+      formatCaseList(request.affected_groups?.map(affectedGroupLabel)),
+      formatCaseList(request.pending_affected_groups?.map(affectedGroupLabel)),
+    ],
+    ["Affected scope", request.affected_scope, request.pending_affected_scope],
+    ["Since when", request.impact_started_at, request.pending_impact_started_at],
+    [
+      "Recurring",
+      request.is_recurring ? "Yes" : "No",
+      request.pending_is_recurring === null
+        ? null
+        : request.pending_is_recurring
+          ? "Yes"
+          : "No",
+    ],
+    [
+      "Responsible parties",
+      formatCaseList(request.responsible_parties),
+      formatCaseList(request.pending_responsible_parties),
+    ],
+    [
+      "Previous complaint",
+      request.prior_complaint_reference,
+      request.pending_prior_complaint_reference,
+    ],
+    [
+      "Official document note",
+      request.official_document_note,
+      request.pending_official_document_note,
+    ],
+    [
+      "Desired outcomes",
+      formatCaseList(request.desired_outcomes?.map(desiredOutcomeLabel)),
+      formatCaseList(request.pending_desired_outcomes?.map(desiredOutcomeLabel)),
+    ],
+    [
+      "First public action",
+      request.first_public_action,
+      request.pending_first_public_action,
+    ],
+    [
+      "Source links",
+      formatCaseList(request.supporting_links),
+      formatCaseList(request.pending_supporting_links),
+    ],
     ["Evidence note", request.evidence_note || "No note", request.pending_evidence_note || "No note"],
   ].filter(([, current, pending]) => pending !== null && current !== pending);
 
@@ -628,10 +824,63 @@ function IssueRequestEditForm({
   const [description, setDescription] = useState(
     request.pending_description ?? request.description,
   );
+  const [issueType, setIssueType] = useState<IssueType | "">(
+    request.pending_issue_type ?? request.issue_type ?? "",
+  );
+  const [shortSummary, setShortSummary] = useState(
+    request.pending_short_summary ?? request.short_summary ?? "",
+  );
+  const [urgencyLevel, setUrgencyLevel] = useState<IssueUrgencyLevel | "">(
+    request.pending_urgency_level ?? request.urgency_level ?? "",
+  );
+  const [whyNow, setWhyNow] = useState(
+    request.pending_why_now ?? request.why_now ?? "",
+  );
+  const [publicInterestReason, setPublicInterestReason] = useState(
+    request.pending_public_interest_reason ?? request.public_interest_reason ?? "",
+  );
+  const [affectedGroups, setAffectedGroups] = useState<AffectedGroup[]>(
+    request.pending_affected_groups ?? request.affected_groups ?? [],
+  );
+  const [affectedScope, setAffectedScope] = useState(
+    request.pending_affected_scope ?? request.affected_scope ?? "",
+  );
+  const [impactStartedAt, setImpactStartedAt] = useState(
+    request.pending_impact_started_at ?? request.impact_started_at ?? "",
+  );
+  const [isRecurring, setIsRecurring] = useState(
+    request.pending_is_recurring ?? request.is_recurring ?? false,
+  );
+  const [responsibleParties, setResponsibleParties] = useState(
+    listToTextarea(
+      request.pending_responsible_parties ?? request.responsible_parties ?? [],
+    ),
+  );
+  const [priorComplaintReference, setPriorComplaintReference] = useState(
+    request.pending_prior_complaint_reference ??
+      request.prior_complaint_reference ??
+      "",
+  );
+  const [officialDocumentNote, setOfficialDocumentNote] = useState(
+    request.pending_official_document_note ?? request.official_document_note ?? "",
+  );
+  const [desiredOutcomes, setDesiredOutcomes] = useState<DesiredOutcome[]>(
+    request.pending_desired_outcomes ?? request.desired_outcomes ?? [],
+  );
+  const [firstPublicAction, setFirstPublicAction] = useState(
+    request.pending_first_public_action ?? request.first_public_action ?? "",
+  );
+  const [supportingLinks, setSupportingLinks] = useState(
+    listToTextarea(request.pending_supporting_links ?? request.supporting_links ?? []),
+  );
   const [selectedTopic, setSelectedTopic] = useState(knownTopic?.value ?? "other");
   const [customTopic, setCustomTopic] = useState(knownTopic ? "" : initialTopic);
   const [selectedScope, setSelectedScope] = useState(
     request.pending_scope ?? request.scope,
+  );
+  const [state, setState] = useState(request.pending_state ?? request.state ?? "");
+  const [district, setDistrict] = useState(
+    request.pending_district ?? request.district ?? "",
   );
   const [location, setLocation] = useState(
     request.pending_location ?? request.location,
@@ -657,13 +906,68 @@ function IssueRequestEditForm({
     event.preventDefault();
     setFormError(null);
 
-    if (title.trim().length < 8) {
-      setFormError("Add a clearer issue title.");
+    if (title.trim().length < 12) {
+      setFormError("Add a clearer issue title with at least 12 characters.");
       return;
     }
 
-    if (description.trim().length < 20) {
-      setFormError("Add a few more facts for moderators.");
+    if (!issueType) {
+      setFormError("Select the issue type.");
+      return;
+    }
+
+    if (shortSummary.trim().length < 30 || shortSummary.trim().length > 220) {
+      setFormError("Add a public summary between 30 and 220 characters.");
+      return;
+    }
+
+    if (description.trim().length < 80) {
+      setFormError("Add a detailed problem statement with at least 80 characters.");
+      return;
+    }
+
+    if (!urgencyLevel) {
+      setFormError("Select the urgency level.");
+      return;
+    }
+
+    if (whyNow.trim().length < 30) {
+      setFormError("Explain why this issue should be opened now.");
+      return;
+    }
+
+    if (publicInterestReason.trim().length < 30) {
+      setFormError("Explain why this is a public-interest issue.");
+      return;
+    }
+
+    if (affectedGroups.length === 0) {
+      setFormError("Select who is affected.");
+      return;
+    }
+
+    if (affectedScope.trim().length < 10) {
+      setFormError("Add the affected count, area, or public scope.");
+      return;
+    }
+
+    if (responsibleParties.trim().length < 2) {
+      setFormError("Add who should respond, or write unknown.");
+      return;
+    }
+
+    if (desiredOutcomes.length === 0) {
+      setFormError("Select at least one desired outcome.");
+      return;
+    }
+
+    if (firstPublicAction.trim().length < 20) {
+      setFormError("Add the first public action Croxz should support.");
+      return;
+    }
+
+    if (state.trim().length < 2) {
+      setFormError("Add the state for this issue.");
       return;
     }
 
@@ -690,7 +994,24 @@ function IssueRequestEditForm({
       title: title.trim(),
       description: description.trim(),
       topic,
+      issue_type: issueType,
+      short_summary: shortSummary.trim(),
+      urgency_level: urgencyLevel,
+      why_now: whyNow.trim(),
+      public_interest_reason: publicInterestReason.trim(),
+      affected_groups: affectedGroups,
+      affected_scope: affectedScope.trim(),
+      impact_started_at: impactStartedAt.trim() || null,
+      is_recurring: isRecurring,
+      responsible_parties: splitTextareaList(responsibleParties),
+      prior_complaint_reference: priorComplaintReference.trim() || null,
+      official_document_note: officialDocumentNote.trim() || null,
+      desired_outcomes: desiredOutcomes,
+      first_public_action: firstPublicAction.trim(),
+      supporting_links: splitTextareaList(supportingLinks),
       scope: selectedScope,
+      state: state.trim(),
+      district: district.trim() || null,
       location: location.trim(),
       latitude: Number(coordinates.latitude.toFixed(6)),
       longitude: Number(coordinates.longitude.toFixed(6)),
@@ -739,9 +1060,64 @@ function IssueRequestEditForm({
           />
         </label>
 
+        <div className="grid items-start gap-4 lg:grid-cols-2">
+          <div className="grid gap-2 self-start">
+            <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              Issue type
+            </span>
+            <select
+              value={issueType}
+              onChange={(event) => setIssueType(event.target.value as IssueType)}
+              className="h-11 w-full rounded-lg bg-background px-3 text-sm font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+            >
+              <option value="">Select issue type</option>
+              {issueTypeOptions.map((type) => (
+                <option key={type.value} value={type.value}>
+                  {type.label} - {type.hint}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="grid gap-2 self-start">
+            <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              Urgency
+            </span>
+            <select
+              value={urgencyLevel}
+              onChange={(event) =>
+                setUrgencyLevel(event.target.value as IssueUrgencyLevel)
+              }
+              className="h-11 w-full rounded-lg bg-background px-3 text-sm font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+            >
+              <option value="">Select urgency</option>
+              {urgencyOptions.map((urgency) => (
+                <option key={urgency.value} value={urgency.value}>
+                  {urgency.label} - {urgency.hint}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <label className="grid gap-1.5">
+          <span className="flex items-center justify-between gap-3 text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+            Short public summary
+            <span className="text-[10px] normal-case tracking-normal text-muted-foreground">
+              {shortSummary.trim().length}/220
+            </span>
+          </span>
+          <textarea
+            value={shortSummary}
+            onChange={(event) => setShortSummary(event.target.value)}
+            rows={3}
+            className="w-full resize-none rounded-lg bg-background px-3 py-2.5 text-sm leading-6 outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+          />
+        </label>
+
         <label className="grid gap-1.5">
           <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
-            Facts for review
+            Detailed problem statement
           </span>
           <textarea
             value={description}
@@ -750,6 +1126,176 @@ function IssueRequestEditForm({
             className="w-full resize-none rounded-lg bg-background px-3 py-2.5 text-sm leading-6 outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
           />
         </label>
+
+        <div className="grid gap-4 lg:grid-cols-2">
+          <label className="grid gap-1.5">
+            <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              Why now?
+            </span>
+            <textarea
+              value={whyNow}
+              onChange={(event) => setWhyNow(event.target.value)}
+              rows={3}
+              className="w-full resize-none rounded-lg bg-background px-3 py-2.5 text-sm leading-6 outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+            />
+          </label>
+          <label className="grid gap-1.5">
+            <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              Public-interest reason
+            </span>
+            <textarea
+              value={publicInterestReason}
+              onChange={(event) => setPublicInterestReason(event.target.value)}
+              rows={3}
+              className="w-full resize-none rounded-lg bg-background px-3 py-2.5 text-sm leading-6 outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+            />
+          </label>
+        </div>
+
+        <section className="rounded-xl bg-background/60 p-3 ring-1 ring-border/20 dark:ring-white/8">
+          <h4 className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+            Impact
+          </h4>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {affectedGroupOptions.map((option) => {
+              const selected = affectedGroups.includes(option.value);
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  onClick={() =>
+                    setAffectedGroups((current) =>
+                      toggleCaseListValue(current, option.value),
+                    )
+                  }
+                  className={cn(
+                    "rounded-lg px-2.5 py-1.5 text-xs font-bold ring-1 transition",
+                    selected
+                      ? "bg-brand text-primary-foreground ring-brand"
+                      : "bg-background text-muted-foreground ring-border/25 hover:text-foreground",
+                  )}
+                >
+                  {option.label}
+                </button>
+              );
+            })}
+          </div>
+          <div className="mt-3 grid gap-3 lg:grid-cols-2">
+            <label className="grid gap-1.5">
+              <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                Count, area, or scope affected
+              </span>
+              <textarea
+                value={affectedScope}
+                onChange={(event) => setAffectedScope(event.target.value)}
+                rows={3}
+                className="w-full resize-none rounded-lg bg-background px-3 py-2.5 text-sm leading-6 outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+              />
+            </label>
+            <div className="space-y-3">
+              <label className="grid gap-1.5">
+                <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                  Since when?
+                </span>
+                <input
+                  value={impactStartedAt}
+                  onChange={(event) => setImpactStartedAt(event.target.value)}
+                  className="h-11 w-full rounded-lg bg-background px-3 text-sm font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+                />
+              </label>
+              <label className="flex items-center justify-between gap-3 rounded-lg bg-background px-3 py-3 ring-1 ring-border/25">
+                <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                  Recurring issue
+                </span>
+                <input
+                  type="checkbox"
+                  checked={isRecurring}
+                  onChange={(event) => setIsRecurring(event.target.checked)}
+                  className="size-4 accent-brand"
+                />
+              </label>
+            </div>
+          </div>
+        </section>
+
+        <section className="grid gap-4 rounded-xl bg-background/60 p-3 ring-1 ring-border/20 dark:ring-white/8 lg:grid-cols-2">
+          <label className="grid gap-1.5">
+            <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              Who should respond?
+            </span>
+            <textarea
+              value={responsibleParties}
+              onChange={(event) => setResponsibleParties(event.target.value)}
+              rows={4}
+              placeholder="One department, authority, contractor, or unknown per line."
+              className="w-full resize-none rounded-lg bg-background px-3 py-2.5 text-sm leading-6 outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+            />
+          </label>
+          <div className="space-y-3">
+            <label className="grid gap-1.5">
+              <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                Previous complaint / reference
+              </span>
+              <input
+                value={priorComplaintReference}
+                onChange={(event) => setPriorComplaintReference(event.target.value)}
+                className="h-11 w-full rounded-lg bg-background px-3 text-sm font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+              />
+            </label>
+            <label className="grid gap-1.5">
+              <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                Official document note
+              </span>
+              <textarea
+                value={officialDocumentNote}
+                onChange={(event) => setOfficialDocumentNote(event.target.value)}
+                rows={3}
+                className="w-full resize-none rounded-lg bg-background px-3 py-2.5 text-sm leading-6 outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+              />
+            </label>
+          </div>
+        </section>
+
+        <section className="rounded-xl bg-background/60 p-3 ring-1 ring-border/20 dark:ring-white/8">
+          <h4 className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+            Desired action
+          </h4>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {desiredOutcomeOptions.map((option) => {
+              const selected = desiredOutcomes.includes(option.value);
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  onClick={() =>
+                    setDesiredOutcomes((current) =>
+                      toggleCaseListValue(current, option.value),
+                    )
+                  }
+                  className={cn(
+                    "rounded-lg px-2.5 py-1.5 text-xs font-bold ring-1 transition",
+                    selected
+                      ? "bg-brand text-primary-foreground ring-brand"
+                      : "bg-background text-muted-foreground ring-border/25 hover:text-foreground",
+                  )}
+                >
+                  {option.label}
+                </button>
+              );
+            })}
+          </div>
+          <label className="mt-3 grid gap-1.5">
+            <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              First public action
+            </span>
+            <textarea
+              value={firstPublicAction}
+              onChange={(event) => setFirstPublicAction(event.target.value)}
+              rows={3}
+              className="w-full resize-none rounded-lg bg-background px-3 py-2.5 text-sm leading-6 outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+            />
+          </label>
+        </section>
 
         <div className="grid items-start gap-4 lg:grid-cols-2">
           <div className="grid gap-2 self-start">
@@ -856,16 +1402,52 @@ function IssueRequestEditForm({
           />
         </label>
 
+        <div className="grid gap-4 lg:grid-cols-2">
+          <label className="grid gap-1.5">
+            <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              State
+            </span>
+            <input
+              value={state}
+              onChange={(event) => setState(event.target.value)}
+              className="h-11 w-full rounded-lg bg-background px-3 text-sm font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+            />
+          </label>
+          <label className="grid gap-1.5">
+            <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              District
+            </span>
+            <input
+              value={district}
+              onChange={(event) => setDistrict(event.target.value)}
+              className="h-11 w-full rounded-lg bg-background px-3 text-sm font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+            />
+          </label>
+        </div>
+
         <IssueLocationPicker value={coordinates} onChange={setCoordinates} />
 
         <label className="grid gap-1.5">
           <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
-            Evidence note or source link
+            Evidence note
           </span>
           <textarea
             value={evidenceNote}
             onChange={(event) => setEvidenceNote(event.target.value)}
             rows={3}
+            className="w-full resize-none rounded-lg bg-background px-3 py-2.5 text-sm leading-6 outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+          />
+        </label>
+
+        <label className="grid gap-1.5">
+          <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+            Source links
+          </span>
+          <textarea
+            value={supportingLinks}
+            onChange={(event) => setSupportingLinks(event.target.value)}
+            rows={3}
+            placeholder="One link per line."
             className="w-full resize-none rounded-lg bg-background px-3 py-2.5 text-sm leading-6 outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
           />
         </label>
@@ -929,4 +1511,15 @@ function formatDateTime(value: string) {
     dateStyle: "medium",
     timeStyle: "short",
   }).format(new Date(value));
+}
+
+function listToTextarea(values: string[] | null | undefined) {
+  return (values ?? []).filter(Boolean).join("\n");
+}
+
+function splitTextareaList(value: string) {
+  return value
+    .split(/\r?\n|,/)
+    .map((item) => item.trim())
+    .filter(Boolean);
 }

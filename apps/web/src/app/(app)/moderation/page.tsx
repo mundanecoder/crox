@@ -45,6 +45,12 @@ import {
   type PublicIssueComment,
 } from "@/lib/crox-issues";
 import { can, type CroxUser } from "@/lib/crox-permissions";
+import {
+  affectedGroupLabel,
+  desiredOutcomeLabel,
+  issueTypeLabel,
+  urgencyLabel,
+} from "@/lib/issue-brief";
 import { issueHelpLabel, issueHelpOptions } from "@/lib/issue-help";
 import { issueScopeOptions, issueTopicOptions } from "@/lib/issue-taxonomy";
 import { cn } from "@/lib/utils";
@@ -2174,6 +2180,11 @@ function RequestQueueCard({
             <span className="rounded-full bg-brand/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.08em] text-brand">
               {request.topic}
             </span>
+            {request.pending_urgency_level ?? request.urgency_level ? (
+              <span className="rounded-full bg-destructive/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.08em] text-destructive">
+                {urgencyLabel(request.pending_urgency_level ?? request.urgency_level)}
+              </span>
+            ) : null}
             {request.pending_update_created_at ? (
               <span className="rounded-full bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.08em] text-amber-700 dark:text-amber-300">
                 Pending edit
@@ -2191,7 +2202,10 @@ function RequestQueueCard({
         />
       </div>
       <p className="mt-2 line-clamp-2 text-xs leading-5 text-muted-foreground">
-        {request.pending_description ?? request.description}
+        {request.pending_short_summary ??
+          request.short_summary ??
+          request.pending_description ??
+          request.description}
       </p>
       <div className="mt-3 grid gap-1.5 text-[11px] font-semibold text-muted-foreground">
         <span className="flex items-center gap-1.5">
@@ -2289,6 +2303,16 @@ function IssueReviewPanel({
             <span className="rounded-full bg-muted px-2 py-1 text-[11px] font-bold text-muted-foreground">
               {request.pending_scope ?? request.scope}
             </span>
+            {request.pending_issue_type ?? request.issue_type ? (
+              <span className="rounded-full bg-muted px-2 py-1 text-[11px] font-bold text-muted-foreground">
+                {issueTypeLabel(request.pending_issue_type ?? request.issue_type)}
+              </span>
+            ) : null}
+            {request.pending_urgency_level ?? request.urgency_level ? (
+              <span className="rounded-full bg-destructive/10 px-2 py-1 text-[11px] font-bold text-destructive">
+                {urgencyLabel(request.pending_urgency_level ?? request.urgency_level)}
+              </span>
+            ) : null}
             <DuplicateBadge status={request.duplicate_check_status} />
             {request.pending_update_created_at ? (
               <span className="rounded-full bg-amber-500/10 px-2 py-1 text-[11px] font-bold text-amber-700 dark:text-amber-300">
@@ -2302,7 +2326,10 @@ function IssueReviewPanel({
                 {request.pending_title ?? request.title}
               </h2>
               <p className="mt-2 max-w-4xl text-sm leading-6 text-muted-foreground">
-                {request.pending_description ?? request.description}
+                {request.pending_short_summary ??
+                  request.short_summary ??
+                  request.pending_description ??
+                  request.description}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -2350,6 +2377,95 @@ function IssueReviewPanel({
         >
           <div className="space-y-3">
             {request.pending_update_created_at ? <PendingUpdateSummary request={request} /> : null}
+
+            <div className="grid gap-3 md:grid-cols-2">
+              <BriefBlock
+                label="Detailed problem statement"
+                value={request.pending_description ?? request.description}
+              />
+              <BriefBlock
+                label="Why now?"
+                value={request.pending_why_now ?? request.why_now}
+              />
+              <BriefBlock
+                label="Public-interest reason"
+                value={
+                  request.pending_public_interest_reason ??
+                  request.public_interest_reason
+                }
+              />
+            </div>
+
+            <div className="grid gap-3 md:grid-cols-2">
+              <BriefBlock
+                label="Affected groups"
+                value={caseListDisplay(
+                  request.pending_affected_groups ?? request.affected_groups,
+                  affectedGroupLabel,
+                )}
+              />
+              <BriefBlock
+                label="Count, area, or scope affected"
+                value={request.pending_affected_scope ?? request.affected_scope}
+              />
+              <BriefBlock
+                label="Since when?"
+                value={request.pending_impact_started_at ?? request.impact_started_at}
+              />
+              <BriefBlock
+                label="Recurring"
+                value={
+                  request.pending_is_recurring ?? request.is_recurring ? "Yes" : "No"
+                }
+              />
+            </div>
+
+            <div className="grid gap-3 md:grid-cols-2">
+              <BriefBlock
+                label="Who should respond?"
+                value={caseListDisplay(
+                  request.pending_responsible_parties ??
+                    request.responsible_parties,
+                )}
+              />
+              <BriefBlock
+                label="Previous complaint / reference"
+                value={
+                  request.pending_prior_complaint_reference ??
+                  request.prior_complaint_reference
+                }
+              />
+              <BriefBlock
+                label="Official document note"
+                value={
+                  request.pending_official_document_note ??
+                  request.official_document_note
+                }
+              />
+            </div>
+
+            <div className="grid gap-3 md:grid-cols-2">
+              <BriefBlock
+                label="Desired outcomes"
+                value={caseListDisplay(
+                  request.pending_desired_outcomes ?? request.desired_outcomes,
+                  desiredOutcomeLabel,
+                )}
+              />
+              <BriefBlock
+                label="First public action"
+                value={
+                  request.pending_first_public_action ??
+                  request.first_public_action
+                }
+              />
+              <BriefBlock
+                label="Source links"
+                value={caseListDisplay(
+                  request.pending_supporting_links ?? request.supporting_links,
+                )}
+              />
+            </div>
 
             <div className="grid gap-3 md:grid-cols-3">
               <FactCard
@@ -2613,9 +2729,64 @@ function PendingUpdateSummary({ request }: { request: IssueRequest }) {
   const rows = [
     ["Title", request.title, request.pending_title],
     ["Topic", request.topic, request.pending_topic],
+    ["Issue type", issueTypeLabel(request.issue_type), issueTypeLabel(request.pending_issue_type)],
+    ["Short summary", request.short_summary, request.pending_short_summary],
+    ["Urgency", urgencyLabel(request.urgency_level), urgencyLabel(request.pending_urgency_level)],
     ["Scope", request.scope, request.pending_scope],
     ["Location", request.location, request.pending_location],
     ["Description", request.description, request.pending_description],
+    ["Why now", request.why_now, request.pending_why_now],
+    [
+      "Public-interest reason",
+      request.public_interest_reason,
+      request.pending_public_interest_reason,
+    ],
+    [
+      "Affected groups",
+      caseListDisplay(request.affected_groups, affectedGroupLabel),
+      caseListDisplay(request.pending_affected_groups, affectedGroupLabel),
+    ],
+    ["Affected scope", request.affected_scope, request.pending_affected_scope],
+    ["Since when", request.impact_started_at, request.pending_impact_started_at],
+    [
+      "Recurring",
+      request.is_recurring ? "Yes" : "No",
+      request.pending_is_recurring === null
+        ? null
+        : request.pending_is_recurring
+          ? "Yes"
+          : "No",
+    ],
+    [
+      "Responsible parties",
+      caseListDisplay(request.responsible_parties),
+      caseListDisplay(request.pending_responsible_parties),
+    ],
+    [
+      "Previous complaint",
+      request.prior_complaint_reference,
+      request.pending_prior_complaint_reference,
+    ],
+    [
+      "Official document note",
+      request.official_document_note,
+      request.pending_official_document_note,
+    ],
+    [
+      "Desired outcomes",
+      caseListDisplay(request.desired_outcomes, desiredOutcomeLabel),
+      caseListDisplay(request.pending_desired_outcomes, desiredOutcomeLabel),
+    ],
+    [
+      "First public action",
+      request.first_public_action,
+      request.pending_first_public_action,
+    ],
+    [
+      "Source links",
+      caseListDisplay(request.supporting_links),
+      caseListDisplay(request.pending_supporting_links),
+    ],
     [
       "Evidence note",
       request.evidence_note || "No note",
@@ -2649,6 +2820,33 @@ function PendingUpdateSummary({ request }: { request: IssueRequest }) {
       </div>
     </section>
   );
+}
+
+function BriefBlock({
+  label,
+  value,
+}: {
+  label: string;
+  value: string | null | undefined;
+}) {
+  if (!value) return null;
+
+  return (
+    <div className="rounded-lg bg-muted/20 p-3 ring-1 ring-border/20 dark:ring-white/8">
+      <p className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+        {label}
+      </p>
+      <p className="mt-2 text-sm leading-6 text-muted-foreground">{value}</p>
+    </div>
+  );
+}
+
+function caseListDisplay(
+  values: string[] | null | undefined,
+  labeler: (value: string) => string = (value) => value,
+) {
+  const visibleValues = values?.map(labeler).filter(Boolean) ?? [];
+  return visibleValues.length ? visibleValues.join(", ") : null;
 }
 
 function CommentReviewCard({
