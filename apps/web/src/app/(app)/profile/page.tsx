@@ -66,7 +66,7 @@ export default function ProfilePage() {
   const isLoading = !isClerkLoaded || isCroxUserLoading;
   const displayName = croxPublicDisplayName(
     croxUser,
-    clerkUser?.fullName ?? clerkUser?.firstName ?? "Crox user",
+    clerkUser?.fullName ?? clerkUser?.firstName ?? "Croxz user",
   );
   const username = croxUser?.username ? `@${croxUser.username}` : null;
   const shouldShowHandleUnderName = Boolean(

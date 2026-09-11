@@ -5,7 +5,7 @@ import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 
-import { CroxLogoMark } from "@/components/app/crox-logo-mark";
+import { CroxLogoMark, CroxzWordmark } from "@/components/app/crox-logo-mark";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -60,8 +60,8 @@ export function CroxAuthCard({ mode }: CroxAuthCardProps) {
       <div className="grid w-full max-w-5xl gap-8 lg:grid-cols-[1.05fr_.95fr] lg:items-center">
         <section className="space-y-8">
           <Link href="/" className="inline-flex items-center gap-2 text-xl font-bold">
-            <CroxLogoMark className="size-9 bg-primary text-primary-foreground shadow-primary/15" />
-            Crox
+            <CroxLogoMark className="size-9" />
+            <CroxzWordmark className="text-xl" />
           </Link>
 
           <div className="space-y-5">
@@ -93,7 +93,7 @@ export function CroxAuthCard({ mode }: CroxAuthCardProps) {
           <div className="space-y-6">
             <div className="space-y-2">
               <p className="text-sm font-semibold text-primary">
-                {isSignUp ? "Create your Crox account" : "Continue to Crox"}
+                {isSignUp ? "Create your Croxz account" : "Continue to Croxz"}
               </p>
               <h2 className="text-2xl font-bold">
                 {isSignUp
@@ -101,7 +101,7 @@ export function CroxAuthCard({ mode }: CroxAuthCardProps) {
                   : "Sign in and continue where your issue work left off."}
               </h2>
               <p className="text-sm leading-6 text-muted-foreground">
-                Google is used only for login. Crox roles, credits, issue
+                Google is used only for login. Croxz roles, credits, issue
                 permissions, and verification are managed separately inside the
                 platform.
               </p>

@@ -567,7 +567,7 @@ export default function RequestIssuePage() {
           <IssueRequestPreviewCard
             attachments={attachments}
             creatorImageUrl={user?.imageUrl}
-            creatorName={user?.fullName ?? user?.firstName ?? "Crox user"}
+            creatorName={user?.fullName ?? user?.firstName ?? "Croxz user"}
             description={description}
             location={location}
             scope={selectedScope}

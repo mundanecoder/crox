@@ -17,7 +17,7 @@ export function IssueBylineChoice({
     {
       value: false,
       icon: "material-symbols:shield-lock-rounded",
-      title: "Post as Crox user",
+      title: "Post as Croxz user",
       detail: "Your name is hidden on the public room.",
     },
     {

@@ -52,7 +52,7 @@ export function IssueRequestPreviewCard({
   const activeAttachment =
     visibleAttachments[Math.min(activeIndex, visibleAttachments.length - 1)] ??
     null;
-  const publicName = showCreatorName ? creatorName : "Crox user";
+  const publicName = showCreatorName ? creatorName : "Croxz user";
   const evidenceCount = visibleAttachments.length;
 
   function showPrevious() {

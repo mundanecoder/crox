@@ -10,7 +10,7 @@ export default function Mission() {
             A place where public pain becomes public record.
           </h2>
           <p className="mt-5 max-w-xl text-base font-medium leading-7 text-muted-foreground">
-            Crox is not about one political party. It is about systems,
+            Croxz is not about one political party. It is about systems,
             responsibility, evidence, and people working together until an issue
             gets a visible path forward.
           </p>
@@ -25,7 +25,7 @@ export default function Mission() {
           <iframe
             className="aspect-video w-full"
             src="https://www.youtube.com/embed/UqdLf3Ghr30"
-            title="Crox mission video"
+            title="Croxz mission video"
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
             allowFullScreen
           />

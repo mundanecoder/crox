@@ -51,7 +51,7 @@ const faqs = [
     group: "Issue rooms",
     question: "Can an issue be local, state-wide, or India-wide?",
     answer:
-      "Yes. Crox can support ward, village, district, state, sector, and India-wide issues. The location level should match the real problem, not the loudest discussion.",
+      "Yes. Croxz can support ward, village, district, state, sector, and India-wide issues. The location level should match the real problem, not the loudest discussion.",
   },
   {
     group: "Issue rooms",
@@ -61,7 +61,7 @@ const faqs = [
   },
   {
     group: "Credits",
-    question: "What are credits in Crox?",
+    question: "What are credits in Croxz?",
     answer:
       "Credits are a participation budget. They stop random commenting and spam by limiting low-quality activity while still allowing real people to support, submit evidence, mark themselves affected, and join focused discussion.",
   },
@@ -91,7 +91,7 @@ const faqs = [
   },
   {
     group: "Moderation",
-    question: "How will Crox avoid becoming random social media?",
+    question: "How will Croxz avoid becoming random social media?",
     answer:
       "Posts must belong to issue rooms. AI can screen relevance, duplication, abuse, and evidence quality, but human moderators make final decisions for visibility, escalation, merging, and penalties.",
   },
@@ -145,9 +145,9 @@ const faqs = [
   },
   {
     group: "Scope",
-    question: "What kind of public problems can Crox support?",
+    question: "What kind of public problems can Croxz support?",
     answer:
-      "Crox is built for public problems that need evidence, coordination, and accountability: floods, health, education, water, sanitation, public funds, safety, rights, governance, and any issue where people need a focused public record.",
+      "Croxz is built for public problems that need evidence, coordination, and accountability: floods, health, education, water, sanitation, public funds, safety, rights, governance, and any issue where people need a focused public record.",
   },
   {
     group: "Scope",
@@ -182,7 +182,7 @@ export default function FAQ() {
             Designed for focus before scale.
           </h2>
           <p className="mt-5 max-w-md text-sm font-medium leading-6 text-muted-foreground">
-            Crox should grow without becoming another noisy feed. These rules
+            Croxz should grow without becoming another noisy feed. These rules
             explain how issue requests, credits, roles, and moderation keep the
             platform useful.
           </p>

@@ -14,7 +14,7 @@ import {
 import Link from "next/link";
 import { useState } from "react";
 
-import { CroxLogoMark } from "@/components/app/crox-logo-mark";
+import { CroxLogoMark, CroxzWordmark } from "@/components/app/crox-logo-mark";
 import { siteConfig } from "@/config/site";
 import { useCurrentCroxUser } from "@/hooks/current-crox-user-provider";
 import { croxPublicDisplayName } from "@/lib/crox-permissions";
@@ -43,7 +43,7 @@ export default function Navbar({
         <nav className="flex h-16 items-center justify-between rounded-b-xl border-x border-b border-border/55 bg-background/82 px-4 shadow-md backdrop-blur-xl dark:border-white/10 dark:bg-background/86">
           <a href={siteConfig.url} className="flex items-center gap-2 text-xl font-bold text-foreground">
             <CroxLogoMark />
-            {siteConfig.name}
+            <CroxzWordmark className="text-xl" />
           </a>
 
           <div className="hidden items-center gap-6 md:flex">
@@ -210,7 +210,7 @@ function CroxNavbarAccountMenu() {
   const [isOpen, setIsOpen] = useState(false);
   const displayName = croxPublicDisplayName(
     croxUser,
-    user?.fullName ?? user?.firstName ?? "Crox user",
+    user?.fullName ?? user?.firstName ?? "Croxz user",
   );
   const email = croxUser?.show_email_on_profile
     ? user?.primaryEmailAddress?.emailAddress ?? "Signed in"

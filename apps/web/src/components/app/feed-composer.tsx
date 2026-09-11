@@ -218,7 +218,7 @@ export function FeedComposer() {
             <div className="flex min-w-0 flex-1 items-center gap-2.5">
               <UserAvatar
                 imageUrl={user?.imageUrl}
-                name={user?.fullName ?? user?.firstName ?? "Crox user"}
+                name={user?.fullName ?? user?.firstName ?? "Croxz user"}
                 size="md"
               />
               <button
@@ -309,7 +309,7 @@ export function FeedComposer() {
           <div className="flex min-w-0 items-center gap-2">
             <UserAvatar
               imageUrl={user?.imageUrl}
-              name={user?.fullName ?? user?.firstName ?? "Crox user"}
+              name={user?.fullName ?? user?.firstName ?? "Croxz user"}
               size="md"
             />
             <div className="min-w-0">
@@ -561,7 +561,7 @@ export function FeedComposer() {
           <IssueRequestPreviewCard
             attachments={attachments}
             creatorImageUrl={user?.imageUrl}
-            creatorName={user?.fullName ?? user?.firstName ?? "Crox user"}
+            creatorName={user?.fullName ?? user?.firstName ?? "Croxz user"}
             description={description}
             location={location}
             scope={selectedScope}

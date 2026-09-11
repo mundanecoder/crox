@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" width="1000" height="1000" fill="none">
+  <g id="top-person" stroke="currentColor" stroke-width="92" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M365 285 L500 420 L635 285" />
+    <circle cx="500" cy="135" r="48" fill="currentColor" stroke="none" />
+  </g>
+  <g id="left-person" stroke="currentColor" stroke-width="92" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M285 365 L420 500 L285 635" />
+    <circle cx="135" cy="500" r="48" fill="currentColor" stroke="none" />
+  </g>
+  <g id="right-person" stroke="currentColor" stroke-width="92" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M715 365 L580 500 L715 635" />
+    <circle cx="865" cy="500" r="48" fill="currentColor" stroke="none" />
+  </g>
+  <g id="bottom-person" stroke="currentColor" stroke-width="92" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M365 715 L500 580 L635 715" />
+    <circle cx="500" cy="865" r="48" fill="currentColor" stroke="none" />
+  </g>
+</svg>

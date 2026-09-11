@@ -26,7 +26,7 @@ export function CreelActions({
     const absoluteUrl = new URL(shareUrl, window.location.origin).toString();
 
     if (navigator.share) {
-      await navigator.share({ title: "Crox issue video", url: absoluteUrl });
+      await navigator.share({ title: "Croxz issue video", url: absoluteUrl });
       return;
     }
 

@@ -45,7 +45,7 @@ export function Article19CommentGate({
         </div>
 
         <p className="mt-4 text-sm leading-6 text-muted-foreground">
-          Crox respects freedom of speech and expression under Article 19(1)(a)
+          Croxz respects freedom of speech and expression under Article 19(1)(a)
           of the Constitution of India. Your comment must also respect the
           reasonable restrictions recognized under Article 19(2).
         </p>
@@ -102,7 +102,7 @@ export function Article19CommentGate({
           <span className="text-sm font-semibold leading-6">
             I understand these Article 19(2) limits and agree to follow them in
             this comment and in my future comments, replies, and interactions on
-            Crox.
+            Croxz.
           </span>
         </label>
 
