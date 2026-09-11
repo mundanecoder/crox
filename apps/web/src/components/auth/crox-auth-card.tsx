@@ -43,7 +43,7 @@ export function CroxAuthCard({ mode }: CroxAuthCardProps) {
 
       await authResource.sso({
         strategy: "oauth_google",
-        redirectUrl: "/feed",
+        redirectUrl: isSignUp ? "/onboarding" : "/feed",
         redirectCallbackUrl: "/sso-callback",
       });
     } catch {
