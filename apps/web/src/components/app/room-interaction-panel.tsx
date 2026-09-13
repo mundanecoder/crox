@@ -14,7 +14,13 @@ import {
   type IssueEngagement,
 } from "@/lib/crox-issues";
 
-export function RoomInteractionPanel({ issue }: { issue: Issue }) {
+export function RoomInteractionPanel({
+  issue,
+  onSelectTab,
+}: {
+  issue: Issue;
+  onSelectTab?: (tab: "evidence" | "discussion") => void;
+}) {
   const { getToken, isLoaded, isSignedIn } = useAuth();
   const [engagement, setEngagement] = useState<IssueEngagement>({
     watcher_count: issue.watcher_count,
@@ -179,17 +185,43 @@ export function RoomInteractionPanel({ issue }: { issue: Issue }) {
             </SignInButton>
           </>
         )}
-        <Button variant="secondary" className="size-10 p-0" asChild>
-          <a href="#evidence" aria-label="Add evidence" title="Add evidence">
-            <FileText className="size-4" aria-hidden="true" />
-            <span className="sr-only">Add evidence</span>
-          </a>
+        <Button
+          type="button"
+          variant="secondary"
+          className="size-10 p-0"
+          asChild={!onSelectTab}
+          onClick={onSelectTab ? () => onSelectTab("evidence") : undefined}
+        >
+          {onSelectTab ? (
+            <>
+              <FileText className="size-4" aria-hidden="true" />
+              <span className="sr-only">Add evidence</span>
+            </>
+          ) : (
+            <a href="#evidence" aria-label="Add evidence" title="Add evidence">
+              <FileText className="size-4" aria-hidden="true" />
+              <span className="sr-only">Add evidence</span>
+            </a>
+          )}
         </Button>
-        <Button variant="secondary" className="size-10 p-0" asChild>
-          <a href="#discussion" aria-label="Join discussion" title="Join discussion">
-            <MessageCircle className="size-4" aria-hidden="true" />
-            <span className="sr-only">Join discussion</span>
-          </a>
+        <Button
+          type="button"
+          variant="secondary"
+          className="size-10 p-0"
+          asChild={!onSelectTab}
+          onClick={onSelectTab ? () => onSelectTab("discussion") : undefined}
+        >
+          {onSelectTab ? (
+            <>
+              <MessageCircle className="size-4" aria-hidden="true" />
+              <span className="sr-only">Join discussion</span>
+            </>
+          ) : (
+            <a href="#discussion" aria-label="Join discussion" title="Join discussion">
+              <MessageCircle className="size-4" aria-hidden="true" />
+              <span className="sr-only">Join discussion</span>
+            </a>
+          )}
         </Button>
       </div>
 

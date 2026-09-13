@@ -11,7 +11,7 @@ from crox.authz.features import AuthzAction, AuthzFeature
 from crox.core.config import Settings
 from crox.core.database import get_db
 from crox.core.rate_limit import RateLimiter
-from crox.issue_requests.models import IssueRequestAttachment
+from crox.issue_requests.models import IssueCreatorIdentityPolicy, IssueRequestAttachment
 from crox.issues.models import (
     Issue,
     IssueCommentReport,
@@ -50,6 +50,7 @@ from crox.issues.schemas import (
     IssuePageResponse,
     IssueReportCreate,
     IssueReportResponse,
+    IssueRoomPolicyUpdate,
     IssueResponse,
     IssueSignalCreate,
     IssueSignalResponse,
@@ -160,6 +161,36 @@ def update_moderation_issue_status(
 ) -> IssueResponse:
     issue_service = IssueService(db)
     issue = issue_service.update_issue_status_for_actor(
+        slug=slug,
+        actor=actor,
+        payload=payload,
+    )
+    return issue_response(
+        issue=issue,
+        creator=issue_service.get_creator(issue),
+        evidence=issue_service.list_approved_evidence(issue),
+        comment_count=issue_service.count_visible_comments(issue),
+        challenge_count=issue_service.count_accepted_challenges(issue),
+        help_assignments=issue_service.list_active_help_assignments(issue),
+        storage_signer=storage_signer,
+    )
+
+
+@router.patch("/moderation/{slug}/room-policy", response_model=IssueResponse)
+def update_moderation_issue_room_policy(
+    slug: str,
+    payload: IssueRoomPolicyUpdate,
+    actor: ActorContext = Depends(
+        require_permission(
+            AuthzFeature.ISSUE_REQUEST,
+            AuthzAction.REVIEW_ISSUE_REQUEST,
+        )
+    ),
+    db: Session = Depends(get_db),
+    storage_signer: StorageSigner = Depends(get_storage_signer),
+) -> IssueResponse:
+    issue_service = IssueService(db)
+    issue = issue_service.update_issue_room_policy_for_actor(
         slug=slug,
         actor=actor,
         payload=payload,
@@ -933,7 +964,11 @@ def issue_response(
     )
     response.creator_handle = creator_handle(issue=issue, creator=creator)
     response.creator_avatar_url = creator_avatar_url(issue=issue, creator=creator)
-    response.creator_profile_is_public = bool(issue.show_creator_name and creator)
+    response.creator_profile_is_public = bool(
+        issue.show_creator_name
+        and creator
+        and issue.creator_identity_policy == IssueCreatorIdentityPolicy.SHOW_CREATOR
+    )
     response.evidence_files = [
         evidence_response(attachment=attachment, storage_signer=storage_signer)
         for attachment in evidence or []
@@ -966,19 +1001,31 @@ def issue_response(
 
 
 def creator_display_name(*, issue: Issue, creator: User | None) -> str:
-    if not issue.show_creator_name or creator is None:
+    if (
+        not issue.show_creator_name
+        or creator is None
+        or issue.creator_identity_policy != IssueCreatorIdentityPolicy.SHOW_CREATOR
+    ):
         return "Crox user"
     return public_user_display_name(creator)
 
 
 def creator_handle(*, issue: Issue, creator: User | None) -> str:
-    if not issue.show_creator_name or creator is None:
+    if (
+        not issue.show_creator_name
+        or creator is None
+        or issue.creator_identity_policy != IssueCreatorIdentityPolicy.SHOW_CREATOR
+    ):
         return "profile"
     return creator.username or f"user-{creator.id[:8]}"
 
 
 def creator_avatar_url(*, issue: Issue, creator: User | None) -> str | None:
-    if not issue.show_creator_name or creator is None:
+    if (
+        not issue.show_creator_name
+        or creator is None
+        or issue.creator_identity_policy != IssueCreatorIdentityPolicy.SHOW_CREATOR
+    ):
         return None
     return creator.avatar_url
 

@@ -3,6 +3,11 @@ import type { CroxPlatformRole } from "@/lib/crox-permissions";
 import type {
   AffectedGroup,
   DesiredOutcome,
+  IssueClipPolicy,
+  IssueCommentPolicy,
+  IssueCreatorIdentityPolicy,
+  IssueEvidencePolicy,
+  IssueOwnershipMode,
   IssueType,
   IssueUrgencyLevel,
 } from "@/lib/issue-brief";
@@ -29,6 +34,11 @@ export type IssueRequest = {
   urgency_level: IssueUrgencyLevel | null;
   why_now: string | null;
   public_interest_reason: string | null;
+  ownership_mode: IssueOwnershipMode;
+  comments_policy: IssueCommentPolicy;
+  evidence_policy: IssueEvidencePolicy;
+  clips_policy: IssueClipPolicy;
+  creator_identity_policy: IssueCreatorIdentityPolicy;
   affected_groups: AffectedGroup[] | null;
   affected_scope: string | null;
   impact_started_at: string | null;
@@ -66,6 +76,11 @@ export type IssueRequest = {
   pending_urgency_level: IssueUrgencyLevel | null;
   pending_why_now: string | null;
   pending_public_interest_reason: string | null;
+  pending_ownership_mode: IssueOwnershipMode | null;
+  pending_comments_policy: IssueCommentPolicy | null;
+  pending_evidence_policy: IssueEvidencePolicy | null;
+  pending_clips_policy: IssueClipPolicy | null;
+  pending_creator_identity_policy: IssueCreatorIdentityPolicy | null;
   pending_affected_groups: AffectedGroup[] | null;
   pending_affected_scope: string | null;
   pending_impact_started_at: string | null;
@@ -173,6 +188,11 @@ export type IssueRequestCreatePayload = {
   urgency_level?: IssueUrgencyLevel | null;
   why_now?: string | null;
   public_interest_reason?: string | null;
+  ownership_mode: IssueOwnershipMode;
+  comments_policy?: IssueCommentPolicy | null;
+  evidence_policy?: IssueEvidencePolicy | null;
+  clips_policy?: IssueClipPolicy | null;
+  creator_identity_policy?: IssueCreatorIdentityPolicy | null;
   affected_groups?: AffectedGroup[] | null;
   affected_scope?: string | null;
   impact_started_at?: string | null;

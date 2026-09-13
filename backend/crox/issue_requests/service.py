@@ -16,6 +16,12 @@ from crox.duplicates.bloom import (
 )
 from crox.issue_requests.models import (
     DuplicateCheckStatus,
+    IssueClipPolicy,
+    IssueCommentPolicy,
+    IssueCreatorIdentityPolicy,
+    IssueEvidencePolicy,
+    IssueOwnershipMode,
+    IssueRequest,
     IssueRequestAttachmentStatus,
     IssueRequestStatus,
 )
@@ -44,6 +50,7 @@ class IssueRequestService:
 
     def create_for_actor(self, actor: ActorContext, payload: IssueRequestCreate):
         self._ensure_actor_can_create_for_scope(actor=actor, payload=payload)
+        room_policy = _room_policy_for_payload(payload)
         duplicate_filter_bits = build_issue_bloom_filter(
             IssueDuplicateInput(
                 title=payload.title,
@@ -89,6 +96,11 @@ class IssueRequestService:
             urgency_level=payload.urgency_level,
             why_now=payload.why_now,
             public_interest_reason=payload.public_interest_reason,
+            ownership_mode=payload.ownership_mode,
+            comments_policy=room_policy["comments_policy"],
+            evidence_policy=room_policy["evidence_policy"],
+            clips_policy=room_policy["clips_policy"],
+            creator_identity_policy=room_policy["creator_identity_policy"],
             affected_groups=payload.affected_groups,
             affected_scope=payload.affected_scope,
             impact_started_at=payload.impact_started_at,
@@ -229,11 +241,13 @@ class IssueRequestService:
             else DuplicateCheckStatus.CLEAR
         )
         self._ensure_actor_can_create_for_scope(actor=actor, payload=payload)
+        room_policy = _room_policy_for_payload(payload)
 
         if issue_request.status == IssueRequestStatus.APPROVED:
             self._set_pending_update(
                 issue_request=issue_request,
                 payload=payload,
+                room_policy=room_policy,
                 duplicate_filter_bits=duplicate_filter_bits,
                 duplicate_check_status=duplicate_check_status,
                 possible_duplicate_issue_request_id=possible_duplicate_issue_request_id,
@@ -243,6 +257,7 @@ class IssueRequestService:
         self._apply_payload_to_issue_request(
             issue_request=issue_request,
             payload=payload,
+            room_policy=room_policy,
             duplicate_filter_bits=duplicate_filter_bits,
             duplicate_check_status=duplicate_check_status,
             possible_duplicate_issue_request_id=possible_duplicate_issue_request_id,
@@ -298,6 +313,7 @@ class IssueRequestService:
         storage_signer: StorageSigner,
     ):
         issue_request = self._require_creator(issue_request_id, actor)
+        self._require_evidence_upload_allowed(issue_request)
         storage_key = self._build_storage_key(
             issue_request_id=issue_request_id,
             file_name=payload.file_name,
@@ -356,6 +372,7 @@ class IssueRequestService:
         storage_signer: StorageSigner,
     ):
         issue_request = self._require_creator(issue_request_id, actor)
+        self._require_evidence_upload_allowed(issue_request)
         if not file_name.strip():
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -723,6 +740,7 @@ class IssueRequestService:
         *,
         issue_request,
         payload: IssueRequestUpdate,
+        room_policy: dict[str, object],
         duplicate_filter_bits: str,
         duplicate_check_status: DuplicateCheckStatus,
         possible_duplicate_issue_request_id: str | None,
@@ -739,6 +757,11 @@ class IssueRequestService:
         issue_request.public_interest_reason = (
             payload.public_interest_reason or issue_request.public_interest_reason
         )
+        issue_request.ownership_mode = payload.ownership_mode
+        issue_request.comments_policy = room_policy["comments_policy"]
+        issue_request.evidence_policy = room_policy["evidence_policy"]
+        issue_request.clips_policy = room_policy["clips_policy"]
+        issue_request.creator_identity_policy = room_policy["creator_identity_policy"]
         issue_request.affected_groups = payload.affected_groups
         issue_request.affected_scope = payload.affected_scope
         issue_request.impact_started_at = payload.impact_started_at
@@ -771,6 +794,7 @@ class IssueRequestService:
         *,
         issue_request,
         payload: IssueRequestUpdate,
+        room_policy: dict[str, object],
         duplicate_filter_bits: str,
         duplicate_check_status: DuplicateCheckStatus,
         possible_duplicate_issue_request_id: str | None,
@@ -789,6 +813,13 @@ class IssueRequestService:
         issue_request.pending_public_interest_reason = (
             payload.public_interest_reason or issue_request.public_interest_reason
         )
+        issue_request.pending_ownership_mode = payload.ownership_mode
+        issue_request.pending_comments_policy = room_policy["comments_policy"]
+        issue_request.pending_evidence_policy = room_policy["evidence_policy"]
+        issue_request.pending_clips_policy = room_policy["clips_policy"]
+        issue_request.pending_creator_identity_policy = room_policy[
+            "creator_identity_policy"
+        ]
         issue_request.pending_affected_groups = payload.affected_groups
         issue_request.pending_affected_scope = payload.affected_scope
         issue_request.pending_impact_started_at = payload.impact_started_at
@@ -830,6 +861,13 @@ class IssueRequestService:
         issue_request.pending_why_now = issue_request.why_now
         issue_request.pending_public_interest_reason = (
             issue_request.public_interest_reason
+        )
+        issue_request.pending_ownership_mode = issue_request.ownership_mode
+        issue_request.pending_comments_policy = issue_request.comments_policy
+        issue_request.pending_evidence_policy = issue_request.evidence_policy
+        issue_request.pending_clips_policy = issue_request.clips_policy
+        issue_request.pending_creator_identity_policy = (
+            issue_request.creator_identity_policy
         )
         issue_request.pending_affected_groups = list(issue_request.affected_groups or [])
         issue_request.pending_affected_scope = issue_request.affected_scope
@@ -884,6 +922,22 @@ class IssueRequestService:
             issue_request.pending_public_interest_reason
             or issue_request.public_interest_reason
         )
+        issue_request.ownership_mode = (
+            issue_request.pending_ownership_mode or issue_request.ownership_mode
+        )
+        issue_request.comments_policy = (
+            issue_request.pending_comments_policy or issue_request.comments_policy
+        )
+        issue_request.evidence_policy = (
+            issue_request.pending_evidence_policy or issue_request.evidence_policy
+        )
+        issue_request.clips_policy = (
+            issue_request.pending_clips_policy or issue_request.clips_policy
+        )
+        issue_request.creator_identity_policy = (
+            issue_request.pending_creator_identity_policy
+            or issue_request.creator_identity_policy
+        )
         issue_request.affected_groups = issue_request.pending_affected_groups or []
         issue_request.affected_scope = issue_request.pending_affected_scope
         issue_request.impact_started_at = issue_request.pending_impact_started_at
@@ -934,6 +988,11 @@ class IssueRequestService:
         issue_request.pending_urgency_level = None
         issue_request.pending_why_now = None
         issue_request.pending_public_interest_reason = None
+        issue_request.pending_ownership_mode = None
+        issue_request.pending_comments_policy = None
+        issue_request.pending_evidence_policy = None
+        issue_request.pending_clips_policy = None
+        issue_request.pending_creator_identity_policy = None
         issue_request.pending_affected_groups = None
         issue_request.pending_affected_scope = None
         issue_request.pending_impact_started_at = None
@@ -970,6 +1029,14 @@ class IssueRequestService:
             (
                 issue_request.public_interest_reason,
                 issue_request.pending_public_interest_reason,
+            ),
+            (issue_request.ownership_mode, issue_request.pending_ownership_mode),
+            (issue_request.comments_policy, issue_request.pending_comments_policy),
+            (issue_request.evidence_policy, issue_request.pending_evidence_policy),
+            (issue_request.clips_policy, issue_request.pending_clips_policy),
+            (
+                issue_request.creator_identity_policy,
+                issue_request.pending_creator_identity_policy,
             ),
             (issue_request.affected_groups, issue_request.pending_affected_groups),
             (issue_request.affected_scope, issue_request.pending_affected_scope),
@@ -1171,6 +1238,13 @@ class IssueRequestService:
                 ),
             )
 
+    def _require_evidence_upload_allowed(self, issue_request: IssueRequest) -> None:
+        if issue_request.evidence_policy == IssueEvidencePolicy.DISABLED:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Evidence uploads are disabled for this issue room.",
+            )
+
     def _require_creator(
         self,
         issue_request_id: str,
@@ -1223,3 +1297,32 @@ def _approved_help_types_for_review(
         return list(requested_help_types or [])
     requested = set(requested_help_types or [])
     return [help_type for help_type in approved_help_types if help_type in requested]
+
+
+def _room_policy_for_payload(payload: IssueRequestCreate) -> dict[str, object]:
+    if payload.ownership_mode == IssueOwnershipMode.PERSONAL_ISSUE:
+        return {
+            "comments_policy": payload.comments_policy
+            or IssueCommentPolicy.MODERATORS_ONLY,
+            "evidence_policy": payload.evidence_policy or IssueEvidencePolicy.OWNER_ONLY,
+            "clips_policy": payload.clips_policy or IssueClipPolicy.DISABLED,
+            "creator_identity_policy": payload.creator_identity_policy
+            or (
+                IssueCreatorIdentityPolicy.SHOW_CREATOR
+                if payload.show_creator_name
+                else IssueCreatorIdentityPolicy.HIDE_CREATOR_PUBLICLY
+            ),
+        }
+
+    return {
+        "comments_policy": payload.comments_policy or IssueCommentPolicy.PUBLIC_OPEN,
+        "evidence_policy": payload.evidence_policy
+        or IssueEvidencePolicy.APPROVED_CONTRIBUTORS,
+        "clips_policy": payload.clips_policy or IssueClipPolicy.APPROVED_CONTRIBUTORS,
+        "creator_identity_policy": payload.creator_identity_policy
+        or (
+            IssueCreatorIdentityPolicy.SHOW_CREATOR
+            if payload.show_creator_name
+            else IssueCreatorIdentityPolicy.HIDE_CREATOR_PUBLICLY
+        ),
+    }

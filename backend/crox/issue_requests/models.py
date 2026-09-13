@@ -41,6 +41,40 @@ class IssueUrgencyLevel(StrEnum):
     EMERGENCY = "emergency"
 
 
+class IssueOwnershipMode(StrEnum):
+    PUBLIC_ISSUE = "public_issue"
+    PERSONAL_ISSUE = "personal_issue"
+
+
+class IssueCommentPolicy(StrEnum):
+    DISABLED = "disabled"
+    MODERATORS_ONLY = "moderators_only"
+    APPROVED_CONTRIBUTORS = "approved_contributors"
+    PUBLIC_AFTER_MODERATION = "public_after_moderation"
+    PUBLIC_OPEN = "public_open"
+
+
+class IssueEvidencePolicy(StrEnum):
+    DISABLED = "disabled"
+    OWNER_ONLY = "owner_only"
+    MODERATORS_ONLY = "moderators_only"
+    APPROVED_CONTRIBUTORS = "approved_contributors"
+    PUBLIC_AFTER_MODERATION = "public_after_moderation"
+
+
+class IssueClipPolicy(StrEnum):
+    DISABLED = "disabled"
+    MODERATORS_ONLY = "moderators_only"
+    APPROVED_CONTRIBUTORS = "approved_contributors"
+    PUBLIC_AFTER_MODERATION = "public_after_moderation"
+
+
+class IssueCreatorIdentityPolicy(StrEnum):
+    SHOW_CREATOR = "show_creator"
+    HIDE_CREATOR_PUBLICLY = "hide_creator_publicly"
+    MODERATORS_ONLY = "moderators_only"
+
+
 class IssueRequestAttachmentType(StrEnum):
     IMAGE = "image"
     VIDEO = "video"
@@ -76,6 +110,21 @@ class IssueRequest(Base):
     )
     why_now: Mapped[str | None] = mapped_column(Text, nullable=True)
     public_interest_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ownership_mode: Mapped[IssueOwnershipMode] = mapped_column(
+        String(40), default=IssueOwnershipMode.PUBLIC_ISSUE.value, index=True
+    )
+    comments_policy: Mapped[IssueCommentPolicy] = mapped_column(
+        String(40), default=IssueCommentPolicy.PUBLIC_OPEN.value
+    )
+    evidence_policy: Mapped[IssueEvidencePolicy] = mapped_column(
+        String(40), default=IssueEvidencePolicy.APPROVED_CONTRIBUTORS.value
+    )
+    clips_policy: Mapped[IssueClipPolicy] = mapped_column(
+        String(40), default=IssueClipPolicy.APPROVED_CONTRIBUTORS.value
+    )
+    creator_identity_policy: Mapped[IssueCreatorIdentityPolicy] = mapped_column(
+        String(40), default=IssueCreatorIdentityPolicy.SHOW_CREATOR.value
+    )
     affected_groups: Mapped[list[str]] = mapped_column(JSON, default=list)
     affected_scope: Mapped[str | None] = mapped_column(Text, nullable=True)
     impact_started_at: Mapped[str | None] = mapped_column(String(120), nullable=True)
@@ -140,6 +189,21 @@ class IssueRequest(Base):
     pending_public_interest_reason: Mapped[str | None] = mapped_column(
         Text, nullable=True
     )
+    pending_ownership_mode: Mapped[IssueOwnershipMode | None] = mapped_column(
+        String(40), nullable=True
+    )
+    pending_comments_policy: Mapped[IssueCommentPolicy | None] = mapped_column(
+        String(40), nullable=True
+    )
+    pending_evidence_policy: Mapped[IssueEvidencePolicy | None] = mapped_column(
+        String(40), nullable=True
+    )
+    pending_clips_policy: Mapped[IssueClipPolicy | None] = mapped_column(
+        String(40), nullable=True
+    )
+    pending_creator_identity_policy: Mapped[
+        IssueCreatorIdentityPolicy | None
+    ] = mapped_column(String(40), nullable=True)
     pending_affected_groups: Mapped[list[str] | None] = mapped_column(
         JSON, nullable=True
     )

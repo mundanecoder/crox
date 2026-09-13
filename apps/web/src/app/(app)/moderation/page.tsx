@@ -35,6 +35,7 @@ import {
   reviewIssueChallenge,
   reviewIssueComment,
   reviewIssueHelpApplication,
+  updateModerationIssueRoomPolicy,
   updateModerationIssueStatus,
   type Issue,
   type IssueContentReport,
@@ -47,8 +48,20 @@ import {
 import { can, type CroxUser } from "@/lib/crox-permissions";
 import {
   affectedGroupLabel,
+  clipPolicyOptions,
+  commentPolicyOptions,
+  creatorIdentityPolicyOptions,
   desiredOutcomeLabel,
+  evidencePolicyOptions,
+  issueOwnershipLabel,
+  issueOwnershipOptions,
   issueTypeLabel,
+  roomPolicyLabel,
+  type IssueClipPolicy,
+  type IssueCommentPolicy,
+  type IssueCreatorIdentityPolicy,
+  type IssueEvidencePolicy,
+  type IssueOwnershipMode,
   urgencyLabel,
 } from "@/lib/issue-brief";
 import { issueHelpLabel, issueHelpOptions } from "@/lib/issue-help";
@@ -71,6 +84,13 @@ const ageFilters = [
 ] as const;
 
 type AgeFilter = (typeof ageFilters)[number]["value"];
+type IssueRoomPolicyDraft = {
+  ownership_mode: IssueOwnershipMode;
+  comments_policy: IssueCommentPolicy;
+  evidence_policy: IssueEvidencePolicy;
+  clips_policy: IssueClipPolicy;
+  creator_identity_policy: IssueCreatorIdentityPolicy;
+};
 
 const contentReportStatusFilters = [
   { value: "pending_review", label: "Pending" },
@@ -143,6 +163,10 @@ export default function ModerationPage() {
   const [commentReviewReasons, setCommentReviewReasons] = useState<Record<string, string>>({});
   const [challengeReviewReasons, setChallengeReviewReasons] = useState<Record<string, string>>({});
   const [issueVisibilityReasons, setIssueVisibilityReasons] = useState<Record<string, string>>({});
+  const [issuePolicyReasons, setIssuePolicyReasons] = useState<Record<string, string>>({});
+  const [issuePolicyDrafts, setIssuePolicyDrafts] = useState<
+    Record<string, IssueRoomPolicyDraft>
+  >({});
   const [contentReportActionReasons, setContentReportActionReasons] = useState<Record<string, string>>({});
   const [issueSearch, setIssueSearch] = useState("");
   const [issueStatusFilter, setIssueStatusFilter] =
@@ -163,10 +187,12 @@ export default function ModerationPage() {
   const [challengeActionId, setChallengeActionId] = useState<string | null>(null);
   const [helpApplicationActionId, setHelpApplicationActionId] = useState<string | null>(null);
   const [issueActionSlug, setIssueActionSlug] = useState<string | null>(null);
+  const [issuePolicyActionSlug, setIssuePolicyActionSlug] = useState<string | null>(null);
   const [contentReportActionId, setContentReportActionId] = useState<string | null>(null);
   const [assignmentActionId, setAssignmentActionId] = useState<string | null>(null);
   const [deleteActionId, setDeleteActionId] = useState<string | null>(null);
   const [isReviewWorkspaceOpen, setIsReviewWorkspaceOpen] = useState(false);
+  const [isIssueRoomsWorkspaceOpen, setIsIssueRoomsWorkspaceOpen] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const canReview = can(user, "issue_request:review_issue_request");
@@ -657,6 +683,79 @@ export default function ModerationPage() {
       setErrorMessage("Could not change issue visibility.");
     } finally {
       setIssueActionSlug(null);
+    }
+  }
+
+  function updateIssuePolicyDraft(
+    issue: Issue,
+    patch: Partial<IssueRoomPolicyDraft>,
+  ) {
+    setIssuePolicyDrafts((current) => {
+      const existing = current[issue.slug];
+      const base = existing ?? {
+        ownership_mode: issue.ownership_mode,
+        comments_policy: issue.comments_policy,
+        evidence_policy: issue.evidence_policy,
+        clips_policy: issue.clips_policy,
+        creator_identity_policy: issue.creator_identity_policy,
+      };
+
+      return {
+        ...current,
+        [issue.slug]: {
+          ...base,
+          ...patch,
+        },
+      };
+    });
+  }
+
+  async function updateIssueRoomPolicy(issue: Issue) {
+    const reason = issuePolicyReasons[issue.slug]?.trim() ?? "";
+    if (!reason) {
+      setErrorMessage("Add a reason before changing room contribution policy.");
+      return;
+    }
+
+    const draft = issuePolicyDrafts[issue.slug] ?? {
+      ownership_mode: issue.ownership_mode,
+      comments_policy: issue.comments_policy,
+      evidence_policy: issue.evidence_policy,
+      clips_policy: issue.clips_policy,
+      creator_identity_policy: issue.creator_identity_policy,
+    };
+
+    setIssuePolicyActionSlug(issue.slug);
+    setErrorMessage(null);
+
+    try {
+      await updateModerationIssueRoomPolicy(
+        issue.slug,
+        {
+          ...draft,
+          reason,
+        },
+        getToken,
+      );
+      setIssuePolicyReasons((current) => {
+        const next = { ...current };
+        delete next[issue.slug];
+        return next;
+      });
+      setIssuePolicyDrafts((current) => {
+        const next = { ...current };
+        delete next[issue.slug];
+        return next;
+      });
+      await refreshIssueRooms(issuePage.offset);
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : "Could not change issue room policy.",
+      );
+    } finally {
+      setIssuePolicyActionSlug(null);
     }
   }
 
@@ -1160,6 +1259,8 @@ export default function ModerationPage() {
 
             <PublicIssueRoomsSection
               actionSlug={issueActionSlug}
+              isExpanded={isIssueRoomsWorkspaceOpen}
+              policyActionSlug={issuePolicyActionSlug}
               issues={moderationIssues}
               isLoading={isLoadingIssues}
               pageEnd={issuePageEnd}
@@ -1168,9 +1269,12 @@ export default function ModerationPage() {
               pageLimit={issuePage.limit}
               search={issueSearch}
               statusFilter={issueStatusFilter}
+              policyDrafts={issuePolicyDrafts}
+              policyReasonBySlug={issuePolicyReasons}
               reasonBySlug={issueVisibilityReasons}
               canGoPrevious={canGoPreviousIssues}
               canGoNext={canGoNextIssues}
+              onExpandedChange={setIsIssueRoomsWorkspaceOpen}
               onSearchChange={(value) => {
                 setIssuePage((current) => ({ ...current, offset: 0 }));
                 setIssueSearch(value);
@@ -1188,6 +1292,14 @@ export default function ModerationPage() {
                   [slug]: value,
                 }))
               }
+              onPolicyDraftChange={updateIssuePolicyDraft}
+              onPolicyReasonChange={(slug, value) =>
+                setIssuePolicyReasons((current) => ({
+                  ...current,
+                  [slug]: value,
+                }))
+              }
+              onChangePolicy={(issue) => void updateIssueRoomPolicy(issue)}
               onChangeVisibility={(issue, status) =>
                 void updateIssueVisibility(issue, status)
               }
@@ -1771,6 +1883,8 @@ function ReportedContentSection({
 
 function PublicIssueRoomsSection({
   actionSlug,
+  isExpanded,
+  policyActionSlug,
   canGoNext,
   canGoPrevious,
   issues,
@@ -1779,18 +1893,26 @@ function PublicIssueRoomsSection({
   pageLimit,
   pageStart,
   pageTotal,
+  policyDrafts,
+  policyReasonBySlug,
   reasonBySlug,
   search,
   statusFilter,
+  onChangePolicy,
   onChangeVisibility,
+  onExpandedChange,
   onNext,
   onPageLimitChange,
+  onPolicyDraftChange,
+  onPolicyReasonChange,
   onPrevious,
   onReasonChange,
   onSearchChange,
   onStatusFilterChange,
 }: {
   actionSlug: string | null;
+  isExpanded: boolean;
+  policyActionSlug: string | null;
   canGoNext: boolean;
   canGoPrevious: boolean;
   issues: Issue[];
@@ -1799,12 +1921,21 @@ function PublicIssueRoomsSection({
   pageLimit: number;
   pageStart: number;
   pageTotal: number;
+  policyDrafts: Record<string, IssueRoomPolicyDraft>;
+  policyReasonBySlug: Record<string, string>;
   reasonBySlug: Record<string, string>;
   search: string;
   statusFilter: (typeof issueStatusFilters)[number]["value"];
+  onChangePolicy: (issue: Issue) => void;
   onChangeVisibility: (issue: Issue, status: "open" | "archived") => void;
+  onExpandedChange: (value: boolean) => void;
   onNext: () => void;
   onPageLimitChange: (value: number) => void;
+  onPolicyDraftChange: (
+    issue: Issue,
+    patch: Partial<IssueRoomPolicyDraft>,
+  ) => void;
+  onPolicyReasonChange: (slug: string, value: string) => void;
   onPrevious: () => void;
   onReasonChange: (slug: string, value: string) => void;
   onSearchChange: (value: string) => void;
@@ -1812,8 +1943,60 @@ function PublicIssueRoomsSection({
     value: (typeof issueStatusFilters)[number]["value"],
   ) => void;
 }) {
+  const [expandedIssueSlugs, setExpandedIssueSlugs] = useState<Set<string>>(
+    () => new Set(),
+  );
+
+  function toggleIssueRow(slug: string) {
+    setExpandedIssueSlugs((current) => {
+      const next = new Set(current);
+      if (next.has(slug)) {
+        next.delete(slug);
+      } else {
+        next.add(slug);
+      }
+      return next;
+    });
+  }
+
   return (
-    <section className="overflow-hidden rounded-xl bg-muted/18 ring-1 ring-border/20 dark:ring-white/8">
+    <>
+      {isExpanded ? (
+        <div
+          className="fixed inset-0 z-40 bg-background/72 backdrop-blur-sm"
+          aria-hidden="true"
+          onClick={() => onExpandedChange(false)}
+        />
+      ) : null}
+      <section
+        role={isExpanded ? "dialog" : undefined}
+        aria-modal={isExpanded ? "true" : undefined}
+        aria-label={isExpanded ? "Expanded public issue rooms workspace" : undefined}
+        className={
+          isExpanded
+            ? "fixed inset-3 z-50 flex flex-col overflow-hidden rounded-xl bg-background shadow-2xl ring-1 ring-border/35 dark:ring-white/10 sm:inset-5"
+            : "overflow-hidden rounded-xl bg-muted/18 ring-1 ring-border/20 dark:ring-white/8"
+        }
+      >
+      {isExpanded ? (
+        <div className="flex items-center justify-between gap-3 border-b border-border/25 px-4 py-3 dark:border-white/8">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-[0.16em] text-brand">
+              Expanded rooms
+            </p>
+            <h2 className="text-sm font-bold">Public issue room controls</h2>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            onClick={() => onExpandedChange(false)}
+          >
+            <Icon icon="material-symbols:close-fullscreen-rounded" className="size-4" aria-hidden="true" />
+            Close
+          </Button>
+        </div>
+      ) : null}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/25 px-4 py-3 dark:border-white/8">
         <div>
           <h2 className="text-sm font-bold">Public issue rooms</h2>
@@ -1831,10 +2014,21 @@ function PublicIssueRoomsSection({
             Loading
           </span>
         ) : null}
+        {!isExpanded ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            onClick={() => onExpandedChange(true)}
+          >
+            <Icon icon="material-symbols:open-in-full-rounded" className="size-4" aria-hidden="true" />
+            Expand
+          </Button>
+        ) : null}
       </div>
 
-      <div className="grid gap-3 border-b border-border/25 p-3 dark:border-white/8 md:grid-cols-[minmax(16rem,1fr)_11rem_8rem]">
-        <label className="relative block">
+      <div className="flex flex-wrap gap-3 border-b border-border/25 p-3 dark:border-white/8">
+        <label className="relative min-w-[14rem] flex-1">
           <span className="sr-only">Search public issue rooms</span>
           <Icon
             icon="material-symbols:search-rounded"
@@ -1848,7 +2042,7 @@ function PublicIssueRoomsSection({
             className="h-10 w-full rounded-lg bg-background pl-9 pr-3 text-sm outline-none ring-1 ring-border/30 transition placeholder:text-muted-foreground/70 focus:ring-brand"
           />
         </label>
-        <label>
+        <label className="min-w-[10rem] flex-1 sm:flex-none">
           <span className="sr-only">Issue status filter</span>
           <select
             value={statusFilter}
@@ -1866,7 +2060,7 @@ function PublicIssueRoomsSection({
             ))}
           </select>
         </label>
-        <label>
+        <label className="min-w-[8rem] flex-1 sm:flex-none">
           <span className="sr-only">Issue page size</span>
           <select
             value={pageLimit}
@@ -1882,115 +2076,58 @@ function PublicIssueRoomsSection({
         </label>
       </div>
 
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[58rem] text-left">
-          <thead className="border-b border-border/25 text-[11px] font-bold uppercase tracking-[0.12em] text-muted-foreground dark:border-white/8">
-            <tr>
-              <th className="px-4 py-3">Issue</th>
-              <th className="px-4 py-3">Status</th>
-              <th className="px-4 py-3">Signals</th>
-              <th className="px-4 py-3">Reason</th>
-              <th className="px-4 py-3 text-right">Action</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-border/20 dark:divide-white/8">
-            {isLoading ? <TableBodySkeleton columns={5} rows={4} /> : null}
+      <div
+        className={cn(
+          "grid gap-3 p-3",
+          isExpanded && "min-h-0 flex-1 overflow-y-auto",
+        )}
+      >
+        {isLoading
+          ? Array.from({ length: 4 }).map((_, index) => (
+              <div
+                key={`issue-room-skeleton-${index}`}
+                className="h-44 animate-pulse rounded-xl bg-background/60 ring-1 ring-border/20 dark:ring-white/8"
+              />
+            ))
+          : null}
 
-            {!isLoading && issues.length === 0 ? (
-              <tr>
-                <td
-                  colSpan={5}
-                  className="px-4 py-8 text-center text-sm font-medium text-muted-foreground"
-                >
-                  No issue rooms match this view.
-                </td>
-              </tr>
-            ) : null}
+        {!isLoading && issues.length === 0 ? (
+          <div className="rounded-xl bg-background/70 px-4 py-8 text-center text-sm font-medium text-muted-foreground ring-1 ring-border/20 dark:ring-white/8">
+            No issue rooms match this view.
+          </div>
+        ) : null}
 
-            {!isLoading
-              ? issues.map((issue) => {
-                  const isActing = actionSlug === issue.slug;
-                  const nextStatus = issue.status === "archived" ? "open" : "archived";
-                  return (
-                    <tr key={issue.id} className="align-top">
-                      <td className="max-w-[22rem] px-4 py-3">
-                        <div className="flex min-w-0 items-start gap-2">
-                          <Icon
-                            icon="material-symbols:shield-outline-rounded"
-                            className="mt-0.5 size-4 shrink-0 text-brand"
-                            aria-hidden="true"
-                          />
-                          <div className="min-w-0">
-                            <Link
-                              href={`/issues/${issue.slug}`}
-                              className="line-clamp-2 text-sm font-bold leading-5 hover:text-brand"
-                            >
-                              {issue.title}
-                            </Link>
-                            <p className="mt-1 line-clamp-2 text-xs leading-5 text-muted-foreground">
-                              {issue.location} · {issue.topic}
-                            </p>
-                          </div>
-                        </div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <IssueStatusBadge status={issue.status} />
-                      </td>
-                      <td className="px-4 py-3 text-xs font-semibold text-muted-foreground">
-                        <div className="grid gap-1">
-                          <span>{issue.evidence_count} evidence</span>
-                          <span>{issue.comment_count} comments</span>
-                          <span>{issue.watcher_count} watching</span>
-                        </div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <textarea
-                          value={reasonBySlug[issue.slug] ?? ""}
-                          onChange={(event) =>
-                            onReasonChange(issue.slug, event.target.value)
-                          }
-                          rows={2}
-                          placeholder={
-                            issue.status === "archived"
-                              ? "Reason for restoring public visibility"
-                              : "Reason for hiding from public view"
-                          }
-                          className="w-full min-w-64 resize-none rounded-lg bg-background px-3 py-2 text-xs leading-5 outline-none ring-1 ring-border/30 focus:ring-brand"
-                        />
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant={issue.status === "archived" ? "default" : "secondary"}
-                          disabled={isActing}
-                          onClick={() => onChangeVisibility(issue, nextStatus)}
-                          className={`h-8 cursor-pointer whitespace-nowrap text-xs disabled:cursor-not-allowed ${
-                            issue.status === "archived"
-                              ? "bg-brand text-primary-foreground hover:bg-brand/90"
-                              : "text-destructive hover:bg-destructive/10 hover:text-destructive"
-                          }`}
-                        >
-                          <Icon
-                            icon={
-                              isActing
-                                ? "material-symbols:progress-activity"
-                                : issue.status === "archived"
-                                  ? "material-symbols:visibility-rounded"
-                                  : "material-symbols:visibility-off-rounded"
-                            }
-                            className={`size-4 ${isActing ? "animate-spin" : ""}`}
-                            aria-hidden="true"
-                          />
-                          {issue.status === "archived" ? "Restore" : "Hide"}
-                        </Button>
-                      </td>
-                    </tr>
-                  );
-                })
-              : null}
-          </tbody>
-        </table>
+        {!isLoading
+          ? issues.map((issue) => {
+              const policyDraft = policyDrafts[issue.slug] ?? {
+                ownership_mode: issue.ownership_mode,
+                comments_policy: issue.comments_policy,
+                evidence_policy: issue.evidence_policy,
+                clips_policy: issue.clips_policy,
+                creator_identity_policy: issue.creator_identity_policy,
+              };
+
+              return (
+                <IssueRoomModerationCard
+                  key={issue.id}
+                  actionSlug={actionSlug}
+                  isExpandedWorkspace={isExpanded}
+                  isRowOpen={expandedIssueSlugs.has(issue.slug)}
+                  issue={issue}
+                  policyActionSlug={policyActionSlug}
+                  policyDraft={policyDraft}
+                  policyReason={policyReasonBySlug[issue.slug] ?? ""}
+                  reason={reasonBySlug[issue.slug] ?? ""}
+                  onChangePolicy={onChangePolicy}
+                  onChangeVisibility={onChangeVisibility}
+                  onPolicyDraftChange={onPolicyDraftChange}
+                  onPolicyReasonChange={onPolicyReasonChange}
+                  onReasonChange={onReasonChange}
+                  onToggleRow={() => toggleIssueRow(issue.slug)}
+                />
+              );
+            })
+          : null}
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/25 px-4 py-3 text-xs text-muted-foreground dark:border-white/8">
@@ -2022,7 +2159,346 @@ function PublicIssueRoomsSection({
           </Button>
         </div>
       </div>
-    </section>
+      </section>
+    </>
+  );
+}
+
+function IssueRoomModerationCard({
+  actionSlug,
+  isExpandedWorkspace,
+  isRowOpen,
+  issue,
+  policyActionSlug,
+  policyDraft,
+  policyReason,
+  reason,
+  onChangePolicy,
+  onChangeVisibility,
+  onPolicyDraftChange,
+  onPolicyReasonChange,
+  onReasonChange,
+  onToggleRow,
+}: {
+  actionSlug: string | null;
+  isExpandedWorkspace: boolean;
+  isRowOpen: boolean;
+  issue: Issue;
+  policyActionSlug: string | null;
+  policyDraft: IssueRoomPolicyDraft;
+  policyReason: string;
+  reason: string;
+  onChangePolicy: (issue: Issue) => void;
+  onChangeVisibility: (issue: Issue, status: "open" | "archived") => void;
+  onPolicyDraftChange: (
+    issue: Issue,
+    patch: Partial<IssueRoomPolicyDraft>,
+  ) => void;
+  onPolicyReasonChange: (slug: string, value: string) => void;
+  onReasonChange: (slug: string, value: string) => void;
+  onToggleRow: () => void;
+}) {
+  const isActing = actionSlug === issue.slug;
+  const isPolicySaving = policyActionSlug === issue.slug;
+  const nextStatus = issue.status === "archived" ? "open" : "archived";
+
+  return (
+    <article
+      className={cn(
+        "rounded-xl bg-background/72 ring-1 ring-border/20 dark:ring-white/8",
+        isExpandedWorkspace ? "p-3" : "p-4",
+      )}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-start gap-2">
+            <Icon
+              icon="material-symbols:shield-outline-rounded"
+              className="mt-0.5 size-4 shrink-0 text-brand"
+              aria-hidden="true"
+            />
+            <div className="min-w-0">
+              <button
+                type="button"
+                onClick={onToggleRow}
+                className="line-clamp-2 text-left text-sm font-bold leading-5 transition hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+                aria-expanded={isRowOpen}
+              >
+                {issue.title}
+              </button>
+              <p className="mt-1 line-clamp-2 text-xs leading-5 text-muted-foreground">
+                {issue.location} · {issue.topic}
+              </p>
+            </div>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <IssueStatusBadge status={issue.status} />
+          <span className="rounded-full bg-brand/10 px-2.5 py-1 text-[11px] font-bold text-brand">
+            {issueOwnershipLabel(issue.ownership_mode)}
+          </span>
+          <span className="rounded-full bg-muted px-2.5 py-1 text-[11px] font-bold text-muted-foreground">
+            {issue.evidence_count} evidence
+          </span>
+          <span className="rounded-full bg-muted px-2.5 py-1 text-[11px] font-bold text-muted-foreground">
+            {issue.comment_count} comments
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            onClick={onToggleRow}
+            className="h-8 cursor-pointer text-xs"
+            aria-expanded={isRowOpen}
+          >
+            <Icon
+              icon={
+                isRowOpen
+                  ? "material-symbols:keyboard-arrow-up-rounded"
+                  : "material-symbols:keyboard-arrow-down-rounded"
+              }
+              className="size-4"
+              aria-hidden="true"
+            />
+            {isRowOpen ? "Collapse" : "Expand"}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-8 px-2.5 text-xs font-bold text-muted-foreground hover:text-brand"
+            asChild
+          >
+            <Link href={`/issues/${issue.slug}`}>
+              Open room
+              <Icon icon="material-symbols:open-in-new-rounded" className="size-3.5" aria-hidden="true" />
+            </Link>
+          </Button>
+        </div>
+      </div>
+
+      {!isRowOpen ? null : (
+      <div className="mt-4 grid min-w-0 gap-3 2xl:grid-cols-[minmax(0,1fr)_18rem]">
+        <div className="min-w-0 rounded-xl bg-muted/18 p-3 ring-1 ring-border/20 dark:ring-white/8">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-[11px] font-black uppercase tracking-[0.14em] text-muted-foreground">
+                Room policy
+              </p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Control ownership, comments, evidence, clips, and creator visibility.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-1.5 text-[11px] font-bold">
+              <span className="rounded-full bg-muted px-2 py-1 text-muted-foreground">
+                {roomPolicyLabel(issue.comments_policy)}
+              </span>
+              <span className="rounded-full bg-muted px-2 py-1 text-muted-foreground">
+                Clips: {roomPolicyLabel(issue.clips_policy)}
+              </span>
+            </div>
+          </div>
+
+          <div className="grid min-w-0 gap-2 xl:grid-cols-2">
+            <label className="grid min-w-0 gap-1">
+              <span className="text-[10px] font-bold uppercase tracking-[0.12em] text-muted-foreground">
+                Ownership
+              </span>
+              <select
+                value={policyDraft.ownership_mode}
+                onChange={(event) =>
+                  onPolicyDraftChange(issue, {
+                    ownership_mode: event.target.value as IssueOwnershipMode,
+                  })
+                }
+                className="h-9 w-full min-w-0 rounded-lg bg-background px-2 text-xs font-semibold outline-none ring-1 ring-border/30 focus:ring-brand"
+              >
+                {issueOwnershipOptions.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <PolicySelect
+              label="Comments"
+              value={policyDraft.comments_policy}
+              options={commentPolicyOptions}
+              onChange={(value) =>
+                onPolicyDraftChange(issue, {
+                  comments_policy: value as IssueCommentPolicy,
+                })
+              }
+            />
+            <PolicySelect
+              label="Evidence"
+              value={policyDraft.evidence_policy}
+              options={evidencePolicyOptions}
+              onChange={(value) =>
+                onPolicyDraftChange(issue, {
+                  evidence_policy: value as IssueEvidencePolicy,
+                })
+              }
+            />
+            <PolicySelect
+              label="Clips"
+              value={policyDraft.clips_policy}
+              options={clipPolicyOptions}
+              onChange={(value) =>
+                onPolicyDraftChange(issue, {
+                  clips_policy: value as IssueClipPolicy,
+                })
+              }
+            />
+            <div className="min-w-0 xl:col-span-2">
+              <PolicySelect
+                label="Creator identity"
+                value={policyDraft.creator_identity_policy}
+                options={creatorIdentityPolicyOptions}
+                onChange={(value) =>
+                  onPolicyDraftChange(issue, {
+                    creator_identity_policy: value as IssueCreatorIdentityPolicy,
+                  })
+                }
+              />
+            </div>
+          </div>
+
+          <div className="mt-3 grid min-w-0 gap-2 xl:grid-cols-[minmax(0,1fr)_auto] xl:items-end">
+            <label className="grid min-w-0 gap-1">
+              <span className="text-[10px] font-bold uppercase tracking-[0.12em] text-muted-foreground">
+                Policy change reason
+              </span>
+              <textarea
+                value={policyReason}
+                onChange={(event) =>
+                  onPolicyReasonChange(issue.slug, event.target.value)
+                }
+                rows={2}
+                placeholder="Reason for changing ownership or contribution rules"
+                className="w-full resize-none rounded-lg bg-background px-3 py-2 text-xs leading-5 outline-none ring-1 ring-border/30 focus:ring-brand"
+              />
+            </label>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={isPolicySaving}
+              onClick={() => onChangePolicy(issue)}
+              className="h-9 cursor-pointer text-xs disabled:cursor-not-allowed"
+            >
+              <Icon
+                icon={
+                  isPolicySaving
+                    ? "material-symbols:progress-activity"
+                    : "material-symbols:admin-panel-settings-outline-rounded"
+                }
+                className={cn("size-4", isPolicySaving && "animate-spin")}
+                aria-hidden="true"
+              />
+              Save policy
+            </Button>
+          </div>
+        </div>
+
+        <aside className="grid min-w-0 gap-3">
+          <div className="rounded-xl bg-muted/18 p-3 ring-1 ring-border/20 dark:ring-white/8">
+            <p className="text-[11px] font-black uppercase tracking-[0.14em] text-muted-foreground">
+              Room signals
+            </p>
+            <div className="mt-3 grid grid-cols-3 gap-2 text-center">
+              <IssueRoomSignalStat label="Evidence" value={issue.evidence_count} />
+              <IssueRoomSignalStat label="Comments" value={issue.comment_count} />
+              <IssueRoomSignalStat label="Watching" value={issue.watcher_count} />
+            </div>
+          </div>
+
+          <div className="rounded-xl bg-muted/18 p-3 ring-1 ring-border/20 dark:ring-white/8">
+            <p className="text-[11px] font-black uppercase tracking-[0.14em] text-muted-foreground">
+              Visibility
+            </p>
+            <textarea
+              value={reason}
+              onChange={(event) => onReasonChange(issue.slug, event.target.value)}
+              rows={3}
+              placeholder={
+                issue.status === "archived"
+                  ? "Reason for restoring public visibility"
+                  : "Reason for hiding from public view"
+              }
+              className="mt-3 w-full resize-none rounded-lg bg-background px-3 py-2 text-xs leading-5 outline-none ring-1 ring-border/30 focus:ring-brand"
+            />
+            <Button
+              type="button"
+              size="sm"
+              variant={issue.status === "archived" ? "default" : "secondary"}
+              disabled={isActing}
+              onClick={() => onChangeVisibility(issue, nextStatus)}
+              className={`mt-2 h-9 w-full cursor-pointer whitespace-nowrap text-xs disabled:cursor-not-allowed ${
+                issue.status === "archived"
+                  ? "bg-brand text-primary-foreground hover:bg-brand/90"
+                  : "text-destructive hover:bg-destructive/10 hover:text-destructive"
+              }`}
+            >
+              <Icon
+                icon={
+                  isActing
+                    ? "material-symbols:progress-activity"
+                    : issue.status === "archived"
+                      ? "material-symbols:visibility-rounded"
+                      : "material-symbols:visibility-off-rounded"
+                }
+                className={cn("size-4", isActing && "animate-spin")}
+                aria-hidden="true"
+              />
+              {issue.status === "archived" ? "Restore public room" : "Hide public room"}
+            </Button>
+          </div>
+        </aside>
+      </div>
+      )}
+    </article>
+  );
+}
+
+function IssueRoomSignalStat({ label, value }: { label: string; value: number }) {
+  return (
+    <div className="rounded-lg bg-background/70 px-2 py-2 ring-1 ring-border/20 dark:ring-white/8">
+      <p className="text-sm font-black">{value}</p>
+      <p className="mt-0.5 text-[10px] font-bold uppercase tracking-[0.08em] text-muted-foreground">
+        {label}
+      </p>
+    </div>
+  );
+}
+
+function PolicySelect({
+  label,
+  options,
+  value,
+  onChange,
+}: {
+  label: string;
+  options: Array<{ value: string; label: string }>;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label className="grid min-w-0 gap-1">
+      <span className="text-[10px] font-bold uppercase tracking-[0.12em] text-muted-foreground">
+        {label}
+      </span>
+      <select
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        className="h-9 w-full min-w-0 rounded-lg bg-background px-2 text-xs font-semibold outline-none ring-1 ring-border/30 focus:ring-brand"
+      >
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }
 

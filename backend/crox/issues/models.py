@@ -16,7 +16,15 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column
 
 from crox.core.database import Base
-from crox.issue_requests.models import IssueRequestType, IssueUrgencyLevel
+from crox.issue_requests.models import (
+    IssueClipPolicy,
+    IssueCommentPolicy,
+    IssueCreatorIdentityPolicy,
+    IssueEvidencePolicy,
+    IssueOwnershipMode,
+    IssueRequestType,
+    IssueUrgencyLevel,
+)
 
 
 class IssueStatus(StrEnum):
@@ -199,6 +207,21 @@ class Issue(Base):
     )
     why_now: Mapped[str | None] = mapped_column(Text, nullable=True)
     public_interest_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ownership_mode: Mapped[IssueOwnershipMode] = mapped_column(
+        String(40), default=IssueOwnershipMode.PUBLIC_ISSUE.value, index=True
+    )
+    comments_policy: Mapped[IssueCommentPolicy] = mapped_column(
+        String(40), default=IssueCommentPolicy.PUBLIC_OPEN.value
+    )
+    evidence_policy: Mapped[IssueEvidencePolicy] = mapped_column(
+        String(40), default=IssueEvidencePolicy.APPROVED_CONTRIBUTORS.value
+    )
+    clips_policy: Mapped[IssueClipPolicy] = mapped_column(
+        String(40), default=IssueClipPolicy.APPROVED_CONTRIBUTORS.value
+    )
+    creator_identity_policy: Mapped[IssueCreatorIdentityPolicy] = mapped_column(
+        String(40), default=IssueCreatorIdentityPolicy.SHOW_CREATOR.value
+    )
     affected_groups: Mapped[list[str]] = mapped_column(JSON, default=list)
     affected_scope: Mapped[str | None] = mapped_column(Text, nullable=True)
     impact_started_at: Mapped[str | None] = mapped_column(String(120), nullable=True)

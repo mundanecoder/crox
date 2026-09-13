@@ -117,6 +117,7 @@ export function IssueCard({ issue, compact = false }: { issue: IssueRoom; compac
             <IssueAttachmentCarousel
               files={issue.evidenceFiles}
               fallbackImage={issue.image}
+              issueSlug={issue.slug}
               title={issue.title}
             />
           ) : null}

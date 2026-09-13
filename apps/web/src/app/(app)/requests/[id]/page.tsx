@@ -35,12 +35,21 @@ import {
 import {
   affectedGroupLabel,
   affectedGroupOptions,
+  defaultIssuePolicies,
   desiredOutcomeLabel,
   desiredOutcomeOptions,
+  issueOwnershipLabel,
+  issueOwnershipOptions,
   issueTypeLabel,
   issueTypeOptions,
+  roomPolicyLabel,
   type AffectedGroup,
   type DesiredOutcome,
+  type IssueClipPolicy,
+  type IssueCommentPolicy,
+  type IssueCreatorIdentityPolicy,
+  type IssueEvidencePolicy,
+  type IssueOwnershipMode,
   type IssueType,
   type IssueUrgencyLevel,
   toggleCaseListValue,
@@ -722,6 +731,41 @@ function PendingUpdateSummary({ request }: { request: IssueRequest }) {
     ["Title", request.title, request.pending_title],
     ["Topic", request.topic, request.pending_topic],
     ["Issue type", issueTypeLabel(request.issue_type), issueTypeLabel(request.pending_issue_type)],
+    [
+      "Ownership",
+      issueOwnershipLabel(request.ownership_mode),
+      request.pending_ownership_mode === null
+        ? null
+        : issueOwnershipLabel(request.pending_ownership_mode),
+    ],
+    [
+      "Comments",
+      roomPolicyLabel(request.comments_policy),
+      request.pending_comments_policy === null
+        ? null
+        : roomPolicyLabel(request.pending_comments_policy),
+    ],
+    [
+      "Evidence",
+      roomPolicyLabel(request.evidence_policy),
+      request.pending_evidence_policy === null
+        ? null
+        : roomPolicyLabel(request.pending_evidence_policy),
+    ],
+    [
+      "Clips",
+      roomPolicyLabel(request.clips_policy),
+      request.pending_clips_policy === null
+        ? null
+        : roomPolicyLabel(request.pending_clips_policy),
+    ],
+    [
+      "Creator identity",
+      roomPolicyLabel(request.creator_identity_policy),
+      request.pending_creator_identity_policy === null
+        ? null
+        : roomPolicyLabel(request.pending_creator_identity_policy),
+    ],
     ["Short summary", request.short_summary, request.pending_short_summary],
     ["Urgency", urgencyLabel(request.urgency_level), urgencyLabel(request.pending_urgency_level)],
     ["Scope", request.scope, request.pending_scope],
@@ -833,6 +877,35 @@ function IssueRequestEditForm({
   const [urgencyLevel, setUrgencyLevel] = useState<IssueUrgencyLevel | "">(
     request.pending_urgency_level ?? request.urgency_level ?? "",
   );
+  const [ownershipMode, setOwnershipMode] = useState<IssueOwnershipMode>(
+    request.pending_ownership_mode ?? request.ownership_mode,
+  );
+  const [roomPolicies, setRoomPolicies] = useState<{
+    comments_policy: IssueCommentPolicy;
+    evidence_policy: IssueEvidencePolicy;
+    clips_policy: IssueClipPolicy;
+    creator_identity_policy: IssueCreatorIdentityPolicy;
+  }>(() => {
+    const defaults = defaultIssuePolicies(
+      request.pending_ownership_mode ?? request.ownership_mode,
+    );
+    return {
+      comments_policy:
+        request.pending_comments_policy ??
+        request.comments_policy ??
+        defaults.comments_policy,
+      evidence_policy:
+        request.pending_evidence_policy ??
+        request.evidence_policy ??
+        defaults.evidence_policy,
+      clips_policy:
+        request.pending_clips_policy ?? request.clips_policy ?? defaults.clips_policy,
+      creator_identity_policy:
+        request.pending_creator_identity_policy ??
+        request.creator_identity_policy ??
+        defaults.creator_identity_policy,
+    };
+  });
   const [whyNow, setWhyNow] = useState(
     request.pending_why_now ?? request.why_now ?? "",
   );
@@ -999,6 +1072,11 @@ function IssueRequestEditForm({
       urgency_level: urgencyLevel,
       why_now: whyNow.trim(),
       public_interest_reason: publicInterestReason.trim(),
+      ownership_mode: ownershipMode,
+      comments_policy: roomPolicies.comments_policy,
+      evidence_policy: roomPolicies.evidence_policy,
+      clips_policy: roomPolicies.clips_policy,
+      creator_identity_policy: roomPolicies.creator_identity_policy,
       affected_groups: affectedGroups,
       affected_scope: affectedScope.trim(),
       impact_started_at: impactStartedAt.trim() || null,
@@ -1049,6 +1127,54 @@ function IssueRequestEditForm({
       ) : null}
 
       <div className="mt-4 grid gap-4">
+        <section className="rounded-xl bg-background/70 p-3 ring-1 ring-border/20 dark:ring-white/8">
+          <h4 className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+            Issue ownership
+          </h4>
+          <div className="mt-3 grid gap-2 lg:grid-cols-2">
+            {issueOwnershipOptions.map((option) => {
+              const selected = ownershipMode === option.value;
+
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  onClick={() => {
+                    setOwnershipMode(option.value);
+                    setRoomPolicies(defaultIssuePolicies(option.value));
+                    setShowCreatorName(false);
+                  }}
+                  className={cn(
+                    "rounded-xl p-3 text-left ring-1 transition",
+                    selected
+                      ? "bg-brand/10 text-foreground ring-brand/35"
+                      : "bg-muted/20 text-muted-foreground ring-border/25 hover:bg-muted/35 hover:text-foreground",
+                  )}
+                >
+                  <span className="flex items-center gap-2 text-sm font-bold">
+                    <Icon
+                      icon={
+                        selected
+                          ? "material-symbols:radio-button-checked"
+                          : "material-symbols:radio-button-unchecked"
+                      }
+                      className="size-4 text-brand"
+                      aria-hidden="true"
+                    />
+                    {option.label}
+                  </span>
+                  <span className="mt-2 block text-xs leading-5">
+                    {option.summary}
+                  </span>
+                  <span className="mt-2 block text-xs font-semibold leading-5 text-muted-foreground">
+                    {option.consequence}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
         <label className="grid gap-1.5">
           <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
             Issue title
@@ -1453,9 +1579,25 @@ function IssueRequestEditForm({
         </label>
 
         <IssueBylineChoice
-          showCreatorName={showCreatorName}
+          showCreatorName={
+            roomPolicies.creator_identity_policy === "show_creator" &&
+            showCreatorName
+          }
           userName="your name"
-          onChange={setShowCreatorName}
+          description={
+            ownershipMode === "personal_issue"
+              ? "Personal cases hide your identity publicly by default. Moderators can still review ownership context."
+              : "Public issue rooms can keep your identity hidden while the record remains visible after approval."
+          }
+          onChange={(nextValue) => {
+            setShowCreatorName(nextValue);
+            setRoomPolicies((current) => ({
+              ...current,
+              creator_identity_policy: nextValue
+                ? "show_creator"
+                : "hide_creator_publicly",
+            }));
+          }}
         />
       </div>
 
