@@ -1,6 +1,6 @@
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import and_, case, delete, desc, func, literal, or_, select, union_all
+from sqlalchemy import JSON, and_, case, delete, desc, func, literal, or_, select, union_all
 from sqlalchemy.orm import Session
 
 from crox.issue_requests.models import IssueRequest
@@ -677,6 +677,7 @@ class IssueRepository:
         parent_comment_id: str | None,
         idempotency_key: str,
         request_fingerprint: str,
+        comment_status: IssueCommentStatus = IssueCommentStatus.VISIBLE,
     ) -> IssueComment:
         comment = IssueComment(
             issue_id=issue.id,
@@ -685,7 +686,7 @@ class IssueRepository:
             body=body,
             idempotency_key=idempotency_key,
             request_fingerprint=request_fingerprint,
-            status=IssueCommentStatus.VISIBLE,
+            status=comment_status,
         )
         self._db.add(comment)
         self._db.flush()
@@ -1003,7 +1004,7 @@ class IssueRepository:
                     IssueReport.reviewed_by_user_id.label("reviewed_by_user_id"),
                     IssueReport.review_reason.label("review_reason"),
                     IssueReport.reviewed_at.label("reviewed_at"),
-                    literal(None).label("safety_frame_object_keys"),
+                    literal([], type_=JSON).label("safety_frame_object_keys"),
                 )
                 .join(Issue, Issue.id == IssueReport.issue_id)
                 .join(User, User.id == IssueReport.reporter_user_id)
@@ -1040,7 +1041,7 @@ class IssueRepository:
                     IssueCommentReport.reviewed_by_user_id.label("reviewed_by_user_id"),
                     IssueCommentReport.review_reason.label("review_reason"),
                     IssueCommentReport.reviewed_at.label("reviewed_at"),
-                    literal(None).label("safety_frame_object_keys"),
+                    literal([], type_=JSON).label("safety_frame_object_keys"),
                 )
                 .join(IssueComment, IssueComment.id == IssueCommentReport.comment_id)
                 .join(Issue, Issue.id == IssueComment.issue_id)
@@ -1372,6 +1373,11 @@ class IssueRepository:
             urgency_level=issue_request.urgency_level,
             why_now=issue_request.why_now,
             public_interest_reason=issue_request.public_interest_reason,
+            ownership_mode=issue_request.ownership_mode,
+            comments_policy=issue_request.comments_policy,
+            evidence_policy=issue_request.evidence_policy,
+            clips_policy=issue_request.clips_policy,
+            creator_identity_policy=issue_request.creator_identity_policy,
             affected_groups=issue_request.affected_groups or [],
             affected_scope=issue_request.affected_scope,
             impact_started_at=issue_request.impact_started_at,
@@ -1413,6 +1419,11 @@ class IssueRepository:
         issue.urgency_level = issue_request.urgency_level
         issue.why_now = issue_request.why_now
         issue.public_interest_reason = issue_request.public_interest_reason
+        issue.ownership_mode = issue_request.ownership_mode
+        issue.comments_policy = issue_request.comments_policy
+        issue.evidence_policy = issue_request.evidence_policy
+        issue.clips_policy = issue_request.clips_policy
+        issue.creator_identity_policy = issue_request.creator_identity_policy
         issue.affected_groups = issue_request.affected_groups or []
         issue.affected_scope = issue_request.affected_scope
         issue.impact_started_at = issue_request.impact_started_at

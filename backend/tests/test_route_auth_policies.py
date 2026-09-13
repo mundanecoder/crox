@@ -103,6 +103,7 @@ PERMISSION_ROUTES = frozenset(
         ("issues/router.py", "review_issue_challenge"),
         ("issues/router.py", "review_issue_help_application"),
         ("issues/router.py", "update_moderation_issue_status"),
+        ("issues/router.py", "update_moderation_issue_room_policy"),
         ("issue_requests/router.py", "review_issue_request"),
         ("issue_requests/router.py", "review_issue_request_attachment"),
         ("moderation/router.py", "moderation_ping"),

@@ -754,7 +754,8 @@ function getUploadStatusMeta(upload: IssueVideoUpdate) {
 
 function filterIssuesForVideoUpload(user: CroxUser | null, issues: Issue[]) {
   if (!user) return [];
-  if (user.platform_role === "admin") return issues;
+  const uploadableIssues = issues.filter((issue) => issue.clips_policy !== "disabled");
+  if (user.platform_role === "admin") return uploadableIssues;
 
   if (user.platform_role === "moderator") {
     const assignments = (user.moderator_assignments ?? []).filter((assignment) =>
@@ -762,33 +763,38 @@ function filterIssuesForVideoUpload(user: CroxUser | null, issues: Issue[]) {
     );
     if (assignments.length === 0) return [];
 
-    return issues.filter((issue) =>
-      assignments.some((assignment) => {
-        if (normalizeScopeText(assignment.state) !== normalizeScopeText(issue.state)) {
-          return false;
-        }
-        if (
-          assignment.district &&
-          normalizeScopeText(assignment.district) !== normalizeScopeText(issue.district)
-        ) {
-          return false;
-        }
-        const topics = new Set(assignment.topics.map(normalizeScopeText).filter(Boolean));
-        if (topics.size > 0 && !topics.has(normalizeScopeText(issue.topic))) {
-          return false;
-        }
-        return true;
-      }),
-    );
+    return uploadableIssues.filter((issue) =>
+        assignments.some((assignment) => {
+          if (normalizeScopeText(assignment.state) !== normalizeScopeText(issue.state)) {
+            return false;
+          }
+          if (
+            assignment.district &&
+            normalizeScopeText(assignment.district) !== normalizeScopeText(issue.district)
+          ) {
+            return false;
+          }
+          const topics = new Set(assignment.topics.map(normalizeScopeText).filter(Boolean));
+          if (topics.size > 0 && !topics.has(normalizeScopeText(issue.topic))) {
+            return false;
+          }
+          return true;
+        }),
+      );
   }
 
+  const contributorIssues = uploadableIssues.filter(
+    (issue) => issue.clips_policy === "approved_contributors",
+  );
   const grants = (user.active_capability_grants ?? []).filter(
     (grant) => grant.capability === "issue_video:create",
   );
   if (grants.length === 0) {
-    return user.active_capabilities?.includes("issue_video:create") ? issues : [];
+    return user.active_capabilities?.includes("issue_video:create")
+      ? contributorIssues
+      : [];
   }
-  return issues.filter((issue) =>
+  return contributorIssues.filter((issue) =>
     grants.some((grant) => clipGrantMatchesIssue(grant, issue)),
   );
 }

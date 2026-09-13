@@ -11,6 +11,11 @@ import type {
 import type {
   AffectedGroup,
   DesiredOutcome,
+  IssueClipPolicy,
+  IssueCommentPolicy,
+  IssueCreatorIdentityPolicy,
+  IssueEvidencePolicy,
+  IssueOwnershipMode,
   IssueType,
   IssueUrgencyLevel,
 } from "@/lib/issue-brief";
@@ -35,6 +40,11 @@ export type Issue = {
   urgency_level: IssueUrgencyLevel | null;
   why_now: string | null;
   public_interest_reason: string | null;
+  ownership_mode: IssueOwnershipMode;
+  comments_policy: IssueCommentPolicy;
+  evidence_policy: IssueEvidencePolicy;
+  clips_policy: IssueClipPolicy;
+  creator_identity_policy: IssueCreatorIdentityPolicy;
   affected_groups: AffectedGroup[] | null;
   affected_scope: string | null;
   impact_started_at: string | null;
@@ -376,6 +386,36 @@ export async function updateModerationIssueStatus(
   if (!response.ok) {
     throw new Error(
       await croxApiErrorMessage(response, "Issue visibility could not be changed."),
+    );
+  }
+
+  return (await response.json()) as Issue;
+}
+
+export async function updateModerationIssueRoomPolicy(
+  slug: string,
+  payload: {
+    ownership_mode: IssueOwnershipMode;
+    comments_policy: IssueCommentPolicy;
+    evidence_policy: IssueEvidencePolicy;
+    clips_policy: IssueClipPolicy;
+    creator_identity_policy: IssueCreatorIdentityPolicy;
+    reason: string;
+  },
+  getToken: GetToken,
+) {
+  const response = await croxApiFetch(
+    `/api/v1/issues/moderation/${slug}/room-policy`,
+    {
+      method: "PATCH",
+      getToken,
+      body: JSON.stringify(payload),
+    },
+  );
+
+  if (!response.ok) {
+    throw new Error(
+      await croxApiErrorMessage(response, "Issue room policy could not be changed."),
     );
   }
 

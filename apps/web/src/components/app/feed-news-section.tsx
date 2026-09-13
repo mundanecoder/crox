@@ -14,6 +14,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { PreviewableImage } from "@/components/app/image-preview-dialog";
 import { listNews, type NewsItem, type NewsScope } from "@/lib/crox-news";
 import { cn } from "@/lib/utils";
 
@@ -437,11 +438,22 @@ function NewsDetail({
         </div>
         <div className="p-4">
           {item.image_url ? (
-            <img
-              src={item.image_url}
-              alt=""
-              className="mb-4 aspect-video w-full rounded-lg object-cover"
-            />
+            <PreviewableImage
+              preview={{
+                src: item.image_url,
+                alt: item.title,
+                kind: "news",
+                title: item.title,
+                description: "News image linked to this civic update.",
+              }}
+              className="mb-4 rounded-lg"
+            >
+              <img
+                src={item.image_url}
+                alt=""
+                className="aspect-video w-full rounded-lg object-cover"
+              />
+            </PreviewableImage>
           ) : null}
           <h2 className="font-serif text-2xl font-semibold leading-8">{item.title}</h2>
           <p className="mt-3 text-sm leading-7 text-muted-foreground">
