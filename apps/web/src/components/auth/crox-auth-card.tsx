@@ -14,14 +14,18 @@ import {
   ArrowRight,
   CheckCircle2,
   Globe2,
+  KeyRound,
   Link2,
+  LockKeyhole,
   Loader2,
+  Mail,
   RotateCcw,
   ShieldCheck,
   UsersRound,
 } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { type FormEvent, useState } from "react";
 
 import { CroxLogoMark, CroxzWordmark } from "@/components/app/crox-logo-mark";
 import { Button } from "@/components/ui/button";
@@ -59,14 +63,64 @@ const authHighlights = [
 
 const publicPrinciples = ["People", "Issues", "Evidence", "Action"];
 
+type CredentialsAuthStep = "credentials" | "code";
+
+function splitFullName(fullName: string) {
+  const parts = fullName.trim().replace(/\s+/g, " ").split(" ");
+  const firstName = parts[0] || "";
+  const lastName = parts.slice(1).join(" ");
+
+  return { firstName, lastName };
+}
+
+function getClerkErrorMessage(error: unknown, fallback: string) {
+  if (typeof error === "object" && error !== null) {
+    const maybeClerkError = error as {
+      errors?: Array<{ longMessage?: string; message?: string }>;
+      longMessage?: string;
+      message?: string;
+    };
+
+    return (
+      maybeClerkError.errors?.[0]?.longMessage ||
+      maybeClerkError.errors?.[0]?.message ||
+      maybeClerkError.longMessage ||
+      maybeClerkError.message ||
+      fallback
+    );
+  }
+
+  return fallback;
+}
+
+function getPasswordAuthErrorMessage(error: unknown, fallback: string) {
+  const message = getClerkErrorMessage(error, fallback);
+
+  if (message.toLowerCase().includes("verification strategy is not valid")) {
+    return "This email is not set up for password sign-in. If you joined with Google, continue with Google. New users can create a password from sign up.";
+  }
+
+  return message;
+}
+
 export function CroxAuthCard({ mode }: CroxAuthCardProps) {
   const isSignUp = mode === "sign-up";
+  const router = useRouter();
   const { signOut } = useClerk();
   const { signIn } = useSignIn();
   const { signUp } = useSignUp();
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isRedirecting, setIsRedirecting] = useState(false);
+  const [credentialsStep, setCredentialsStep] =
+    useState<CredentialsAuthStep>("credentials");
+  const [fullName, setFullName] = useState("");
+  const [emailAddress, setEmailAddress] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [verificationCode, setVerificationCode] = useState("");
+  const [isEmailSubmitting, setIsEmailSubmitting] = useState(false);
   const isClerkReady = Boolean(signIn && signUp);
+  const authDestination = isSignUp ? "/onboarding" : "/feed";
 
   async function continueWithGoogle() {
     setErrorMessage(null);
@@ -89,7 +143,7 @@ export function CroxAuthCard({ mode }: CroxAuthCardProps) {
 
       await authResource.sso({
         strategy: "oauth_google",
-        redirectUrl: isSignUp ? "/onboarding" : "/feed",
+        redirectUrl: authDestination,
         redirectCallbackUrl: "/sso-callback",
         oidcPrompt: "select_account",
       });
@@ -97,6 +151,263 @@ export function CroxAuthCard({ mode }: CroxAuthCardProps) {
       setIsRedirecting(false);
       setErrorMessage("Google sign-in could not start. Try again.");
     }
+  }
+
+  async function submitCredentials(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setErrorMessage(null);
+
+    const normalizedEmail = emailAddress.trim().toLowerCase();
+    const normalizedName = fullName.trim().replace(/\s+/g, " ");
+    const normalizedPassword = password.trim();
+
+    if (!normalizedEmail) {
+      setErrorMessage("Enter your email address to continue.");
+      return;
+    }
+
+    if (isSignUp && normalizedName.length < 2) {
+      setErrorMessage("Enter your name to create your Croxz account.");
+      return;
+    }
+
+    if (normalizedPassword.length < 8) {
+      setErrorMessage("Password must be at least 8 characters.");
+      return;
+    }
+
+    if (isSignUp && normalizedPassword !== confirmPassword.trim()) {
+      setErrorMessage("Passwords do not match.");
+      return;
+    }
+
+    if (!isClerkReady) {
+      setErrorMessage("Authentication is still loading. Try again in a moment.");
+      return;
+    }
+
+    setIsEmailSubmitting(true);
+
+    try {
+      if (isSignUp) {
+        if (!signUp) {
+          setErrorMessage("Authentication is not ready yet. Refresh and try again.");
+          return;
+        }
+
+        const { firstName, lastName } = splitFullName(normalizedName);
+        const signUpResult = await signUp.password({
+          emailAddress: normalizedEmail,
+          password: normalizedPassword,
+          firstName,
+          lastName,
+        });
+
+        if (signUpResult.error) {
+          setErrorMessage(
+            getPasswordAuthErrorMessage(
+              signUpResult.error,
+              "We could not start account creation with this email.",
+            ),
+          );
+          return;
+        }
+
+        if (signUp.status === "complete") {
+          await signUp.finalize({
+            navigate: ({ session, decorateUrl }) => {
+              const destination = session.currentTask
+                ? `/sign-up/tasks/${session.currentTask.key}`
+                : authDestination;
+              const url = decorateUrl(destination);
+
+              if (url.startsWith("http")) {
+                window.location.href = url;
+              } else {
+                router.push(url);
+              }
+            },
+          });
+          return;
+        }
+
+        const sendResult = await signUp.verifications.sendEmailCode();
+
+        if (sendResult.error) {
+          setErrorMessage(
+            getClerkErrorMessage(
+              sendResult.error,
+              "We could not send the verification code.",
+            ),
+          );
+          return;
+        }
+      } else {
+        if (!signIn) {
+          setErrorMessage("Authentication is not ready yet. Refresh and try again.");
+          return;
+        }
+
+        const signInResult = await signIn.password({
+          emailAddress: normalizedEmail,
+          password: normalizedPassword,
+        });
+
+        if (signInResult.error) {
+          setErrorMessage(
+            getPasswordAuthErrorMessage(
+              signInResult.error,
+              "We could not sign in with that email and password.",
+            ),
+          );
+          return;
+        }
+
+        if (signIn.status === "complete") {
+          await signIn.finalize({
+            navigate: ({ session, decorateUrl }) => {
+              const destination = session.currentTask
+                ? `/sign-in/tasks/${session.currentTask.key}`
+                : authDestination;
+              const url = decorateUrl(destination);
+
+              if (url.startsWith("http")) {
+                window.location.href = url;
+              } else {
+                router.push(url);
+              }
+            },
+          });
+          return;
+        }
+
+        setErrorMessage(
+          "This account needs another verification step. Use Google for now or try again.",
+        );
+        return;
+      }
+
+      setEmailAddress(normalizedEmail);
+      setFullName(normalizedName);
+      setPassword("");
+      setConfirmPassword("");
+      setVerificationCode("");
+      setCredentialsStep("code");
+    } catch (error) {
+      setErrorMessage(
+        getClerkErrorMessage(error, "Email sign-in could not start. Try again."),
+      );
+    } finally {
+      setIsEmailSubmitting(false);
+    }
+  }
+
+  async function verifyEmailCode(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setErrorMessage(null);
+
+    const code = verificationCode.trim();
+
+    if (!code) {
+      setErrorMessage("Enter the verification code from your email.");
+      return;
+    }
+
+    setIsEmailSubmitting(true);
+
+    try {
+      if (isSignUp) {
+        if (!signUp) {
+          setErrorMessage("Authentication is not ready yet. Refresh and try again.");
+          return;
+        }
+
+        const verifyResult = await signUp.verifications.verifyEmailCode({
+          code,
+        });
+
+        if (verifyResult.error) {
+          setErrorMessage(
+            getClerkErrorMessage(
+              verifyResult.error,
+              "That code could not be verified.",
+            ),
+          );
+          return;
+        }
+
+        if (signUp.status === "complete") {
+          await signUp.finalize({
+            navigate: ({ session, decorateUrl }) => {
+              const destination = session.currentTask
+                ? `/sign-up/tasks/${session.currentTask.key}`
+                : authDestination;
+              const url = decorateUrl(destination);
+
+              if (url.startsWith("http")) {
+                window.location.href = url;
+              } else {
+                router.push(url);
+              }
+            },
+          });
+          return;
+        }
+      } else {
+        if (!signIn) {
+          setErrorMessage("Authentication is not ready yet. Refresh and try again.");
+          return;
+        }
+
+        const verifyResult = await signIn.emailCode.verifyCode({
+          code,
+        });
+
+        if (verifyResult.error) {
+          setErrorMessage(
+            getClerkErrorMessage(
+              verifyResult.error,
+              "That code could not be verified.",
+            ),
+          );
+          return;
+        }
+
+        if (signIn.status === "complete") {
+          await signIn.finalize({
+            navigate: ({ session, decorateUrl }) => {
+              const destination = session.currentTask
+                ? `/sign-in/tasks/${session.currentTask.key}`
+                : authDestination;
+              const url = decorateUrl(destination);
+
+              if (url.startsWith("http")) {
+                window.location.href = url;
+              } else {
+                router.push(url);
+              }
+            },
+          });
+          return;
+        }
+      }
+
+      setErrorMessage("Verification needs one more step. Refresh and try again.");
+    } catch (error) {
+      setErrorMessage(
+        getClerkErrorMessage(error, "Email verification failed. Try again."),
+      );
+    } finally {
+      setIsEmailSubmitting(false);
+    }
+  }
+
+  function resetEmailFlow() {
+    setCredentialsStep("credentials");
+    setVerificationCode("");
+    setErrorMessage(null);
+    signIn?.reset();
+    signUp?.reset();
   }
 
   function switchAccount() {
@@ -178,16 +489,16 @@ export function CroxAuthCard({ mode }: CroxAuthCardProps) {
             <div className="space-y-6">
               <div className="space-y-3">
                 <p className="text-sm font-extrabold text-emerald-600">
-                {isSignUp ? "Create your Croxz account" : "Continue to Croxz"}
+                {isSignUp ? "Join Croxz" : "Continue to Croxz"}
                 </p>
                 <h2 className="font-serif text-4xl font-black leading-[0.95] tracking-normal text-balance text-[#151616]">
                   {isSignUp
-                    ? "Create your civic account."
+                    ? "Start with your civic profile."
                     : "Pick up where your civic work left off."}
                 </h2>
                 <p className="text-sm leading-6 text-[#5f6764] sm:text-base">
                   {isSignUp
-                    ? "Create an account to follow issues, contribute later, and stay connected to what happens next."
+                    ? "Follow issues, stay connected, and contribute when access is available."
                     : "Sign in to follow issues, contribute evidence, access guidance, and stay connected to what happens next."}
                 </p>
               </div>
@@ -269,9 +580,219 @@ export function CroxAuthCard({ mode }: CroxAuthCardProps) {
 
                   <div className="flex items-center gap-3 py-1 text-[11px] font-bold uppercase tracking-[0.18em] text-[#9aa09d]">
                     <span className="h-px flex-1 bg-[#e1e5df]" />
-                    Or
+                    Or use email
                     <span className="h-px flex-1 bg-[#e1e5df]" />
                   </div>
+
+                  {credentialsStep === "credentials" ? (
+                    <form className="space-y-3" onSubmit={submitCredentials}>
+                      {isSignUp ? (
+                        <div className="space-y-2">
+                          <label
+                            htmlFor="crox-full-name"
+                            className="text-xs font-extrabold uppercase tracking-[0.16em] text-[#69716d]"
+                          >
+                            Your name
+                          </label>
+                          <div className="flex h-12 items-center gap-3 rounded-xl border border-[#dfe4df] bg-white px-3 focus-within:border-emerald-500 focus-within:ring-2 focus-within:ring-emerald-500/15">
+                            <UsersRound className="size-4 shrink-0 text-emerald-600" aria-hidden="true" />
+                            <input
+                              id="crox-full-name"
+                              type="text"
+                              autoComplete="name"
+                              required
+                              value={fullName}
+                              onChange={(event) => setFullName(event.target.value)}
+                              placeholder="Dipankar Laskar"
+                              className="min-w-0 flex-1 bg-transparent text-sm font-semibold text-[#151616] outline-none placeholder:text-[#9aa09d]"
+                              disabled={isEmailSubmitting || isRedirecting || !isClerkReady}
+                            />
+                          </div>
+                        </div>
+                      ) : null}
+
+                      <div className="space-y-2">
+                        <label
+                          htmlFor="crox-email"
+                          className="text-xs font-extrabold uppercase tracking-[0.16em] text-[#69716d]"
+                        >
+                          Email address
+                        </label>
+                        <div className="flex h-12 items-center gap-3 rounded-xl border border-[#dfe4df] bg-white px-3 focus-within:border-emerald-500 focus-within:ring-2 focus-within:ring-emerald-500/15">
+                          <Mail className="size-4 shrink-0 text-emerald-600" aria-hidden="true" />
+                          <input
+                            id="crox-email"
+                            type="email"
+                            inputMode="email"
+                            autoComplete="email"
+                            required
+                            value={emailAddress}
+                            onChange={(event) => setEmailAddress(event.target.value)}
+                            placeholder="you@example.com"
+                            className="min-w-0 flex-1 bg-transparent text-sm font-semibold text-[#151616] outline-none placeholder:text-[#9aa09d]"
+                            disabled={isEmailSubmitting || isRedirecting || !isClerkReady}
+                          />
+                        </div>
+                      </div>
+                      <div className="space-y-2">
+                        <label
+                          htmlFor="crox-password"
+                          className="text-xs font-extrabold uppercase tracking-[0.16em] text-[#69716d]"
+                        >
+                          Password
+                        </label>
+                        <div className="flex h-12 items-center gap-3 rounded-xl border border-[#dfe4df] bg-white px-3 focus-within:border-emerald-500 focus-within:ring-2 focus-within:ring-emerald-500/15">
+                          <LockKeyhole
+                            className="size-4 shrink-0 text-emerald-600"
+                            aria-hidden="true"
+                          />
+                          <input
+                            id="crox-password"
+                            type="password"
+                            autoComplete={
+                              isSignUp ? "new-password" : "current-password"
+                            }
+                            required
+                            minLength={8}
+                            value={password}
+                            onChange={(event) => setPassword(event.target.value)}
+                            placeholder={
+                              isSignUp
+                                ? "Create a password"
+                                : "Enter your password"
+                            }
+                            className="min-w-0 flex-1 bg-transparent text-sm font-semibold text-[#151616] outline-none placeholder:text-[#9aa09d]"
+                            disabled={
+                              isEmailSubmitting || isRedirecting || !isClerkReady
+                            }
+                          />
+                        </div>
+                        {isSignUp ? (
+                          <p className="text-[11px] leading-4 text-[#727a76]">
+                            Use at least 8 characters.
+                          </p>
+                        ) : null}
+                      </div>
+                      {isSignUp ? (
+                        <div className="space-y-2">
+                          <label
+                            htmlFor="crox-confirm-password"
+                            className="text-xs font-extrabold uppercase tracking-[0.16em] text-[#69716d]"
+                          >
+                            Confirm password
+                          </label>
+                          <div className="flex h-12 items-center gap-3 rounded-xl border border-[#dfe4df] bg-white px-3 focus-within:border-emerald-500 focus-within:ring-2 focus-within:ring-emerald-500/15">
+                            <LockKeyhole
+                              className="size-4 shrink-0 text-emerald-600"
+                              aria-hidden="true"
+                            />
+                            <input
+                              id="crox-confirm-password"
+                              type="password"
+                              autoComplete="new-password"
+                              required
+                              minLength={8}
+                              value={confirmPassword}
+                              onChange={(event) =>
+                                setConfirmPassword(event.target.value)
+                              }
+                              placeholder="Re-enter your password"
+                              className="min-w-0 flex-1 bg-transparent text-sm font-semibold text-[#151616] outline-none placeholder:text-[#9aa09d]"
+                              disabled={
+                                isEmailSubmitting ||
+                                isRedirecting ||
+                                !isClerkReady
+                              }
+                            />
+                          </div>
+                        </div>
+                      ) : null}
+                      <Button
+                        type="submit"
+                        variant="secondary"
+                        className="h-11 w-full justify-between rounded-xl border-[#dfe4df] bg-[#f7faf7] text-[#151616] hover:bg-[#eef5f0]"
+                        disabled={isEmailSubmitting || isRedirecting || !isClerkReady}
+                      >
+                        <span className="inline-flex items-center gap-2">
+                          {isEmailSubmitting ? (
+                            <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                          ) : (
+                            <Mail className="size-4" aria-hidden="true" />
+                          )}
+                          {isEmailSubmitting
+                            ? isSignUp
+                              ? "Creating account..."
+                              : "Signing in..."
+                            : isSignUp
+                              ? "Create account"
+                              : "Sign in with email"}
+                        </span>
+                        <ArrowRight className="size-4" aria-hidden="true" />
+                      </Button>
+                      {isSignUp ? <div id="clerk-captcha" /> : null}
+                    </form>
+                  ) : (
+                    <form className="space-y-3" onSubmit={verifyEmailCode}>
+                      <div className="rounded-xl border border-emerald-100 bg-emerald-50/70 px-3 py-2 text-xs leading-5 text-[#58615d]">
+                        We sent a code to{" "}
+                        <span className="font-extrabold text-[#151616]">
+                          {emailAddress}
+                        </span>
+                        .
+                      </div>
+                      <div className="space-y-2">
+                        <label
+                          htmlFor="crox-email-code"
+                          className="text-xs font-extrabold uppercase tracking-[0.16em] text-[#69716d]"
+                        >
+                          Verification code
+                        </label>
+                        <div className="flex h-12 items-center gap-3 rounded-xl border border-[#dfe4df] bg-white px-3 focus-within:border-emerald-500 focus-within:ring-2 focus-within:ring-emerald-500/15">
+                          <KeyRound className="size-4 shrink-0 text-emerald-600" aria-hidden="true" />
+                          <input
+                            id="crox-email-code"
+                            type="text"
+                            inputMode="numeric"
+                            autoComplete="one-time-code"
+                            required
+                            value={verificationCode}
+                            onChange={(event) =>
+                              setVerificationCode(event.target.value)
+                            }
+                            placeholder="Enter code"
+                            className="min-w-0 flex-1 bg-transparent text-sm font-semibold tracking-[0.18em] text-[#151616] outline-none placeholder:tracking-normal placeholder:text-[#9aa09d]"
+                            disabled={isEmailSubmitting || isRedirecting}
+                          />
+                        </div>
+                      </div>
+                      <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
+                        <Button
+                          type="submit"
+                          className="h-11 justify-between rounded-xl bg-emerald-600 px-4 text-white hover:bg-emerald-700"
+                          disabled={isEmailSubmitting || isRedirecting}
+                        >
+                          <span className="inline-flex items-center gap-2">
+                            {isEmailSubmitting ? (
+                              <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                            ) : (
+                              <KeyRound className="size-4" aria-hidden="true" />
+                            )}
+                            {isEmailSubmitting ? "Verifying..." : "Verify code"}
+                          </span>
+                          <ArrowRight className="size-4" aria-hidden="true" />
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          className="h-11 rounded-xl border-[#dfe4df] bg-white text-[#151616] hover:bg-[#f1f4ef]"
+                          onClick={resetEmailFlow}
+                          disabled={isEmailSubmitting || isRedirecting}
+                        >
+                          Change email
+                        </Button>
+                      </div>
+                    </form>
+                  )}
 
                   <p className="text-center text-[11px] leading-5 text-[#727a76]">
                     By continuing, you agree to Croxz account rules and privacy
