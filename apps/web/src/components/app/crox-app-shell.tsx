@@ -119,7 +119,7 @@ export function CroxAppShell({
 
   return (
     <main className="min-h-screen bg-background text-foreground">
-      <div className="mx-auto grid min-h-screen w-full max-w-[1280px] grid-cols-1 lg:grid-cols-[13.5rem_minmax(0,1fr)] xl:grid-cols-[13.5rem_minmax(0,40rem)_19rem]">
+      <div className="mx-auto grid min-h-screen w-full max-w-[1360px] grid-cols-1 lg:grid-cols-[12.5rem_minmax(0,1fr)_17.5rem] 2xl:grid-cols-[13.5rem_minmax(0,44rem)_20rem]">
         <aside className="sticky top-0 z-30 hidden h-screen border-r border-border/35 bg-background/88 px-3 py-4 backdrop-blur-xl lg:block dark:border-white/8">
           <Link href="/" className="mb-7 inline-flex h-9 items-center gap-2 px-1 text-[15px] font-semibold">
             <CroxLogoMark />
@@ -239,7 +239,7 @@ export function CroxAppShell({
           {children}
         </section>
 
-        <aside className="sticky top-0 hidden h-screen overflow-visible bg-background/72 px-5 py-5 backdrop-blur-xl xl:block">
+        <aside className="sticky top-0 hidden h-screen overflow-visible bg-background/72 px-4 py-5 backdrop-blur-xl lg:block 2xl:px-5">
           <div className="relative z-[90] mb-5 flex items-center justify-end gap-2">
             <Show
               when="signed-in"
@@ -330,6 +330,14 @@ export function CroxAppShell({
                     ))}
                   </div>
                 </div>
+                {rightRail ? (
+                  <div className="col-span-2 border-t border-border/25 pt-3 dark:border-white/8">
+                    <p className="px-1 pb-2 text-[10px] font-black uppercase tracking-[0.14em] text-muted-foreground">
+                      Context
+                    </p>
+                    {rightRail}
+                  </div>
+                ) : null}
               </div>
             </div>
           </div>

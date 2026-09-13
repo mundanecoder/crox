@@ -24,7 +24,7 @@ export function AppPageSkeleton() {
 export function AccountGateSkeleton() {
   return (
     <main className="min-h-screen bg-background text-foreground">
-      <div className="mx-auto grid min-h-screen w-full max-w-[1280px] grid-cols-1 lg:grid-cols-[13.5rem_minmax(0,1fr)] xl:grid-cols-[13.5rem_minmax(0,40rem)_19rem]">
+      <div className="mx-auto grid min-h-screen w-full max-w-[1360px] grid-cols-1 lg:grid-cols-[12.5rem_minmax(0,1fr)_17.5rem] 2xl:grid-cols-[13.5rem_minmax(0,44rem)_20rem]">
         <aside className="hidden border-r border-border/35 px-3 py-4 lg:block dark:border-white/8">
           <Skeleton className="mb-7 h-9 w-28" />
           <div className="space-y-2">
@@ -36,7 +36,7 @@ export function AccountGateSkeleton() {
         <section className="min-w-0 border-r border-border/35 dark:border-white/8">
           <AppPageSkeleton />
         </section>
-        <aside className="hidden px-5 py-5 xl:block">
+        <aside className="hidden px-4 py-5 lg:block 2xl:px-5">
           <Skeleton className="ml-auto h-9 w-24" />
           <div className="mt-5 space-y-3">
             <Skeleton className="h-32" />
