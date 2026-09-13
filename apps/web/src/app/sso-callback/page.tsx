@@ -4,7 +4,7 @@ export default function SSOCallbackPage() {
   return (
     <AuthenticateWithRedirectCallback
       signInFallbackRedirectUrl="/feed"
-      signUpFallbackRedirectUrl="/feed"
+      signUpFallbackRedirectUrl="/onboarding"
     />
   );
 }

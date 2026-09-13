@@ -7,6 +7,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import type { ReactNode } from "react";
@@ -24,15 +25,25 @@ type CurrentCroxUserState = {
 const CurrentCroxUserContext = createContext<CurrentCroxUserState | null>(null);
 
 export function CroxUserProvider({ children }: { children: ReactNode }) {
-  const { getToken, isLoaded, isSignedIn } = useAuth();
+  const { getToken, isLoaded, isSignedIn, userId } = useAuth();
   const [user, setUser] = useState<CroxUser | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const authStateRef = useRef({ isLoaded, isSignedIn, userId });
+
+  useEffect(() => {
+    authStateRef.current = { isLoaded, isSignedIn, userId };
+  }, [isLoaded, isSignedIn, userId]);
 
   const fetchCurrentUser = useCallback(async () => {
-    if (!isLoaded) return;
+    if (!isLoaded) {
+      setUser(null);
+      setError(null);
+      setIsLoading(true);
+      return;
+    }
 
-    if (!isSignedIn) {
+    if (!isSignedIn || !userId) {
       setUser(null);
       setError(null);
       setIsLoading(false);
@@ -41,28 +52,39 @@ export function CroxUserProvider({ children }: { children: ReactNode }) {
 
     setIsLoading(true);
     setError(null);
+    setUser(null);
 
     try {
       const response = await croxApiFetch("/api/v1/users/me", { getToken });
       if (!response.ok) {
         throw new Error("Could not load current Crox user.");
       }
-      setUser((await response.json()) as CroxUser);
+      const currentUser = (await response.json()) as CroxUser;
+      const latestAuth = authStateRef.current;
+      if (!latestAuth.isSignedIn || latestAuth.userId !== userId) {
+        return;
+      }
+      setUser(currentUser);
     } catch {
       setUser(null);
       setError("Could not load current Crox user.");
     } finally {
       setIsLoading(false);
     }
-  }, [getToken, isLoaded, isSignedIn]);
+  }, [getToken, isLoaded, isSignedIn, userId]);
 
   useEffect(() => {
     let isCancelled = false;
 
     async function loadCurrentUser() {
-      if (!isLoaded) return;
+      if (!isLoaded) {
+        setUser(null);
+        setError(null);
+        setIsLoading(true);
+        return;
+      }
 
-      if (!isSignedIn) {
+      if (!isSignedIn || !userId) {
         await Promise.resolve();
         if (isCancelled) return;
         setUser(null);
@@ -70,6 +92,10 @@ export function CroxUserProvider({ children }: { children: ReactNode }) {
         setIsLoading(false);
         return;
       }
+
+      setUser(null);
+      setError(null);
+      setIsLoading(true);
 
       try {
         const response = await croxApiFetch("/api/v1/users/me", { getToken });
@@ -95,7 +121,7 @@ export function CroxUserProvider({ children }: { children: ReactNode }) {
     return () => {
       isCancelled = true;
     };
-  }, [getToken, isLoaded, isSignedIn]);
+  }, [getToken, isLoaded, isSignedIn, userId]);
 
   const value = useMemo(
     () => ({
