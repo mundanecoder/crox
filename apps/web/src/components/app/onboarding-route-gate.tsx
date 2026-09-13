@@ -11,7 +11,14 @@ import {
 } from "@/components/app/loading-skeletons";
 import { useCurrentCroxUser } from "@/hooks/current-crox-user-provider";
 
-const onboardingExemptRoutes = ["/onboarding", "/sign-in", "/sign-up", "/sso-callback"];
+const onboardingExemptRoutes = [
+  "/onboarding",
+  "/sign-in",
+  "/sign-up",
+  "/sso-callback",
+  "/tasks",
+  "/waitlist",
+];
 
 function isOnboardingExemptRoute(pathname: string) {
   return onboardingExemptRoutes.some(

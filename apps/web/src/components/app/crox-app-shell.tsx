@@ -500,9 +500,7 @@ function CroxAccountMenu() {
 
   function handleSignOut() {
     setIsOpen(false);
-    void signOut(() => {
-      window.location.assign("/");
-    });
+    void signOut({ redirectUrl: "/" });
   }
 
   useEffect(() => {
