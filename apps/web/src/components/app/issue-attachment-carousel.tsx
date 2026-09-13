@@ -4,6 +4,8 @@
 import { ChevronLeft, ChevronRight, FileText, Film, Headphones } from "lucide-react";
 import { useMemo, useState } from "react";
 
+import { ImagePreviewDialog } from "@/components/app/image-preview-dialog";
+import type { ImagePreview } from "@/components/app/image-preview-dialog";
 import { Button } from "@/components/ui/button";
 import type { IssueRoom } from "@/lib/crox-data";
 import { cn } from "@/lib/utils";
@@ -13,11 +15,13 @@ type EvidenceFile = NonNullable<IssueRoom["evidenceFiles"]>[number];
 export function IssueAttachmentCarousel({
   files,
   fallbackImage,
+  issueSlug,
   title,
   className,
 }: {
   files?: EvidenceFile[];
   fallbackImage?: string;
+  issueSlug?: string;
   title: string;
   className?: string;
 }) {
@@ -40,6 +44,7 @@ export function IssueAttachmentCarousel({
     ];
   }, [fallbackImage, files, title]);
   const [activeIndex, setActiveIndex] = useState(0);
+  const [imagePreview, setImagePreview] = useState<ImagePreview | null>(null);
   const activeItem = items[activeIndex] ?? null;
   const hasMultiple = items.length > 1;
 
@@ -56,7 +61,12 @@ export function IssueAttachmentCarousel({
   return (
     <div className={cn("mt-4 overflow-hidden rounded-xl bg-muted/25", className)}>
       <div className="relative">
-        <AttachmentMedia file={activeItem} title={title} />
+        <AttachmentMedia
+          file={activeItem}
+          issueSlug={issueSlug}
+          title={title}
+          onImageOpen={setImagePreview}
+        />
 
         <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-3 p-3">
           <span className="rounded-md bg-background/85 px-2 py-1 text-[10px] font-black uppercase tracking-[0.12em] text-foreground ring-1 ring-border/20 backdrop-blur dark:ring-white/10">
@@ -74,20 +84,20 @@ export function IssueAttachmentCarousel({
               size="sm"
               variant="secondary"
               aria-label="Show previous attachment"
-              className="absolute left-3 top-1/2 size-8 -translate-y-1/2 rounded-full bg-background/85 text-foreground shadow-none ring-1 ring-border/20 backdrop-blur hover:bg-background dark:ring-white/10"
+              className="absolute left-3 top-1/2 size-10 -translate-y-1/2 rounded-full border border-white/35 bg-black/58 p-0 text-white shadow-lg shadow-black/25 ring-1 ring-black/30 backdrop-blur-md hover:bg-black/72 hover:text-white focus-visible:ring-2 focus-visible:ring-brand"
               onClick={showPrevious}
             >
-              <ChevronLeft className="size-4" aria-hidden="true" />
+              <ChevronLeft className="size-5 stroke-[2.5]" aria-hidden="true" />
             </Button>
             <Button
               type="button"
               size="sm"
               variant="secondary"
               aria-label="Show next attachment"
-              className="absolute right-3 top-1/2 size-8 -translate-y-1/2 rounded-full bg-background/85 text-foreground shadow-none ring-1 ring-border/20 backdrop-blur hover:bg-background dark:ring-white/10"
+              className="absolute right-3 top-1/2 size-10 -translate-y-1/2 rounded-full border border-white/35 bg-black/58 p-0 text-white shadow-lg shadow-black/25 ring-1 ring-black/30 backdrop-blur-md hover:bg-black/72 hover:text-white focus-visible:ring-2 focus-visible:ring-brand"
               onClick={showNext}
             >
-              <ChevronRight className="size-4" aria-hidden="true" />
+              <ChevronRight className="size-5 stroke-[2.5]" aria-hidden="true" />
             </Button>
           </>
         ) : null}
@@ -111,18 +121,51 @@ export function IssueAttachmentCarousel({
           ))}
         </div>
       ) : null}
+
+      <ImagePreviewDialog
+        preview={imagePreview}
+        onClose={() => setImagePreview(null)}
+      />
     </div>
   );
 }
 
-function AttachmentMedia({ file, title }: { file: EvidenceFile; title: string }) {
+function AttachmentMedia({
+  file,
+  issueSlug,
+  title,
+  onImageOpen,
+}: {
+  file: EvidenceFile;
+  issueSlug?: string;
+  title: string;
+  onImageOpen: (preview: ImagePreview) => void;
+}) {
   if (file.type === "image" && file.url) {
+    const isPrimaryImage = file.id === "primary-image";
     return (
-      <img
-        src={file.url}
-        alt={`${title} evidence: ${file.fileName}`}
-        className="h-56 w-full object-cover sm:h-60"
-      />
+      <button
+        type="button"
+        onClick={() =>
+          onImageOpen({
+            src: file.url as string,
+            alt: isPrimaryImage ? title : `${title} evidence: ${file.fileName}`,
+            kind: isPrimaryImage ? "issue" : "evidence",
+            title: file.fileName,
+            targetId: isPrimaryImage ? issueSlug : file.id,
+            supportCount: isPrimaryImage ? undefined : file.support,
+            issueSlug,
+          })
+        }
+        className="block w-full cursor-zoom-in text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+        aria-label={`Open ${file.fileName} preview`}
+      >
+        <img
+          src={file.url}
+          alt={`${title} evidence: ${file.fileName}`}
+          className="h-80 w-full object-cover sm:h-[26rem]"
+        />
+      </button>
     );
   }
 
@@ -130,7 +173,7 @@ function AttachmentMedia({ file, title }: { file: EvidenceFile; title: string })
     return (
       <video
         src={file.url}
-        className="h-56 w-full bg-black object-contain sm:h-60"
+        className="h-80 w-full bg-black object-contain sm:h-[26rem]"
         controls
         preload="metadata"
       />
@@ -139,7 +182,7 @@ function AttachmentMedia({ file, title }: { file: EvidenceFile; title: string })
 
   if (file.type === "audio" && file.url) {
     return (
-      <div className="flex h-56 flex-col justify-end bg-muted/40 p-4 sm:h-60">
+      <div className="flex h-80 flex-col justify-end bg-muted/40 p-4 sm:h-[26rem]">
         <div className="mb-4 flex items-center gap-3 text-muted-foreground">
           <Headphones className="size-5 text-brand" aria-hidden="true" />
           <span className="text-sm font-semibold">{file.fileName}</span>
@@ -150,7 +193,7 @@ function AttachmentMedia({ file, title }: { file: EvidenceFile; title: string })
   }
 
   return (
-    <div className="flex h-56 flex-col items-center justify-center gap-3 bg-muted/40 px-4 text-center sm:h-60">
+    <div className="flex h-80 flex-col items-center justify-center gap-3 bg-muted/40 px-4 text-center sm:h-[26rem]">
       {file.type === "video" ? (
         <Film className="size-7 text-brand" aria-hidden="true" />
       ) : (

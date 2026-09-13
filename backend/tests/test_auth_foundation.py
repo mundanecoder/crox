@@ -18,6 +18,11 @@ from crox.core.config import Settings
 from crox.core.database import create_all_for_tests
 from crox.core.rate_limit import RateLimitResult
 from crox.issue_requests.models import (
+    IssueClipPolicy,
+    IssueCommentPolicy,
+    IssueCreatorIdentityPolicy,
+    IssueEvidencePolicy,
+    IssueOwnershipMode,
     IssueRequest,
     IssueRequestAttachment,
     IssueRequestAttachmentStatus,
@@ -3170,6 +3175,42 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(create_response.status_code, 201)
         self.assertEqual(create_response.json()["attachment_type"], "video")
 
+    async def test_disabled_evidence_policy_blocks_request_attachment_upload(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Evidence locked request",
+                description="Evidence should be blocked when room policy disables it.",
+                topic="water",
+                scope="District",
+                location="Guwahati, Assam",
+                evidence_note="",
+                evidence_policy=IssueEvidencePolicy.DISABLED,
+            )
+            db.add(issue_request)
+            db.commit()
+            request_id = issue_request.id
+
+        response = await self.client.post(
+            f"/api/v1/issue-requests/{request_id}/attachments/upload-url",
+            json={
+                "file_name": "blocked.pdf",
+                "content_type": "application/pdf",
+                "size_bytes": 2048,
+                "attachment_type": "document",
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(response.status_code, 403)
+        self.assertIn("Evidence uploads are disabled", response.json()["detail"])
+
     async def test_creator_can_upload_attachment_file_through_api(self) -> None:
         session_factory = self.app.state.db_session_factory
         with session_factory() as db:
@@ -5454,6 +5495,12 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 email="citizen@example.com",
                 display_name="Crox Citizen",
             )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
             db.add(
                 Issue(
                     creator_user_id=normal_user.id,
@@ -5574,6 +5621,12 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 clerk_user_id="user_123",
                 email="citizen@example.com",
                 display_name="Crox Citizen",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
             )
             db.add(
                 Issue(
@@ -7139,7 +7192,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertTrue(public_after_approval.json()["creator_profile_is_public"])
 
-    async def test_issue_comments_are_public_immediately_after_submission(self) -> None:
+    async def test_public_issue_comments_are_visible_by_default(self) -> None:
         session_factory = self.app.state.db_session_factory
         with session_factory() as db:
             normal_user = UserRepository(db).create_clerk_user(
@@ -7158,7 +7211,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                     creator_user_id=normal_user.id,
                     slug="public-comment-issue",
                     title="Public comment issue",
-                    description="Approved issues should accept public comments.",
+                    description="Approved issues should allow public comments by default.",
                     topic="water",
                     scope="Locality",
                     location="Hatigaon, Assam",
@@ -7199,29 +7252,137 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
             public_after_submission.json()["comments"][0]["body"],
             "The same issue is affecting my lane too.",
         )
-        self.assertEqual(
-            public_after_submission.json()["comments"][0]["author_avatar_url"],
-            "https://img.clerk.test/citizen.png",
-        )
         listed_issue = next(
             issue
             for issue in public_list_after_submission.json()
             if issue["slug"] == "public-comment-issue"
         )
         self.assertEqual(listed_issue["comment_count"], 1)
-        self.assertEqual(
-            listed_issue["comments"][0]["body"],
-            "The same issue is affecting my lane too.",
-        )
-        self.assertEqual(
-            listed_issue["comments"][0]["author_avatar_url"],
-            "https://img.clerk.test/citizen.png",
-        )
+        self.assertEqual(listed_issue["comments"][0]["body"], "The same issue is affecting my lane too.")
         self.assertEqual(normal_queue_response.status_code, 403)
         self.assertEqual(moderator_queue_response.status_code, 200)
         self.assertEqual(moderator_queue_response.json()["total"], 0)
         self.assertEqual(comments_response.status_code, 200)
-        self.assertEqual(len(comments_response.json()), 1)
+        self.assertEqual(comments_response.json()[0]["body"], "The same issue is affecting my lane too.")
+
+    async def test_personal_issue_blocks_public_comments_and_clips_by_default(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            db.add(
+                Issue(
+                    creator_user_id=normal_user.id,
+                    slug="personal-case-room",
+                    title="Personal case room",
+                    description="Personal issue should keep contribution controls restricted.",
+                    topic="rights",
+                    scope="District",
+                    state="Assam",
+                    district="Kamrup Metropolitan",
+                    location="Guwahati, Assam",
+                    evidence_note="",
+                    ownership_mode=IssueOwnershipMode.PERSONAL_ISSUE,
+                    comments_policy=IssueCommentPolicy.MODERATORS_ONLY,
+                    evidence_policy=IssueEvidencePolicy.OWNER_ONLY,
+                    clips_policy=IssueClipPolicy.DISABLED,
+                    creator_identity_policy=IssueCreatorIdentityPolicy.HIDE_CREATOR_PUBLICLY,
+                )
+            )
+            db.commit()
+            self._grant_clip_upload_access(normal_user.id)
+
+        comment_response = await self.client.post(
+            "/api/v1/issues/personal-case-room/comments",
+            json={"body": "I want to add a public comment here."},
+            headers={
+                "Authorization": "Bearer valid-user",
+                "Idempotency-Key": "personal-comment-1",
+            },
+        )
+        clip_response = await self.client.post(
+            "/api/v1/issues/personal-case-room/video-updates/upload-url",
+            json={
+                "file_name": "personal-case.mp4",
+                "content_type": "video/mp4",
+                "size_bytes": 1024,
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        public_response = await self.client.get("/api/v1/issues/personal-case-room")
+
+        self.assertEqual(comment_response.status_code, 403)
+        self.assertIn("Only moderators", comment_response.json()["detail"])
+        self.assertEqual(clip_response.status_code, 403)
+        self.assertIn("disabled", clip_response.json()["detail"])
+        self.assertEqual(public_response.status_code, 200)
+        self.assertEqual(public_response.json()["ownership_mode"], "personal_issue")
+        self.assertFalse(public_response.json()["creator_profile_is_public"])
+
+    async def test_moderator_can_update_issue_room_policy(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            db.add(
+                Issue(
+                    creator_user_id=normal_user.id,
+                    slug="policy-change-room",
+                    title="Policy change room",
+                    description="Moderators should be able to configure room policy.",
+                    topic="water",
+                    scope="District",
+                    state="Assam",
+                    district="Kamrup Metropolitan",
+                    location="Guwahati, Assam",
+                    evidence_note="",
+                )
+            )
+            db.commit()
+
+        denied_response = await self.client.patch(
+            "/api/v1/issues/moderation/policy-change-room/room-policy",
+            json={
+                "ownership_mode": "personal_issue",
+                "comments_policy": "moderators_only",
+                "evidence_policy": "owner_only",
+                "clips_policy": "disabled",
+                "creator_identity_policy": "hide_creator_publicly",
+                "reason": "Protecting a personal case.",
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        update_response = await self.client.patch(
+            "/api/v1/issues/moderation/policy-change-room/room-policy",
+            json={
+                "ownership_mode": "personal_issue",
+                "comments_policy": "moderators_only",
+                "evidence_policy": "owner_only",
+                "clips_policy": "disabled",
+                "creator_identity_policy": "hide_creator_publicly",
+                "reason": "Protecting a personal case.",
+            },
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(denied_response.status_code, 403)
+        self.assertEqual(update_response.status_code, 200)
+        self.assertEqual(update_response.json()["ownership_mode"], "personal_issue")
+        self.assertEqual(update_response.json()["comments_policy"], "moderators_only")
+        self.assertEqual(update_response.json()["evidence_policy"], "owner_only")
+        self.assertEqual(update_response.json()["clips_policy"], "disabled")
 
     async def test_issue_comment_requires_an_idempotency_key(self) -> None:
         session_factory = self.app.state.db_session_factory

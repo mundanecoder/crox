@@ -13,7 +13,12 @@ from crox.authz.context import ActorContext
 from crox.capabilities.repository import CapabilityRepository
 from crox.core.config import Settings
 from crox.core.rate_limit import NoopRateLimiter, RateLimiter
-from crox.issue_requests.models import IssueRequest
+from crox.issue_requests.models import (
+    IssueClipPolicy,
+    IssueCommentPolicy,
+    IssueOwnershipMode,
+    IssueRequest,
+)
 from crox.issue_requests.models import IssueRequestAttachment
 from crox.moderators.models import ModeratorAction
 from crox.moderators.repository import ModeratorRepository
@@ -41,6 +46,7 @@ from crox.issues.schemas import (
     IssueHelpApplicationCreate,
     IssueHelpApplicationReview,
     IssueHelpAssignmentCreate,
+    IssueRoomPolicyUpdate,
     IssueReportCreate,
     IssueSignalCreate,
     IssueStatusUpdate,
@@ -140,6 +146,74 @@ class IssueService:
         del actor
         issue.status = payload.status
         return self._repository.save_issue(issue)
+
+    def update_issue_room_policy_for_actor(
+        self,
+        *,
+        slug: str,
+        actor: ActorContext,
+        payload: IssueRoomPolicyUpdate,
+    ) -> Issue:
+        issue = self._repository.get_any_by_slug(slug)
+        if issue is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Issue not found.",
+            )
+
+        reason = payload.reason.strip()
+        if not reason:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="A reason is required when changing room policy.",
+            )
+
+        previous_policy = {
+            "ownership_mode": issue.ownership_mode,
+            "comments_policy": issue.comments_policy,
+            "evidence_policy": issue.evidence_policy,
+            "clips_policy": issue.clips_policy,
+            "creator_identity_policy": issue.creator_identity_policy,
+        }
+        issue.ownership_mode = payload.ownership_mode
+        issue.comments_policy = payload.comments_policy
+        issue.evidence_policy = payload.evidence_policy
+        issue.clips_policy = payload.clips_policy
+        issue.creator_identity_policy = payload.creator_identity_policy
+        if issue.source_issue_request_id is not None:
+            source_issue_request = self._db.get(
+                IssueRequest,
+                issue.source_issue_request_id,
+            )
+            if source_issue_request is not None:
+                source_issue_request.ownership_mode = payload.ownership_mode
+                source_issue_request.comments_policy = payload.comments_policy
+                source_issue_request.evidence_policy = payload.evidence_policy
+                source_issue_request.clips_policy = payload.clips_policy
+                source_issue_request.creator_identity_policy = (
+                    payload.creator_identity_policy
+                )
+                self._db.add(source_issue_request)
+        saved_issue = self._repository.save_issue(issue)
+        AuditLogRepository(self._repository.db).record(
+            event_type="issue.room_policy_updated",
+            actor_user_id=actor.user_id,
+            target_user_id=issue.creator_user_id,
+            metadata_json={
+                "issue_id": issue.id,
+                "issue_slug": issue.slug,
+                "previous_policy": previous_policy,
+                "next_policy": {
+                    "ownership_mode": saved_issue.ownership_mode,
+                    "comments_policy": saved_issue.comments_policy,
+                    "evidence_policy": saved_issue.evidence_policy,
+                    "clips_policy": saved_issue.clips_policy,
+                    "creator_identity_policy": saved_issue.creator_identity_policy,
+                },
+                "reason": reason,
+            },
+        )
+        return saved_issue
 
     def get_creator(self, issue: Issue):
         return self._repository.get_creator(issue)
@@ -356,6 +430,7 @@ class IssueService:
                 )
         else:
             issue = self._get_public_issue_by_slug(slug)
+        comment_status = self._comment_status_for_actor(actor=actor, issue=issue)
         fingerprint = _comment_request_fingerprint(
             issue_id=issue.id,
             body=body,
@@ -414,6 +489,7 @@ class IssueService:
             parent_comment_id=parent_comment_id,
             idempotency_key=idempotency_key,
             request_fingerprint=fingerprint,
+            comment_status=comment_status,
         )
         try:
             allowance = ParticipationService(self._db).record_comment_action(
@@ -1197,6 +1273,11 @@ class IssueService:
         return user
 
     def _require_video_upload_allowed(self, *, actor: ActorContext, issue: Issue) -> None:
+        if issue.clips_policy == IssueClipPolicy.DISABLED:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Clip uploads are disabled for this issue room.",
+            )
         user = self._require_user(actor.user_id)
         now = datetime.now(UTC)
         blocked_at = user.video_upload_blocked_at
@@ -1228,7 +1309,18 @@ class IssueService:
         actor_role = PlatformRole(actor.platform_role)
         if actor_role == PlatformRole.ADMIN:
             return
+        if issue.clips_policy == IssueClipPolicy.PUBLIC_AFTER_MODERATION:
+            return
         if actor_role == PlatformRole.MODERATOR:
+            if issue.clips_policy not in {
+                IssueClipPolicy.MODERATORS_ONLY,
+                IssueClipPolicy.APPROVED_CONTRIBUTORS,
+                IssueClipPolicy.PUBLIC_AFTER_MODERATION,
+            }:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Clip uploads are disabled for this issue room.",
+                )
             if not issue.state:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
@@ -1255,6 +1347,77 @@ class IssueService:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Clip upload access is not enabled for this account.",
+        )
+
+    def _comment_status_for_actor(
+        self,
+        *,
+        actor: ActorContext,
+        issue: Issue,
+    ) -> IssueCommentStatus:
+        policy = IssueCommentPolicy(issue.comments_policy)
+        actor_role = PlatformRole(actor.platform_role)
+        is_admin = actor_role == PlatformRole.ADMIN
+        is_creator = issue.creator_user_id == actor.user_id
+
+        if policy == IssueCommentPolicy.DISABLED:
+            if is_admin:
+                return IssueCommentStatus.VISIBLE
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Comments are disabled for this issue room.",
+            )
+
+        if policy == IssueCommentPolicy.PUBLIC_OPEN:
+            return IssueCommentStatus.VISIBLE
+
+        if policy == IssueCommentPolicy.PUBLIC_AFTER_MODERATION:
+            if is_admin or self._actor_can_moderate_issue(actor=actor, issue=issue):
+                return IssueCommentStatus.VISIBLE
+            return IssueCommentStatus.PENDING_REVIEW
+
+        if policy == IssueCommentPolicy.MODERATORS_ONLY:
+            if is_admin or self._actor_can_moderate_issue(actor=actor, issue=issue):
+                return IssueCommentStatus.VISIBLE
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only moderators can comment in this issue room.",
+            )
+
+        if policy == IssueCommentPolicy.APPROVED_CONTRIBUTORS:
+            if (
+                is_admin
+                or self._actor_can_moderate_issue(actor=actor, issue=issue)
+                or (
+                    issue.ownership_mode == IssueOwnershipMode.PERSONAL_ISSUE
+                    and is_creator
+                )
+            ):
+                return IssueCommentStatus.VISIBLE
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only approved contributors can comment in this issue room.",
+            )
+
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Comments are not available for this issue room.",
+        )
+
+    def _actor_can_moderate_issue(self, *, actor: ActorContext, issue: Issue) -> bool:
+        actor_role = PlatformRole(actor.platform_role)
+        if actor_role == PlatformRole.ADMIN:
+            return True
+        if actor_role != PlatformRole.MODERATOR:
+            return False
+        if not issue.state:
+            return False
+        return ModeratorRepository(self._repository.db).can_user_perform_in_state(
+            user_id=actor.user_id,
+            action=ModeratorAction.REVIEW_ISSUE_REQUESTS,
+            state=issue.state,
+            district=issue.district,
+            topic=issue.topic,
         )
 
     def _escalate_reported_video_update_if_needed(

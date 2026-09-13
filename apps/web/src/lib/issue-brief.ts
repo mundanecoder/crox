@@ -11,6 +11,28 @@ export type IssueType =
   | "other";
 
 export type IssueUrgencyLevel = "low" | "medium" | "high" | "emergency";
+export type IssueOwnershipMode = "public_issue" | "personal_issue";
+export type IssueCommentPolicy =
+  | "disabled"
+  | "moderators_only"
+  | "approved_contributors"
+  | "public_after_moderation"
+  | "public_open";
+export type IssueEvidencePolicy =
+  | "disabled"
+  | "owner_only"
+  | "moderators_only"
+  | "approved_contributors"
+  | "public_after_moderation";
+export type IssueClipPolicy =
+  | "disabled"
+  | "moderators_only"
+  | "approved_contributors"
+  | "public_after_moderation";
+export type IssueCreatorIdentityPolicy =
+  | "show_creator"
+  | "hide_creator_publicly"
+  | "moderators_only";
 export type AffectedGroup =
   | "residents"
   | "students"
@@ -119,6 +141,119 @@ export const urgencyOptions: Array<{
     hint: "Immediate threat to life, safety, or serious damage",
   },
 ];
+
+export const issueOwnershipOptions: Array<{
+  value: IssueOwnershipMode;
+  label: string;
+  summary: string;
+  consequence: string;
+}> = [
+  {
+    value: "public_issue",
+    label: "Public issue",
+    summary:
+      "A civic or public-interest problem affecting a place, service, institution, public money, safety, or environment.",
+    consequence:
+      "After approval, this becomes a public record. Your identity can be hidden, but the issue room may remain visible.",
+  },
+  {
+    value: "personal_issue",
+    label: "Personal issue seeking public attention",
+    summary:
+      "A case involving you, your family, property, documents, workplace, benefits, or direct personal harm.",
+    consequence:
+      "You remain the case owner. Public contributions are restricted by default and you can request closure later.",
+  },
+];
+
+export const commentPolicyOptions: Array<{
+  value: IssueCommentPolicy;
+  label: string;
+}> = [
+  { value: "disabled", label: "Comments off" },
+  { value: "moderators_only", label: "Moderators only" },
+  { value: "approved_contributors", label: "Approved contributors" },
+  { value: "public_after_moderation", label: "Public, reviewed first" },
+  { value: "public_open", label: "Public, visible immediately" },
+];
+
+export const evidencePolicyOptions: Array<{
+  value: IssueEvidencePolicy;
+  label: string;
+}> = [
+  { value: "disabled", label: "Evidence off" },
+  { value: "owner_only", label: "Owner only" },
+  { value: "moderators_only", label: "Moderators only" },
+  { value: "approved_contributors", label: "Approved contributors" },
+  { value: "public_after_moderation", label: "Public, reviewed first" },
+];
+
+export const clipPolicyOptions: Array<{
+  value: IssueClipPolicy;
+  label: string;
+}> = [
+  { value: "disabled", label: "Clips off" },
+  { value: "moderators_only", label: "Moderators only" },
+  { value: "approved_contributors", label: "Approved contributors" },
+  { value: "public_after_moderation", label: "Public, reviewed first" },
+];
+
+export const creatorIdentityPolicyOptions: Array<{
+  value: IssueCreatorIdentityPolicy;
+  label: string;
+}> = [
+  { value: "show_creator", label: "Show creator publicly" },
+  { value: "hide_creator_publicly", label: "Hide creator publicly" },
+  { value: "moderators_only", label: "Visible only to moderators" },
+];
+
+export function defaultIssuePolicies(mode: IssueOwnershipMode): {
+  comments_policy: IssueCommentPolicy;
+  evidence_policy: IssueEvidencePolicy;
+  clips_policy: IssueClipPolicy;
+  creator_identity_policy: IssueCreatorIdentityPolicy;
+} {
+  if (mode === "personal_issue") {
+    return {
+      comments_policy: "moderators_only",
+      evidence_policy: "owner_only",
+      clips_policy: "disabled",
+      creator_identity_policy: "hide_creator_publicly",
+    };
+  }
+  return {
+    comments_policy: "public_open",
+    evidence_policy: "approved_contributors",
+    clips_policy: "approved_contributors",
+    creator_identity_policy: "hide_creator_publicly",
+  };
+}
+
+export function issueOwnershipLabel(value: IssueOwnershipMode | null | undefined) {
+  return (
+    issueOwnershipOptions.find((option) => option.value === value)?.label ??
+    "Public issue"
+  );
+}
+
+export function roomPolicyLabel(
+  value:
+    | IssueCommentPolicy
+    | IssueEvidencePolicy
+    | IssueClipPolicy
+    | IssueCreatorIdentityPolicy
+    | null
+    | undefined,
+) {
+  return (
+    [
+      ...commentPolicyOptions,
+      ...evidencePolicyOptions,
+      ...clipPolicyOptions,
+      ...creatorIdentityPolicyOptions,
+    ].find((option) => option.value === value)?.label ?? "Not configured"
+  );
+}
 
 export const affectedGroupOptions: Array<{
   value: AffectedGroup;

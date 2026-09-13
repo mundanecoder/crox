@@ -41,8 +41,15 @@ import {
 import {
   affectedGroupOptions,
   desiredOutcomeOptions,
+  defaultIssuePolicies,
+  issueOwnershipOptions,
   issueTypeLabel,
   issueTypeOptions,
+  type IssueClipPolicy,
+  type IssueCommentPolicy,
+  type IssueCreatorIdentityPolicy,
+  type IssueEvidencePolicy,
+  type IssueOwnershipMode,
   type AffectedGroup,
   type DesiredOutcome,
   type IssueType,
@@ -67,7 +74,15 @@ export default function RequestIssuePage() {
   const [selectedTopic, setSelectedTopic] = useState(getInitialTopic);
   const [customTopic, setCustomTopic] = useState(getInitialCustomTopic);
   const [selectedScope, setSelectedScope] = useState("District");
+  const [ownershipMode, setOwnershipMode] =
+    useState<IssueOwnershipMode>("public_issue");
   const [issueType, setIssueType] = useState<IssueType | "">("");
+  const [roomPolicies, setRoomPolicies] = useState<{
+    comments_policy: IssueCommentPolicy;
+    evidence_policy: IssueEvidencePolicy;
+    clips_policy: IssueClipPolicy;
+    creator_identity_policy: IssueCreatorIdentityPolicy;
+  }>(() => defaultIssuePolicies("public_issue"));
   const [shortSummary, setShortSummary] = useState("");
   const [urgencyLevel, setUrgencyLevel] = useState<IssueUrgencyLevel | "">("");
   const [whyNow, setWhyNow] = useState("");
@@ -294,6 +309,11 @@ export default function RequestIssuePage() {
           urgency_level: urgencyLevel,
           why_now: whyNow.trim(),
           public_interest_reason: publicInterestReason.trim(),
+          ownership_mode: ownershipMode,
+          comments_policy: roomPolicies.comments_policy,
+          evidence_policy: roomPolicies.evidence_policy,
+          clips_policy: roomPolicies.clips_policy,
+          creator_identity_policy: roomPolicies.creator_identity_policy,
           affected_groups: affectedGroups,
           affected_scope: affectedScope.trim(),
           impact_started_at: impactStartedAt.trim() || null,
@@ -382,6 +402,8 @@ export default function RequestIssuePage() {
       setSelectedHelpTypes([]);
       setAttachments([]);
       setCustomTopic("");
+      setOwnershipMode("public_issue");
+      setRoomPolicies(defaultIssuePolicies("public_issue"));
       setStatusMessage(
         createdRequest.status === "approved"
           ? "Issue room published."
@@ -434,6 +456,58 @@ export default function RequestIssuePage() {
 
       {canCreateIssueRequest ? (
       <form className="space-y-5 px-4 py-5" onSubmit={submitRequest}>
+        <section className="rounded-xl bg-muted/20 p-4 ring-1 ring-border/20 dark:ring-white/8">
+          <div>
+            <p className="text-[11px] font-black uppercase tracking-[0.16em] text-brand">
+              Ownership
+            </p>
+            <h2 className="mt-1 text-sm font-bold">
+              Decide whether this becomes a public record or an owner-sensitive case.
+            </h2>
+          </div>
+          <div className="mt-4 grid gap-3 lg:grid-cols-2">
+            {issueOwnershipOptions.map((option) => {
+              const isSelected = ownershipMode === option.value;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  onClick={() => {
+                    setOwnershipMode(option.value);
+                    setRoomPolicies(defaultIssuePolicies(option.value));
+                    setShowCreatorName(false);
+                  }}
+                  className={cn(
+                    "rounded-xl p-4 text-left ring-1 transition",
+                    isSelected
+                      ? "bg-brand/10 ring-brand/45"
+                      : "bg-background ring-border/25 hover:ring-brand/35",
+                  )}
+                >
+                  <span className="flex items-center gap-2 text-sm font-black">
+                    <Icon
+                      icon={
+                        option.value === "public_issue"
+                          ? "material-symbols:public-rounded"
+                          : "material-symbols:person-shield-rounded"
+                      }
+                      className="size-4 text-brand"
+                      aria-hidden="true"
+                    />
+                    {option.label}
+                  </span>
+                  <span className="mt-2 block text-xs leading-5 text-muted-foreground">
+                    {option.summary}
+                  </span>
+                  <span className="mt-3 block rounded-lg bg-background/70 px-3 py-2 text-xs font-semibold leading-5 text-muted-foreground ring-1 ring-border/20">
+                    {option.consequence}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
         <section className="rounded-xl bg-muted/20 p-4 ring-1 ring-border/20 dark:ring-white/8">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
@@ -950,10 +1024,26 @@ export default function RequestIssuePage() {
 
         <section className="rounded-xl bg-muted/20 p-4 ring-1 ring-border/20 dark:ring-white/8">
           <IssueBylineChoice
-            showCreatorName={showCreatorName}
+            showCreatorName={
+              roomPolicies.creator_identity_policy === "show_creator" &&
+              showCreatorName
+            }
             userName={user?.fullName ?? user?.firstName ?? "your name"}
-            onChange={setShowCreatorName}
+            onChange={(nextValue) => {
+              setShowCreatorName(nextValue);
+              setRoomPolicies((current) => ({
+                ...current,
+                creator_identity_policy: nextValue
+                  ? "show_creator"
+                  : "hide_creator_publicly",
+              }));
+            }}
           />
+          <p className="mt-3 rounded-lg bg-background/70 px-3 py-2 text-xs leading-5 text-muted-foreground ring-1 ring-border/20">
+            {ownershipMode === "public_issue"
+              ? "If approved, this room may remain public even if your account is removed. You can hide your public identity."
+              : "Personal cases keep you as the case owner. Public contributions start restricted and closure can be requested later."}
+          </p>
         </section>
 
         <Panel title="Review before submit">

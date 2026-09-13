@@ -5,10 +5,12 @@ import { Icon } from "@iconify/react";
 import { cn } from "@/lib/utils";
 
 export function IssueBylineChoice({
+  description,
   showCreatorName,
   userName,
   onChange,
 }: {
+  description?: string;
   showCreatorName: boolean;
   userName: string;
   onChange: (showCreatorName: boolean) => void;
@@ -33,6 +35,9 @@ export function IssueBylineChoice({
       <legend className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
         Public name
       </legend>
+      {description ? (
+        <p className="text-xs leading-5 text-muted-foreground">{description}</p>
+      ) : null}
       <div className="grid gap-2 sm:grid-cols-2">
         {options.map((option) => (
           <button

@@ -17,6 +17,7 @@ import Link from "next/link";
 import { FeedClipsCarousel } from "@/components/app/feed-clips-carousel";
 import { FeedComposer } from "@/components/app/feed-composer";
 import { FeedNewsSection } from "@/components/app/feed-news-section";
+import { PreviewableImage } from "@/components/app/image-preview-dialog";
 import { IndiaIssueMap } from "@/components/app/india-issue-map";
 import { IssueCard } from "@/components/app/issue-card";
 import { Button } from "@/components/ui/button";
@@ -118,19 +119,32 @@ export default async function FeedPage() {
               key={`evidence-${file.id}`}
               className="group border-t border-border/35 py-4 transition hover:bg-muted/10 dark:border-white/8"
             >
-              <Link href={`/issues/${issue.slug}#evidence`} className="block">
-                {file.type === "image" && file.url ? (
+              {file.type === "image" && file.url ? (
+                <PreviewableImage
+                  preview={{
+                    src: file.url,
+                    alt: file.fileName,
+                    kind: "evidence",
+                    title: file.fileName,
+                    targetId: file.id,
+                    supportCount: file.support,
+                    issueSlug: issue.slug,
+                  }}
+                  className="rounded-xl"
+                >
                   <img
                     src={file.url}
                     alt={file.fileName}
                     className="aspect-[16/9] w-full rounded-xl object-cover transition duration-500 group-hover:scale-[1.01]"
                   />
-                ) : (
+                </PreviewableImage>
+              ) : (
+                <Link href={`/issues/${issue.slug}#evidence`} className="block">
                   <div className="flex aspect-[16/9] w-full items-center justify-center rounded-xl bg-brand/10 text-brand">
                     <FileText className="size-7" aria-hidden="true" />
                   </div>
-                )}
-              </Link>
+                </Link>
+              )}
               <div className="pt-4">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">

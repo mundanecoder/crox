@@ -5,6 +5,11 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from crox.issue_requests.models import (
     IssueRequestAttachmentStatus,
     DuplicateCheckStatus,
+    IssueClipPolicy,
+    IssueCommentPolicy,
+    IssueCreatorIdentityPolicy,
+    IssueEvidencePolicy,
+    IssueOwnershipMode,
     IssueRequestAttachmentType,
     IssueRequestType,
     IssueUrgencyLevel,
@@ -46,6 +51,11 @@ class IssueRequestCreate(BaseModel):
     urgency_level: IssueUrgencyLevel | None = None
     why_now: str | None = Field(default=None, max_length=1200)
     public_interest_reason: str | None = Field(default=None, max_length=1200)
+    ownership_mode: IssueOwnershipMode = IssueOwnershipMode.PUBLIC_ISSUE
+    comments_policy: IssueCommentPolicy | None = None
+    evidence_policy: IssueEvidencePolicy | None = None
+    clips_policy: IssueClipPolicy | None = None
+    creator_identity_policy: IssueCreatorIdentityPolicy | None = None
     affected_groups: list[str] = Field(default_factory=list, max_length=12)
     affected_scope: str | None = Field(default=None, max_length=1200)
     impact_started_at: str | None = Field(default=None, max_length=120)
@@ -158,6 +168,11 @@ class IssueRequestResponse(BaseModel):
     urgency_level: IssueUrgencyLevel | None
     why_now: str | None
     public_interest_reason: str | None
+    ownership_mode: IssueOwnershipMode
+    comments_policy: IssueCommentPolicy
+    evidence_policy: IssueEvidencePolicy
+    clips_policy: IssueClipPolicy
+    creator_identity_policy: IssueCreatorIdentityPolicy
     affected_groups: list[str] | None = None
     affected_scope: str | None
     impact_started_at: str | None
@@ -195,6 +210,11 @@ class IssueRequestResponse(BaseModel):
     pending_urgency_level: IssueUrgencyLevel | None
     pending_why_now: str | None
     pending_public_interest_reason: str | None
+    pending_ownership_mode: IssueOwnershipMode | None
+    pending_comments_policy: IssueCommentPolicy | None
+    pending_evidence_policy: IssueEvidencePolicy | None
+    pending_clips_policy: IssueClipPolicy | None
+    pending_creator_identity_policy: IssueCreatorIdentityPolicy | None
     pending_affected_groups: list[str] | None = None
     pending_affected_scope: str | None
     pending_impact_started_at: str | None

@@ -39,6 +39,7 @@ import {
   normalizeCustomIssueTopic,
 } from "@/lib/issue-taxonomy";
 import {
+  defaultIssuePolicies,
   issueTypeLabel,
   issueTypeOptions,
   type IssueType,
@@ -189,6 +190,7 @@ export function FeedComposer() {
     );
 
     try {
+      const defaultRoomPolicies = defaultIssuePolicies("public_issue");
       const createdRequest = await createIssueRequest(
         {
           title: title.trim(),
@@ -199,6 +201,13 @@ export function FeedComposer() {
           urgency_level: urgencyLevel,
           why_now: whyNow.trim(),
           public_interest_reason: publicInterestReason.trim(),
+          ownership_mode: "public_issue",
+          comments_policy: defaultRoomPolicies.comments_policy,
+          evidence_policy: defaultRoomPolicies.evidence_policy,
+          clips_policy: defaultRoomPolicies.clips_policy,
+          creator_identity_policy: showCreatorName
+            ? "show_creator"
+            : defaultRoomPolicies.creator_identity_policy,
           scope: selectedScope,
           state: state.trim(),
           district: district.trim() || null,
