@@ -219,9 +219,7 @@ function CroxNavbarAccountMenu() {
 
   function handleSignOut() {
     setIsOpen(false);
-    void signOut(() => {
-      window.location.assign("/");
-    });
+    void signOut({ redirectUrl: "/" });
   }
 
   return (
