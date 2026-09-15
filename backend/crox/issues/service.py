@@ -9,7 +9,9 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
 from crox.audit_logs.repository import AuditLogRepository
+from crox.authz import checker
 from crox.authz.context import ActorContext
+from crox.authz.features import AuthzAction, AuthzFeature
 from crox.capabilities.repository import CapabilityRepository
 from crox.core.config import Settings
 from crox.core.rate_limit import NoopRateLimiter, RateLimiter
@@ -109,16 +111,39 @@ class IssueService:
     def list_moderation_issues(
         self,
         *,
+        actor: ActorContext,
         limit: int,
         offset: int,
         search: str | None,
         status_filter: IssueStatus | None,
     ):
+        actor_role = PlatformRole(actor.platform_role)
+        if actor_role in {PlatformRole.ADMIN, PlatformRole.SUPER_ADMIN}:
+            creator_user_id = None
+            review_scope_filters = None
+        elif actor_role == PlatformRole.MODERATOR:
+            creator_user_id = actor.user_id
+            review_scope_filters = None
+        elif checker.can(
+            actor,
+            AuthzFeature.ISSUE_REQUEST,
+            AuthzAction.REVIEW_ISSUE_REQUEST,
+            self._repository.db,
+        ):
+            creator_user_id = None
+            review_scope_filters = self._review_scope_filters_for_actor(actor)
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You do not have permission to view issue room moderation.",
+            )
         return self._repository.list_moderation_page(
             limit=limit,
             offset=offset,
             search=search,
             status_filter=status_filter,
+            creator_user_id=creator_user_id,
+            review_scope_filters=review_scope_filters,
         )
 
     def get_by_slug(self, slug: str) -> Issue:
@@ -137,13 +162,13 @@ class IssueService:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Issue not found.",
             )
+        self._ensure_actor_can_manage_issue_room(actor=actor, issue=issue)
         reason = payload.reason.strip()
         if not reason:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail="A reason is required when changing issue visibility.",
             )
-        del actor
         issue.status = payload.status
         return self._repository.save_issue(issue)
 
@@ -160,6 +185,7 @@ class IssueService:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Issue not found.",
             )
+        self._ensure_actor_can_manage_issue_room(actor=actor, issue=issue)
 
         reason = payload.reason.strip()
         if not reason:
@@ -1342,11 +1368,11 @@ class IssueService:
             )
 
         actor_role = PlatformRole(actor.platform_role)
-        if actor_role == PlatformRole.ADMIN:
+        if actor_role in {PlatformRole.ADMIN, PlatformRole.SUPER_ADMIN}:
             return
         if issue.clips_policy == IssueClipPolicy.PUBLIC_AFTER_MODERATION:
             return
-        if actor_role == PlatformRole.MODERATOR:
+        if actor_role in {PlatformRole.MODERATOR, PlatformRole.SUPER_MODERATOR}:
             if issue.clips_policy not in {
                 IssueClipPolicy.MODERATORS_ONLY,
                 IssueClipPolicy.APPROVED_CONTRIBUTORS,
@@ -1392,7 +1418,7 @@ class IssueService:
     ) -> IssueCommentStatus:
         policy = IssueCommentPolicy(issue.comments_policy)
         actor_role = PlatformRole(actor.platform_role)
-        is_admin = actor_role == PlatformRole.ADMIN
+        is_admin = actor_role in {PlatformRole.ADMIN, PlatformRole.SUPER_ADMIN}
         is_creator = issue.creator_user_id == actor.user_id
 
         if policy == IssueCommentPolicy.DISABLED:
@@ -1441,9 +1467,14 @@ class IssueService:
 
     def _actor_can_moderate_issue(self, *, actor: ActorContext, issue: Issue) -> bool:
         actor_role = PlatformRole(actor.platform_role)
-        if actor_role == PlatformRole.ADMIN:
+        if actor_role in {PlatformRole.ADMIN, PlatformRole.SUPER_ADMIN}:
             return True
-        if actor_role != PlatformRole.MODERATOR:
+        if (
+            actor_role in {PlatformRole.MODERATOR, PlatformRole.SUPER_MODERATOR}
+            and issue.creator_user_id == actor.user_id
+        ):
+            return True
+        if actor_role not in {PlatformRole.MODERATOR, PlatformRole.SUPER_MODERATOR}:
             return False
         if not issue.state:
             return False
@@ -1453,6 +1484,69 @@ class IssueService:
             state=issue.state,
             district=issue.district,
             topic=issue.topic,
+        )
+
+    def _review_scope_filters_for_actor(
+        self,
+        actor: ActorContext,
+    ) -> list[dict[str, object]] | None:
+        actor_role = PlatformRole(actor.platform_role)
+        if actor_role in {PlatformRole.ADMIN, PlatformRole.SUPER_ADMIN}:
+            return None
+        if actor_role == PlatformRole.MODERATOR:
+            return []
+        if actor_role != PlatformRole.SUPER_MODERATOR:
+            return []
+
+        assignments = [
+            assignment
+            for assignment in ModeratorRepository(
+                self._repository.db
+            ).list_active_assignments_for_user(actor.user_id)
+            if ModeratorAction.REVIEW_ISSUE_REQUESTS.value
+            in (assignment.allowed_actions or [])
+        ]
+        if not assignments:
+            return []
+
+        return [
+            {
+                "state": assignment.state,
+                "district": assignment.district,
+                "topics": assignment.topics or [],
+            }
+            for assignment in assignments
+        ]
+
+    def _ensure_actor_can_manage_issue_room(
+        self,
+        *,
+        actor: ActorContext,
+        issue: Issue,
+    ) -> None:
+        actor_role = PlatformRole(actor.platform_role)
+        is_moderator_creator = (
+            actor_role in {PlatformRole.MODERATOR, PlatformRole.SUPER_MODERATOR}
+            and issue.creator_user_id == actor.user_id
+        )
+        if is_moderator_creator:
+            return
+
+        if not checker.can(
+            actor,
+            AuthzFeature.ISSUE_REQUEST,
+            AuthzAction.REVIEW_ISSUE_REQUEST,
+            self._repository.db,
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You do not have permission to moderate this issue room.",
+            )
+        if self._actor_can_moderate_issue(actor=actor, issue=issue):
+            return
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You can only moderate issue rooms inside your assignment.",
         )
 
     def _escalate_reported_video_update_if_needed(

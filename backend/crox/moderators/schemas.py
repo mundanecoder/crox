@@ -19,6 +19,7 @@ class ModeratorInvitationCreate(BaseModel):
             ModeratorAction.CREATE_ISSUE_REQUESTS,
             ModeratorAction.REVIEW_ISSUE_REQUESTS,
         ],
+        min_length=1,
         max_length=8,
     )
     invitation_reason: str = Field(min_length=5, max_length=1200)

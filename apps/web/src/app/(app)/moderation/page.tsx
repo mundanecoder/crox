@@ -2209,19 +2209,19 @@ function IssueRoomModerationCard({
         isExpandedWorkspace ? "p-3" : "p-4",
       )}
     >
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0 flex-1">
+      <div className="grid gap-3">
+        <div className="min-w-0">
           <div className="flex min-w-0 items-start gap-2">
             <Icon
               icon="material-symbols:shield-outline-rounded"
               className="mt-0.5 size-4 shrink-0 text-brand"
               aria-hidden="true"
             />
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <button
                 type="button"
                 onClick={onToggleRow}
-                className="line-clamp-2 text-left text-sm font-bold leading-5 transition hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+                className="block max-w-full text-left text-sm font-bold leading-5 transition hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
                 aria-expanded={isRowOpen}
               >
                 {issue.title}
@@ -2232,52 +2232,61 @@ function IssueRoomModerationCard({
             </div>
           </div>
         </div>
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          <IssueStatusBadge status={issue.status} />
-          <span className="rounded-full bg-brand/10 px-2.5 py-1 text-[11px] font-bold text-brand">
-            {issueOwnershipLabel(issue.ownership_mode)}
-          </span>
-          <span className="rounded-full bg-muted px-2.5 py-1 text-[11px] font-bold text-muted-foreground">
-            {issue.evidence_count} evidence
-          </span>
-          <span className="rounded-full bg-muted px-2.5 py-1 text-[11px] font-bold text-muted-foreground">
-            {issue.comment_count} comments
-          </span>
-          <Button
-            type="button"
-            size="sm"
-            variant="secondary"
-            onClick={onToggleRow}
-            className="h-8 cursor-pointer text-xs"
-            aria-expanded={isRowOpen}
-          >
-            <Icon
-              icon={
-                isRowOpen
-                  ? "material-symbols:keyboard-arrow-up-rounded"
-                  : "material-symbols:keyboard-arrow-down-rounded"
-              }
-              className="size-4"
-              aria-hidden="true"
-            />
-            {isRowOpen ? "Collapse" : "Expand"}
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="h-8 px-2.5 text-xs font-bold text-muted-foreground hover:text-brand"
-            asChild
-          >
-            <Link href={`/issues/${issue.slug}`}>
-              Open room
-              <Icon icon="material-symbols:open-in-new-rounded" className="size-3.5" aria-hidden="true" />
-            </Link>
-          </Button>
+        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <IssueStatusBadge status={issue.status} />
+            <span className="rounded-full bg-brand/10 px-2.5 py-1 text-[11px] font-bold text-brand">
+              {issueOwnershipLabel(issue.ownership_mode)}
+            </span>
+            <span className="rounded-full bg-muted px-2.5 py-1 text-[11px] font-bold text-muted-foreground">
+              {issue.evidence_count} evidence
+            </span>
+            <span className="rounded-full bg-muted px-2.5 py-1 text-[11px] font-bold text-muted-foreground">
+              {issue.comment_count} comments
+            </span>
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              onClick={onToggleRow}
+              className="h-8 cursor-pointer text-xs"
+              aria-expanded={isRowOpen}
+            >
+              <Icon
+                icon={
+                  isRowOpen
+                    ? "material-symbols:keyboard-arrow-up-rounded"
+                    : "material-symbols:keyboard-arrow-down-rounded"
+                }
+                className="size-4"
+                aria-hidden="true"
+              />
+              {isRowOpen ? "Collapse" : "Expand"}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-8 px-2.5 text-xs font-bold text-muted-foreground hover:text-brand"
+              asChild
+            >
+              <Link href={`/issues/${issue.slug}`}>
+                Open room
+                <Icon icon="material-symbols:open-in-new-rounded" className="size-3.5" aria-hidden="true" />
+              </Link>
+            </Button>
+          </div>
         </div>
       </div>
 
       {!isRowOpen ? null : (
-      <div className="mt-4 grid min-w-0 gap-3 2xl:grid-cols-[minmax(0,1fr)_18rem]">
+      <div
+        className={cn(
+          "mt-4 grid min-w-0 gap-3",
+          isExpandedWorkspace && "xl:grid-cols-[minmax(28rem,1fr)_18rem]",
+        )}
+      >
         <div className="min-w-0 rounded-xl bg-muted/18 p-3 ring-1 ring-border/20 dark:ring-white/8">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -2298,7 +2307,7 @@ function IssueRoomModerationCard({
             </div>
           </div>
 
-          <div className="grid min-w-0 gap-2 xl:grid-cols-2">
+          <div className="grid min-w-0 gap-2 sm:grid-cols-2">
             <label className="grid min-w-0 gap-1">
               <span className="text-[10px] font-bold uppercase tracking-[0.12em] text-muted-foreground">
                 Ownership
@@ -2363,7 +2372,7 @@ function IssueRoomModerationCard({
             </div>
           </div>
 
-          <div className="mt-3 grid min-w-0 gap-2 xl:grid-cols-[minmax(0,1fr)_auto] xl:items-end">
+          <div className="mt-3 grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
             <label className="grid min-w-0 gap-1">
               <span className="text-[10px] font-bold uppercase tracking-[0.12em] text-muted-foreground">
                 Policy change reason

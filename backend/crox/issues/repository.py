@@ -81,10 +81,14 @@ class IssueRepository:
         offset: int,
         search: str | None = None,
         status_filter: IssueStatus | None = None,
+        creator_user_id: str | None = None,
+        review_scope_filters: list[dict[str, object]] | None = None,
     ) -> tuple[list[Issue], int]:
         filters = []
         if status_filter is not None:
             filters.append(Issue.status == status_filter)
+        if creator_user_id is not None:
+            filters.append(Issue.creator_user_id == creator_user_id)
         if search:
             pattern = f"%{search.strip()}%"
             filters.append(
@@ -96,6 +100,31 @@ class IssueRepository:
                     Issue.location.ilike(pattern),
                 )
             )
+        if review_scope_filters is not None:
+            scope_conditions = []
+            for review_scope_filter in review_scope_filters:
+                state = _normalize_scope_text(review_scope_filter.get("state"))
+                if not state:
+                    continue
+
+                conditions = [func.lower(Issue.state) == state]
+                district = _normalize_scope_text(review_scope_filter.get("district"))
+                if district:
+                    conditions.append(func.lower(Issue.district) == district)
+
+                topics = {
+                    _normalize_scope_text(topic)
+                    for topic in review_scope_filter.get("topics") or []
+                    if _normalize_scope_text(topic)
+                }
+                if topics:
+                    conditions.append(func.lower(Issue.topic).in_(topics))
+
+                scope_conditions.append(and_(*conditions))
+
+            if not scope_conditions:
+                return [], 0
+            filters.append(or_(*scope_conditions))
 
         total = (
             self._db.scalar(select(func.count()).select_from(Issue).where(*filters))
@@ -1472,3 +1501,9 @@ class IssueRepository:
         issue.primary_image_storage_key = attachment.storage_key
         issue.primary_image_file_name = attachment.file_name
         issue.primary_image_content_type = attachment.content_type
+
+
+def _normalize_scope_text(value: object) -> str:
+    if not isinstance(value, str):
+        return ""
+    return value.strip().lower()
