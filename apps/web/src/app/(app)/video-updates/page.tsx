@@ -7,6 +7,7 @@ import { useSearchParams } from "next/navigation";
 import {
   type ChangeEvent,
   type FormEvent,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -19,6 +20,7 @@ import { useCurrentCroxUser } from "@/hooks/current-crox-user-provider";
 import type { CroxUser } from "@/lib/crox-permissions";
 import { listPublicIssues, type Issue } from "@/lib/crox-issues";
 import {
+  deleteIssueVideoUpdate,
   finalizeIssueVideoUpdate,
   listMyVideoUpdates,
   listVideoUpdates,
@@ -31,6 +33,7 @@ import { cn } from "@/lib/utils";
 
 const allowedVideoTypes = ["video/mp4", "video/webm", "video/quicktime"];
 const maxVideoSizeBytes = 10 * 1024 * 1024;
+const uploadStatusPollIntervalMs = 4000;
 
 export default function VideoUpdatesPage() {
   const { getToken } = useAuth();
@@ -50,6 +53,10 @@ export default function VideoUpdatesPage() {
   const [uploadPercent, setUploadPercent] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [deletingVideoUpdateId, setDeletingVideoUpdateId] = useState<string | null>(null);
+  const [isRefreshingUploads, setIsRefreshingUploads] = useState(false);
+  const [lastUploadStatusCheckedAt, setLastUploadStatusCheckedAt] = useState<Date | null>(null);
+  const [uploadRefreshError, setUploadRefreshError] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
@@ -74,6 +81,8 @@ export default function VideoUpdatesPage() {
         setIssues(issueRows);
         setUpdates(updatePage.items);
         setMyUploads(myUploadPage.items);
+        setLastUploadStatusCheckedAt(new Date());
+        setUploadRefreshError(null);
       } catch (error) {
         if (!alive) return;
         setErrorMessage(
@@ -103,6 +112,45 @@ export default function VideoUpdatesPage() {
     [croxUser],
   );
   const isUploadRestricted = uploadRestriction !== null;
+  const hasUploadInProgress = useMemo(
+    () => myUploads.some((upload) => isVideoUploadInProgress(upload.status)),
+    [myUploads],
+  );
+
+  const refreshUploadStatus = useCallback(async () => {
+    setIsRefreshingUploads(true);
+    try {
+      const [updatePage, myUploadPage] = await Promise.all([
+        listVideoUpdates({ limit: 30 }),
+        listMyVideoUpdates(getToken, { limit: 8 }),
+      ]);
+      setUpdates(updatePage.items);
+      setMyUploads(myUploadPage.items);
+      setLastUploadStatusCheckedAt(new Date());
+      setUploadRefreshError(null);
+    } catch (error) {
+      setUploadRefreshError(
+        error instanceof Error ? error.message : "Upload status could not be refreshed.",
+      );
+    } finally {
+      setIsRefreshingUploads(false);
+    }
+  }, [getToken]);
+
+  useEffect(() => {
+    if (isLoading || !hasUploadInProgress) return;
+
+    let isCancelled = false;
+    const intervalId = window.setInterval(() => {
+      if (isCancelled) return;
+      void refreshUploadStatus();
+    }, uploadStatusPollIntervalMs);
+
+    return () => {
+      isCancelled = true;
+      window.clearInterval(intervalId);
+    };
+  }, [hasUploadInProgress, isLoading, refreshUploadStatus]);
 
   useEffect(() => {
     const frameId = window.requestAnimationFrame(() => {
@@ -216,6 +264,8 @@ export default function VideoUpdatesPage() {
       );
       const myUploadPage = await listMyVideoUpdates(getToken, { limit: 8 });
       setMyUploads(myUploadPage.items);
+      setLastUploadStatusCheckedAt(new Date());
+      setUploadRefreshError(null);
       setTitle("");
       setCaption("");
       setFile(null);
@@ -232,6 +282,29 @@ export default function VideoUpdatesPage() {
       );
     } finally {
       setIsSubmitting(false);
+    }
+  }
+
+  async function deleteOwnUpload(upload: IssueVideoUpdate) {
+    const confirmed = window.confirm(
+      "Delete this video update? It will be removed from Croxz and will no longer appear in Feed, Clips, or the issue room.",
+    );
+    if (!confirmed) return;
+
+    setErrorMessage(null);
+    setStatusMessage(null);
+    setDeletingVideoUpdateId(upload.id);
+    try {
+      await deleteIssueVideoUpdate(upload.id, getToken);
+      setMyUploads((current) => current.filter((item) => item.id !== upload.id));
+      setUpdates((current) => current.filter((item) => item.id !== upload.id));
+      setStatusMessage("Video update deleted.");
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error ? error.message : "Video update could not be deleted.",
+      );
+    } finally {
+      setDeletingVideoUpdateId(null);
     }
   }
 
@@ -476,10 +549,36 @@ export default function VideoUpdatesPage() {
                 Clips appear in Feed only after processing and safety checks.
               </p>
             </div>
-            <span className="rounded-full bg-muted px-2.5 py-1 text-[11px] font-black uppercase tracking-[0.12em] text-muted-foreground">
-              {myUploads.length} tracked
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {hasUploadInProgress ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-brand/10 px-2.5 py-1 text-[11px] font-black uppercase tracking-[0.12em] text-brand">
+                  <Icon
+                    icon="material-symbols:sync-rounded"
+                    className={cn("size-3.5", isRefreshingUploads && "animate-spin")}
+                    aria-hidden="true"
+                  />
+                  {isRefreshingUploads ? "Checking" : "Auto checking"}
+                </span>
+              ) : null}
+              <span className="rounded-full bg-muted px-2.5 py-1 text-[11px] font-black uppercase tracking-[0.12em] text-muted-foreground">
+                {myUploads.length} tracked
+              </span>
+            </div>
           </div>
+          {hasUploadInProgress || lastUploadStatusCheckedAt || uploadRefreshError ? (
+            <div className="mt-3 flex flex-wrap items-center gap-2 text-xs font-semibold text-muted-foreground">
+              {lastUploadStatusCheckedAt ? (
+                <span>
+                  Last checked {formatUploadStatusCheckTime(lastUploadStatusCheckedAt)}
+                </span>
+              ) : null}
+              {uploadRefreshError ? (
+                <span className="text-destructive">
+                  Status refresh failed. We will try again.
+                </span>
+              ) : null}
+            </div>
+          ) : null}
 
           {isLoading ? (
             <div className="mt-4 space-y-3">
@@ -499,64 +598,119 @@ export default function VideoUpdatesPage() {
           ) : null}
 
           {!isLoading && myUploads.length > 0 ? (
-            <div className="mt-4 divide-y divide-border/25 dark:divide-white/8">
+            <div className="mt-4 space-y-3">
               {myUploads.map((upload) => {
                 const statusMeta = getUploadStatusMeta(upload);
+                const isPending =
+                  upload.status === "uploading" ||
+                  upload.status === "processing" ||
+                  upload.status === "moderating";
                 return (
                   <article
                     key={upload.id}
-                    className="flex flex-col gap-3 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between"
+                    className="rounded-xl border border-border/30 bg-muted/10 p-3 dark:border-white/8"
                   >
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
+                    {deletingVideoUpdateId === upload.id ? (
+                      <div className="mb-3 rounded-lg bg-destructive/10 px-3 py-2 text-xs font-bold text-destructive ring-1 ring-destructive/20">
+                        Removing this clip from Croxz...
+                      </div>
+                    ) : null}
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={cn(
+                              "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-black uppercase tracking-[0.12em]",
+                              statusMeta.className,
+                            )}
+                          >
+                            <Icon icon={statusMeta.icon} className="size-3.5" aria-hidden="true" />
+                            {statusMeta.label}
+                          </span>
+                          <span className="text-xs font-semibold text-muted-foreground">
+                            {formatDate(upload.created_at)}
+                          </span>
+                        </div>
+                        <h3 className="mt-2 line-clamp-2 text-sm font-bold">
+                          {upload.title || upload.video_file_name}
+                        </h3>
+                        <div className="mt-1 flex flex-wrap items-center gap-2 text-xs font-semibold text-muted-foreground">
+                          <span className="inline-flex items-center gap-1">
+                            <Icon icon="material-symbols:location-on-outline-rounded" className="size-3.5" aria-hidden="true" />
+                            {upload.issue_location}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span className="truncate">{upload.issue_title}</span>
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 flex-wrap items-center gap-2">
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          className="h-8 rounded-lg px-2.5 text-xs"
+                          asChild
+                        >
+                          <Link href={`/issues/${upload.issue_slug}`}>
+                            <Icon icon="material-symbols:forum-rounded" className="size-3.5" aria-hidden="true" />
+                            Room
+                          </Link>
+                        </Button>
+                        {upload.status === "published" || upload.status === "approved" ? (
+                          <Button
+                            size="sm"
+                            className="h-8 rounded-lg bg-brand px-2.5 text-xs text-primary-foreground hover:bg-brand/90"
+                            asChild
+                          >
+                            <Link href={`/feed?clip=${upload.id}`}>
+                              <Icon icon="material-symbols:play-circle-rounded" className="size-3.5" aria-hidden="true" />
+                              Watch
+                            </Link>
+                          </Button>
+                        ) : null}
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          className="h-8 rounded-lg px-2.5 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+                          onClick={() => void deleteOwnUpload(upload)}
+                          disabled={deletingVideoUpdateId === upload.id}
+                        >
+                          <Icon
+                            icon="material-symbols:delete-outline-rounded"
+                            className="size-3.5"
+                            aria-hidden="true"
+                          />
+                          {deletingVideoUpdateId === upload.id ? "Deleting" : "Delete"}
+                        </Button>
+                      </div>
+                    </div>
+
+                    <div className="mt-3 rounded-lg bg-background/65 p-3 ring-1 ring-border/20 dark:ring-white/8">
+                      <div className="flex items-start gap-2.5">
                         <span
                           className={cn(
-                            "inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-[11px] font-black uppercase tracking-[0.12em]",
+                            "mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full",
                             statusMeta.className,
                           )}
                         >
-                          <Icon icon={statusMeta.icon} className="size-3.5" aria-hidden="true" />
-                          {statusMeta.label}
+                          <Icon icon={statusMeta.icon} className="size-4" aria-hidden="true" />
                         </span>
-                        <span className="text-xs font-semibold text-muted-foreground">
-                          {formatDate(upload.created_at)}
-                        </span>
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold">{statusMeta.heading}</p>
+                          <p className="mt-1 text-xs leading-5 text-muted-foreground">
+                            {statusMeta.description}
+                          </p>
+                          {upload.review_reason || upload.moderation_reason || upload.processing_error ? (
+                            <p className="mt-2 line-clamp-2 text-xs font-semibold text-muted-foreground">
+                              {upload.review_reason || upload.moderation_reason || upload.processing_error}
+                            </p>
+                          ) : null}
+                        </div>
                       </div>
-                      <h3 className="mt-2 truncate text-sm font-bold">
-                        {upload.title || upload.video_file_name}
-                      </h3>
-                      <p className="mt-1 line-clamp-2 text-xs leading-5 text-muted-foreground">
-                        {statusMeta.description}
-                      </p>
-                      {upload.review_reason || upload.moderation_reason || upload.processing_error ? (
-                        <p className="mt-2 line-clamp-2 text-xs font-semibold text-muted-foreground">
-                          {upload.review_reason || upload.moderation_reason || upload.processing_error}
-                        </p>
-                      ) : null}
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2">
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        className="h-8 rounded-lg px-2.5 text-xs"
-                        asChild
-                      >
-                        <Link href={`/issues/${upload.issue_slug}`}>
-                          <Icon icon="material-symbols:forum-rounded" className="size-3.5" aria-hidden="true" />
-                          Room
-                        </Link>
-                      </Button>
-                      {upload.status === "published" || upload.status === "approved" ? (
-                        <Button
-                          size="sm"
-                          className="h-8 rounded-lg bg-brand px-2.5 text-xs text-primary-foreground hover:bg-brand/90"
-                          asChild
-                        >
-                          <Link href="/feed">
-                            <Icon icon="material-symbols:play-circle-rounded" className="size-3.5" aria-hidden="true" />
-                            Feed
-                          </Link>
-                        </Button>
+                      {isPending ? (
+                        <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-muted">
+                          <div className="h-full w-2/3 animate-pulse rounded-full bg-brand" />
+                        </div>
                       ) : null}
                     </div>
                   </article>
@@ -683,6 +837,7 @@ function getUploadStatusMeta(upload: IssueVideoUpdate) {
   if (upload.status === "uploading") {
     return {
       label: "Uploading",
+      heading: "Upload is not finished yet",
       icon: "material-symbols:cloud-upload-rounded",
       className: "bg-sky-500/10 text-sky-300",
       description: "Upload started. Finish the upload to begin processing.",
@@ -691,14 +846,16 @@ function getUploadStatusMeta(upload: IssueVideoUpdate) {
   if (upload.status === "processing") {
     return {
       label: "Processing",
+      heading: "Preparing your clip",
       icon: "material-symbols:progress-activity-rounded",
       className: "bg-brand/10 text-brand",
-      description: "We are preparing this clip. It will appear publicly after checks.",
+      description: "We are converting the video and preparing the public version. It will appear after the safety checks pass.",
     };
   }
   if (upload.status === "moderating") {
     return {
       label: "Checking",
+      heading: "Safety checks are running",
       icon: "material-symbols:shield-rounded",
       className: "bg-amber-500/10 text-amber-300",
       description: "Safety checks are running before this clip can be published.",
@@ -707,6 +864,7 @@ function getUploadStatusMeta(upload: IssueVideoUpdate) {
   if (upload.status === "review_required") {
     return {
       label: "Needs review",
+      heading: "Moderator review needed",
       icon: "material-symbols:rate-review-rounded",
       className: "bg-amber-500/10 text-amber-300",
       description: "A moderator needs to review this clip before it appears publicly.",
@@ -715,6 +873,7 @@ function getUploadStatusMeta(upload: IssueVideoUpdate) {
   if (upload.status === "rejected") {
     return {
       label: "Rejected",
+      heading: "Clip was not published",
       icon: "material-symbols:block-rounded",
       className: "bg-destructive/10 text-destructive",
       description: "This clip was not published. Check the reason below.",
@@ -723,6 +882,7 @@ function getUploadStatusMeta(upload: IssueVideoUpdate) {
   if (upload.status === "hidden") {
     return {
       label: "Hidden",
+      heading: "Clip is hidden",
       icon: "material-symbols:visibility-off-rounded",
       className: "bg-destructive/10 text-destructive",
       description: "This clip is hidden from public view.",
@@ -731,6 +891,7 @@ function getUploadStatusMeta(upload: IssueVideoUpdate) {
   if (upload.status === "processing_failed") {
     return {
       label: "Failed",
+      heading: "Clip preparation failed",
       icon: "material-symbols:error-rounded",
       className: "bg-destructive/10 text-destructive",
       description: "The clip could not be prepared. Check the reason below.",
@@ -739,6 +900,7 @@ function getUploadStatusMeta(upload: IssueVideoUpdate) {
   if (upload.status === "published" || upload.status === "approved") {
     return {
       label: "Published",
+      heading: "Clip is public",
       icon: "material-symbols:check-circle-rounded",
       className: "bg-emerald-500/10 text-emerald-300",
       description: "This clip is public and can appear in Feed and Clips.",
@@ -746,6 +908,7 @@ function getUploadStatusMeta(upload: IssueVideoUpdate) {
   }
   return {
     label: "Queued",
+    heading: "Clip is queued",
     icon: "material-symbols:schedule-rounded",
     className: "bg-muted text-muted-foreground",
     description: "This clip is queued for the next step.",
@@ -863,6 +1026,22 @@ function formatBytes(bytes: number) {
     return `${Math.max(1, Math.round(bytes / 1024))} KB`;
   }
   return `${Math.round(bytes / (1024 * 1024))} MB`;
+}
+
+function isVideoUploadInProgress(status: IssueVideoUpdate["status"]) {
+  return status === "uploading" || status === "processing" || status === "moderating";
+}
+
+function formatUploadStatusCheckTime(checkedAt: Date) {
+  const elapsedSeconds = Math.max(
+    0,
+    Math.round((Date.now() - checkedAt.getTime()) / 1000),
+  );
+  if (elapsedSeconds < 5) return "just now";
+  if (elapsedSeconds < 60) return `${elapsedSeconds}s ago`;
+  const elapsedMinutes = Math.round(elapsedSeconds / 60);
+  if (elapsedMinutes === 1) return "1 min ago";
+  return `${elapsedMinutes} min ago`;
 }
 
 function formatDateTime(value: string) {

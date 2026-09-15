@@ -2,11 +2,15 @@
 
 import { useRouter } from "next/navigation";
 
-import { FeedClipViewerModal } from "@/components/app/feed-clips-carousel";
+import {
+  FeedClipViewerModal,
+  useClipQueryParam,
+} from "@/components/app/feed-clips-carousel";
 import type { IssueVideoUpdate } from "@/lib/crox-video-updates";
 
 export function ClipsRouteViewer({ clips }: { clips: IssueVideoUpdate[] }) {
   const router = useRouter();
+  const { selectedClipIndex, syncActiveClip } = useClipQueryParam(clips);
 
   function closeViewer() {
     if (window.history.length > 1) {
@@ -18,6 +22,11 @@ export function ClipsRouteViewer({ clips }: { clips: IssueVideoUpdate[] }) {
   }
 
   return (
-    <FeedClipViewerModal clips={clips} initialIndex={0} onClose={closeViewer} />
+    <FeedClipViewerModal
+      clips={clips}
+      initialIndex={selectedClipIndex ?? 0}
+      onActiveClipChange={syncActiveClip}
+      onClose={closeViewer}
+    />
   );
 }

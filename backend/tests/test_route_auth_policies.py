@@ -68,6 +68,7 @@ AUTH_ONLY_ROUTES = frozenset(
         ("users/router.py", "unfollow_profile"),
         ("users/router.py", "update_settings"),
         ("video_updates/router.py", "finalize_video_update"),
+        ("video_updates/router.py", "delete_my_video_update"),
         ("video_updates/router.py", "list_my_video_updates"),
         ("video_updates/router.py", "report_video_update"),
     }
