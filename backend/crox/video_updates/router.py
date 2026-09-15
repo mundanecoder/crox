@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy.orm import Session
 
 from crox.authz.context import ActorContext
@@ -174,6 +174,21 @@ def delete_video_update(
         reviewer=reviewer,
         payload=payload,
     )
+
+
+@router.delete("/{video_update_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_my_video_update(
+    video_update_id: str,
+    payload: IssueVideoUpdateDelete,
+    actor: ActorContext = Depends(get_unrestricted_actor_context),
+    db: Session = Depends(get_db),
+) -> Response:
+    IssueService(db).delete_own_video_update_for_actor(
+        video_update_id=video_update_id,
+        actor=actor,
+        payload=payload,
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/{video_update_id}/finalize", response_model=IssueVideoUpdateResponse)
