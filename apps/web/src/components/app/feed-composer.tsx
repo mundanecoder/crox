@@ -16,10 +16,6 @@ import {
   type SelectedIssueAttachment,
 } from "@/components/app/issue-attachment-controls";
 import { IssueBylineChoice } from "@/components/app/issue-byline-choice";
-import {
-  IssueLocationPicker,
-  type IssueCoordinates,
-} from "@/components/app/issue-location-picker";
 import { IssueRequestPreviewDialog } from "@/components/app/issue-request-preview-dialog";
 import { UserAvatar } from "@/components/app/user-avatar";
 import { Button } from "@/components/ui/button";
@@ -40,8 +36,10 @@ import {
 } from "@/lib/issue-taxonomy";
 import {
   defaultIssuePolicies,
+  issueOwnershipOptions,
   issueTypeLabel,
   issueTypeOptions,
+  type IssueOwnershipMode,
   type IssueType,
   type IssueUrgencyLevel,
   urgencyLabel,
@@ -50,12 +48,19 @@ import {
 import { issueHelpOptions, toggleIssueHelpType } from "@/lib/issue-help";
 import { cn } from "@/lib/utils";
 
+type IssueCoordinates = {
+  latitude: number;
+  longitude: number;
+};
+
 export function FeedComposer() {
   const { getToken, isSignedIn } = useAuth();
   const { user } = useUser();
   const { user: croxUser } = useCurrentCroxUser();
   const restrictionMessage = getRestrictionMessage(croxUser);
   const isAccountRestricted = isCroxAccountRestricted(croxUser);
+  const [ownershipMode, setOwnershipMode] =
+    useState<IssueOwnershipMode>("public_issue");
   const [selectedTopic, setSelectedTopic] = useState("education");
   const [customTopic, setCustomTopic] = useState("");
   const [selectedScope, setSelectedScope] = useState("District");
@@ -69,13 +74,13 @@ export function FeedComposer() {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [location, setLocation] = useState("");
-  const [coordinates, setCoordinates] = useState<IssueCoordinates | null>(null);
+  const [latitude, setLatitude] = useState("");
+  const [longitude, setLongitude] = useState("");
   const [evidenceNote, setEvidenceNote] = useState("");
   const [showCreatorName, setShowCreatorName] = useState(false);
   const [selectedHelpTypes, setSelectedHelpTypes] = useState<string[]>([]);
   const [attachments, setAttachments] = useState<SelectedIssueAttachment[]>([]);
   const [isExpanded, setIsExpanded] = useState(false);
-  const [isMapOpen, setIsMapOpen] = useState(false);
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -88,6 +93,7 @@ export function FeedComposer() {
   const selectedScopeOption = issueScopeOptions.find(
     (option) => option.label === selectedScope,
   );
+  const coordinates = parseCoordinatePair(latitude, longitude);
   const imageEvidenceCount = attachments.filter((attachment) =>
     attachment.file.type.startsWith("image/"),
   ).length;
@@ -162,8 +168,7 @@ export function FeedComposer() {
     }
 
     if (!coordinates) {
-      setErrorMessage("Choose the issue location on the map.");
-      setIsMapOpen(true);
+      setErrorMessage("Add latitude and longitude for the issue location.");
       return;
     }
 
@@ -190,7 +195,7 @@ export function FeedComposer() {
     );
 
     try {
-      const defaultRoomPolicies = defaultIssuePolicies("public_issue");
+      const defaultRoomPolicies = defaultIssuePolicies(ownershipMode);
       const createdRequest = await createIssueRequest(
         {
           title: title.trim(),
@@ -201,7 +206,7 @@ export function FeedComposer() {
           urgency_level: urgencyLevel,
           why_now: whyNow.trim(),
           public_interest_reason: publicInterestReason.trim(),
-          ownership_mode: "public_issue",
+          ownership_mode: ownershipMode,
           comments_policy: defaultRoomPolicies.comments_policy,
           evidence_policy: defaultRoomPolicies.evidence_policy,
           clips_policy: defaultRoomPolicies.clips_policy,
@@ -263,6 +268,7 @@ export function FeedComposer() {
       setTitle("");
       setDescription("");
       setIssueType("");
+      setOwnershipMode("public_issue");
       setShortSummary("");
       setUrgencyLevel("");
       setWhyNow("");
@@ -270,7 +276,8 @@ export function FeedComposer() {
       setState(croxUser?.state ?? "");
       setDistrict(croxUser?.district ?? "");
       setLocation("");
-      setCoordinates(null);
+      setLatitude("");
+      setLongitude("");
       setEvidenceNote("");
       setCustomTopic("");
       setShowCreatorName(false);
@@ -321,7 +328,7 @@ export function FeedComposer() {
                     : "hover:bg-background hover:text-foreground",
                 )}
               >
-                Report a public issue for moderator review
+                Request an issue for moderator review
               </button>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
@@ -397,7 +404,7 @@ export function FeedComposer() {
               size="md"
             />
             <div className="min-w-0">
-              <p className="truncate text-sm font-semibold">Request a public issue</p>
+              <p className="truncate text-sm font-semibold">Request an issue</p>
               <p className="text-xs font-medium text-muted-foreground">
                 Add the facts moderators need before it becomes a public room.
               </p>
@@ -423,6 +430,57 @@ export function FeedComposer() {
             {errorMessage}
           </p>
         ) : null}
+
+        <div className="mt-4 grid gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              Issue ownership
+            </span>
+            <span className="text-[11px] font-medium text-muted-foreground">
+              Choose before writing the brief.
+            </span>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {issueOwnershipOptions.map((option) => {
+              const isSelected = ownershipMode === option.value;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  onClick={() => {
+                    setOwnershipMode(option.value);
+                    setShowCreatorName(false);
+                  }}
+                  className={cn(
+                    "rounded-lg px-3 py-2.5 text-left ring-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand",
+                    isSelected
+                      ? "bg-brand/10 text-foreground ring-brand/35"
+                      : "bg-background/70 text-muted-foreground ring-border/25 hover:text-foreground",
+                  )}
+                  aria-pressed={isSelected}
+                >
+                  <span className="flex items-center gap-2 text-xs font-black">
+                    <Icon
+                      icon={
+                        option.value === "public_issue"
+                          ? "material-symbols:public-rounded"
+                          : "material-symbols:person-shield-rounded"
+                      }
+                      className="size-3.5 text-brand"
+                      aria-hidden="true"
+                    />
+                    {option.value === "public_issue" ? "Public issue" : "Personal issue"}
+                  </span>
+                  <span className="mt-1 block text-[11px] leading-4">
+                    {option.value === "public_issue"
+                      ? "Public room can continue after approval."
+                      : "Owner-sensitive case with restricted contributions."}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
 
         <div className="mt-4 grid gap-3">
           <label className="grid gap-1.5">
@@ -530,7 +588,7 @@ export function FeedComposer() {
           </label>
         </div>
 
-        <div className="mt-4 grid gap-3 sm:grid-cols-[minmax(0,1fr)_10rem]">
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
           <label className="grid gap-1.5">
             <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
               Place
@@ -542,40 +600,38 @@ export function FeedComposer() {
               className="h-10 w-full rounded-lg bg-background/82 px-3 text-sm font-semibold outline-none ring-1 ring-border/30 transition placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-brand"
             />
           </label>
-          <div className="grid gap-1.5">
+          <label className="grid gap-1.5">
             <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
-              Map pin
+              Latitude
             </span>
-            <button
-              type="button"
-              onClick={() => setIsMapOpen((current) => !current)}
-              className={cn(
-                "inline-flex h-10 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-bold ring-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand",
-                coordinates
-                  ? "bg-brand/10 text-brand ring-brand/20"
-                  : "bg-background/82 text-muted-foreground ring-border/30 hover:text-foreground",
-              )}
-            >
-              <Icon icon="material-symbols:location-on-rounded" className="size-3.5" aria-hidden="true" />
-              {coordinates ? "Pin set" : "Pick pin"}
-            </button>
-          </div>
+            <input
+              inputMode="decimal"
+              value={latitude}
+              onChange={(event) => setLatitude(event.target.value)}
+              placeholder="26.2006"
+              className="h-10 w-full rounded-lg bg-background/82 px-3 text-sm font-semibold outline-none ring-1 ring-border/30 transition placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-brand"
+            />
+          </label>
         </div>
 
-        {isMapOpen ? (
-          <IssueLocationPicker
-            value={coordinates}
-            onChange={setCoordinates}
-            className="mt-3"
-            mapClassName="h-[14rem] rounded-xl"
-          />
-        ) : null}
-
-        {coordinates ? (
-          <p className="mt-2 text-xs font-medium text-muted-foreground">
-            Pin: {coordinates.latitude.toFixed(5)}, {coordinates.longitude.toFixed(5)}
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <label className="grid gap-1.5">
+            <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              Longitude
+            </span>
+            <input
+              inputMode="decimal"
+              value={longitude}
+              onChange={(event) => setLongitude(event.target.value)}
+              placeholder="91.5937"
+              className="h-10 w-full rounded-lg bg-background/82 px-3 text-sm font-semibold outline-none ring-1 ring-border/30 transition placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-brand"
+            />
+          </label>
+          <p className="self-end rounded-lg bg-background/55 px-3 py-2 text-[11px] leading-4 text-muted-foreground ring-1 ring-border/20">
+            Add approximate coordinates. The full request page can be used when a
+            precise map pin is needed.
           </p>
-        ) : null}
+        </div>
 
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
           <label className="grid gap-1.5">
@@ -832,6 +888,36 @@ function setAttachmentUploadState(
       attachment.id === attachmentId ? { ...attachment, ...updates } : attachment,
     ),
   );
+}
+
+function parseCoordinatePair(
+  latitude: string,
+  longitude: string,
+): IssueCoordinates | null {
+  if (!latitude.trim() || !longitude.trim()) {
+    return null;
+  }
+
+  const parsedLatitude = Number(latitude);
+  const parsedLongitude = Number(longitude);
+
+  if (!Number.isFinite(parsedLatitude) || !Number.isFinite(parsedLongitude)) {
+    return null;
+  }
+
+  if (
+    parsedLatitude < -90 ||
+    parsedLatitude > 90 ||
+    parsedLongitude < -180 ||
+    parsedLongitude > 180
+  ) {
+    return null;
+  }
+
+  return {
+    latitude: parsedLatitude,
+    longitude: parsedLongitude,
+  };
 }
 
 function submissionProgressLabel(progress: IssueSubmissionProgress) {

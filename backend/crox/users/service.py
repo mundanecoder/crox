@@ -81,7 +81,7 @@ class UserService:
                 for bootstrap_email in self._settings.bootstrap_admin_emails
             }
         ):
-            return PlatformRole.ADMIN
+            return PlatformRole.SUPER_ADMIN
         return PlatformRole.NORMAL_USER
 
     @staticmethod

@@ -160,7 +160,7 @@ class IssueRequestService:
 
         actor_role = PlatformRole(actor.platform_role)
         is_owner = issue_request.creator_user_id == actor.user_id
-        is_admin = actor_role == PlatformRole.ADMIN
+        is_admin = actor_role in {PlatformRole.ADMIN, PlatformRole.SUPER_ADMIN}
         if not is_owner and not is_admin:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -566,7 +566,12 @@ class IssueRequestService:
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail="Reviewer not found.",
                 )
-            if reviewer.platform_role not in {PlatformRole.MODERATOR, PlatformRole.ADMIN}:
+            if reviewer.platform_role not in {
+                PlatformRole.MODERATOR,
+                PlatformRole.SUPER_MODERATOR,
+                PlatformRole.ADMIN,
+                PlatformRole.SUPER_ADMIN,
+            }:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Reviewer must be a moderator or admin.",
@@ -1111,9 +1116,9 @@ class IssueRequestService:
         payload: IssueRequestCreate,
     ) -> None:
         actor_role = PlatformRole(actor.platform_role)
-        if actor_role == PlatformRole.ADMIN:
+        if actor_role in {PlatformRole.ADMIN, PlatformRole.SUPER_ADMIN}:
             return
-        if actor_role != PlatformRole.MODERATOR:
+        if actor_role not in {PlatformRole.MODERATOR, PlatformRole.SUPER_MODERATOR}:
             return
         if not payload.state or not payload.state.strip():
             raise HTTPException(
@@ -1151,7 +1156,10 @@ class IssueRequestService:
     def _review_scope_filters_for_actor(
         self, actor: ActorContext | None
     ) -> list[dict[str, object]] | None:
-        if actor is None or PlatformRole(actor.platform_role) != PlatformRole.MODERATOR:
+        if actor is None or PlatformRole(actor.platform_role) not in {
+            PlatformRole.MODERATOR,
+            PlatformRole.SUPER_MODERATOR,
+        }:
             return None
 
         assignments = [
@@ -1180,7 +1188,10 @@ class IssueRequestService:
         actor: ActorContext,
         issue_request,
     ) -> None:
-        if PlatformRole(actor.platform_role) != PlatformRole.MODERATOR:
+        if PlatformRole(actor.platform_role) not in {
+            PlatformRole.MODERATOR,
+            PlatformRole.SUPER_MODERATOR,
+        }:
             return
         self._ensure_user_can_review_request_scope(
             user_id=actor.user_id,
@@ -1194,7 +1205,7 @@ class IssueRequestService:
         reviewer_role: PlatformRole,
         issue_request,
     ) -> None:
-        if reviewer_role != PlatformRole.MODERATOR:
+        if reviewer_role not in {PlatformRole.MODERATOR, PlatformRole.SUPER_MODERATOR}:
             return
         self._ensure_user_can_review_request_scope(
             user_id=reviewer_user_id,

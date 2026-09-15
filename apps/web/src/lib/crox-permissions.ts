@@ -1,4 +1,9 @@
-export type CroxPlatformRole = "normal_user" | "moderator" | "admin";
+export type CroxPlatformRole =
+  | "normal_user"
+  | "moderator"
+  | "super_moderator"
+  | "admin"
+  | "super_admin";
 export type CroxProfileVisibility = "public" | "private";
 export type CroxAccountStatus = "active" | "suspended" | "banned";
 export type CroxModeratorAction = "create_issue_requests" | "review_issue_requests";
@@ -100,6 +105,12 @@ const rolePermissions: Record<CroxPlatformRole, CroxPermission[]> = {
     "issue_request:create",
     "issue_request:auto_approve",
     "issue_request:view_own",
+  ],
+  super_moderator: [
+    "issue:view",
+    "issue_request:create",
+    "issue_request:auto_approve",
+    "issue_request:view_own",
     "issue_request:view_queue",
     "issue_request:review_issue_request",
     "issue_request:assign_reviewer",
@@ -113,6 +124,20 @@ const rolePermissions: Record<CroxPlatformRole, CroxPermission[]> = {
     "issue_request:view_queue",
     "issue_request:review_issue_request",
     "issue_request:assign_reviewer",
+    "issue_request:auto_approve",
+    "moderation:view_queue",
+    "moderation:review_issue_request",
+    "admin:manage_roles",
+    "admin:view_audit",
+  ],
+  super_admin: [
+    "issue:view",
+    "issue_request:create",
+    "issue_request:view_own",
+    "issue_request:view_queue",
+    "issue_request:review_issue_request",
+    "issue_request:assign_reviewer",
+    "issue_request:auto_approve",
     "moderation:view_queue",
     "moderation:review_issue_request",
     "admin:manage_roles",

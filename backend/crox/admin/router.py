@@ -29,6 +29,7 @@ from crox.moderators.schemas import (
     ModeratorInvitationResponse,
     ModeratorInvitationReview,
 )
+from crox.moderators.repository import ModeratorRepository
 from crox.moderators.service import ModeratorService
 from crox.users.models import AccountStatus, PlatformRole, User
 from crox.users.repository import UserRepository
@@ -68,12 +69,18 @@ def list_users(
         user_ids
     )
     active_grants = capability_repository.list_active_grants_for_users(user_ids)
+    moderator_repository = ModeratorRepository(db)
+    moderator_assignments = {
+        user.id: moderator_repository.list_active_assignments_for_user(user.id)
+        for user in users
+    }
     return AdminUserPageResponse(
         items=[
             _admin_user_response(
                 user,
                 active_capabilities=active_capabilities,
                 active_grants=active_grants,
+                moderator_assignments=moderator_assignments,
             )
             for user in users
         ],
@@ -228,7 +235,7 @@ def update_role_permissions(
     if not locked_permissions.issubset(next_permissions):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Admin role must keep role management permission.",
+            detail="Administrative roles must keep role management permission.",
         )
 
     repository = RolePermissionRepository(db)
@@ -381,10 +388,14 @@ def _admin_user_response_for_user(db: Session, user: User) -> AdminUserResponse:
         [user.id]
     )
     active_grants = capability_repository.list_active_grants_for_users([user.id])
+    moderator_assignments = {
+        user.id: ModeratorRepository(db).list_active_assignments_for_user(user.id)
+    }
     return _admin_user_response(
         user,
         active_capabilities=active_capabilities,
         active_grants=active_grants,
+        moderator_assignments=moderator_assignments,
     )
 
 
@@ -393,11 +404,13 @@ def _admin_user_response(
     *,
     active_capabilities: dict[str, list[str]],
     active_grants: dict[str, list],
+    moderator_assignments: dict[str, list],
 ) -> AdminUserResponse:
     return AdminUserResponse.model_validate(
         {
             **user.__dict__,
             "active_capabilities": active_capabilities.get(user.id, []),
             "active_capability_grants": active_grants.get(user.id, []),
+            "moderator_assignments": moderator_assignments.get(user.id, []),
         }
     )

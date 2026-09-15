@@ -43,7 +43,16 @@ class UserRepository:
         return list(
             self._db.scalars(
                 select(User)
-                .where(User.platform_role.in_([PlatformRole.MODERATOR.value, PlatformRole.ADMIN.value]))
+                .where(
+                    User.platform_role.in_(
+                        [
+                            PlatformRole.MODERATOR.value,
+                            PlatformRole.SUPER_MODERATOR.value,
+                            PlatformRole.ADMIN.value,
+                            PlatformRole.SUPER_ADMIN.value,
+                        ]
+                    )
+                )
                 .order_by(User.email, User.created_at)
             )
         )
