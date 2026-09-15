@@ -2,9 +2,11 @@
 
 import { Icon } from "@iconify/react";
 import Link from "next/link";
-import { useState } from "react";
 
-import { FeedClipViewerModal } from "@/components/app/feed-clips-carousel";
+import {
+  FeedClipViewerModal,
+  useClipQueryParam,
+} from "@/components/app/feed-clips-carousel";
 import { Button } from "@/components/ui/button";
 import type { IssueVideoUpdate } from "@/lib/crox-video-updates";
 
@@ -15,7 +17,12 @@ export function IssueRoomClips({
   issueSlug: string;
   clips: IssueVideoUpdate[];
 }) {
-  const [selectedClipIndex, setSelectedClipIndex] = useState<number | null>(null);
+  const {
+    selectedClipIndex,
+    openClip,
+    closeClip,
+    syncActiveClip,
+  } = useClipQueryParam(clips);
 
   return (
     <>
@@ -49,7 +56,7 @@ export function IssueRoomClips({
             >
               <button
                 type="button"
-                onClick={() => setSelectedClipIndex(index)}
+                onClick={() => openClip(index)}
                 className="relative block aspect-[9/16] w-full cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
                 aria-label={`Open clip ${clip.title}`}
               >
@@ -96,7 +103,8 @@ export function IssueRoomClips({
         <FeedClipViewerModal
           clips={clips}
           initialIndex={selectedClipIndex}
-          onClose={() => setSelectedClipIndex(null)}
+          onActiveClipChange={syncActiveClip}
+          onClose={closeClip}
         />
       ) : null}
     </>

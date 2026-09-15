@@ -1174,6 +1174,41 @@ class IssueService:
         )
         self._repository.delete_video_update(video_update)
 
+    def delete_own_video_update_for_actor(
+        self,
+        *,
+        video_update_id: str,
+        actor: ActorContext,
+        payload: IssueVideoUpdateDelete,
+    ) -> None:
+        row = self._repository.get_video_update_with_issue(video_update_id)
+        if row is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Video update not found.",
+            )
+        video_update, issue, _creator = row
+        if video_update.creator_user_id != actor.user_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You cannot delete this video update.",
+            )
+
+        AuditLogRepository(self._repository.db).record(
+            event_type="issue_video_update.deleted_by_creator",
+            actor_user_id=actor.user_id,
+            target_user_id=actor.user_id,
+            metadata_json={
+                "video_update_id": video_update.id,
+                "issue_id": issue.id,
+                "issue_slug": issue.slug,
+                "status": video_update.status,
+                "reason": payload.reason,
+                "video_storage_key": video_update.video_storage_key,
+            },
+        )
+        self._repository.delete_video_update(video_update)
+
     def watch_issue_for_actor(self, *, slug: str, actor: ActorContext) -> Issue:
         issue = self._get_public_issue_by_slug(slug)
         return self._repository.add_watch(issue=issue, user_id=actor.user_id)

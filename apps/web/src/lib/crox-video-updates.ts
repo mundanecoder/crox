@@ -283,6 +283,25 @@ export async function reportIssueVideoUpdate(
   return (await response.json()) as IssueVideoUpdateReport;
 }
 
+export async function deleteIssueVideoUpdate(
+  videoUpdateId: string,
+  getToken: GetToken,
+) {
+  const response = await croxApiFetch(`/api/v1/video-updates/${videoUpdateId}`, {
+    method: "DELETE",
+    getToken,
+    body: JSON.stringify({
+      reason: "Uploader removed this clip from Croxz.",
+    }),
+  });
+
+  if (!response.ok) {
+    throw new Error(
+      await croxApiErrorMessage(response, "Video update could not be deleted."),
+    );
+  }
+}
+
 export function readVideoDimensions(file: File) {
   return new Promise<VideoDimensions>((resolve, reject) => {
     const video = document.createElement("video");

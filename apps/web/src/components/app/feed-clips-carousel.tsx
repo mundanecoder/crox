@@ -3,6 +3,7 @@
 import { SignInButton, useAuth, useUser } from "@clerk/nextjs";
 import { Icon } from "@iconify/react";
 import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 
 import { Article19CommentGate } from "@/components/app/article-19-comment-gate";
@@ -25,7 +26,12 @@ export function FeedClipsCarousel({
   videoUpdates: IssueVideoUpdate[];
 }) {
   const scrollerRef = useRef<HTMLDivElement | null>(null);
-  const [selectedClipIndex, setSelectedClipIndex] = useState<number | null>(null);
+  const {
+    selectedClipIndex,
+    openClip,
+    closeClip,
+    syncActiveClip,
+  } = useClipQueryParam(videoUpdates);
 
   function scrollByCard(direction: "previous" | "next") {
     const scroller = scrollerRef.current;
@@ -107,7 +113,7 @@ export function FeedClipsCarousel({
                 <div className="relative aspect-[9/16] bg-muted/30">
                   <button
                     type="button"
-                    onClick={() => setSelectedClipIndex(index)}
+                    onClick={() => openClip(index)}
                     className="block h-full w-full cursor-pointer text-left"
                     aria-label={`Open clip ${update.title}`}
                   >
@@ -132,7 +138,7 @@ export function FeedClipsCarousel({
                   </div>
                   <button
                     type="button"
-                    onClick={() => setSelectedClipIndex(index)}
+                    onClick={() => openClip(index)}
                     className="absolute right-2.5 top-2.5 flex size-8 cursor-pointer items-center justify-center rounded-full bg-white/18 text-white shadow-lg shadow-black/20 backdrop-blur transition hover:scale-105 hover:bg-brand"
                     aria-label={`Play clip ${update.title}`}
                   >
@@ -174,20 +180,81 @@ export function FeedClipsCarousel({
         <FeedClipViewerModal
           clips={videoUpdates}
           initialIndex={selectedClipIndex}
-          onClose={() => setSelectedClipIndex(null)}
+          onActiveClipChange={syncActiveClip}
+          onClose={closeClip}
         />
       ) : null}
     </section>
   );
 }
 
+export function useClipQueryParam(clips: IssueVideoUpdate[]) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const clipId = searchParams.get("clip");
+  const selectedClipIndex = clipId
+    ? clips.findIndex((clip) => clip.id === clipId)
+    : -1;
+
+  const setClipParam = useCallback(
+    (nextClipId: string, mode: "push" | "replace") => {
+      const params = new URLSearchParams(searchParams.toString());
+      params.set("clip", nextClipId);
+      const query = params.toString();
+      const nextUrl = query ? `${pathname}?${query}` : pathname;
+
+      if (mode === "push") {
+        router.push(nextUrl, { scroll: false });
+        return;
+      }
+
+      router.replace(nextUrl, { scroll: false });
+    },
+    [pathname, router, searchParams],
+  );
+
+  const openClip = useCallback(
+    (index: number) => {
+      const clip = clips[index];
+      if (!clip) return;
+      setClipParam(clip.id, "push");
+    },
+    [clips, setClipParam],
+  );
+
+  const syncActiveClip = useCallback(
+    (clip: IssueVideoUpdate) => {
+      if (searchParams.get("clip") === clip.id) return;
+      setClipParam(clip.id, "replace");
+    },
+    [searchParams, setClipParam],
+  );
+
+  const closeClip = useCallback(() => {
+    const params = new URLSearchParams(searchParams.toString());
+    params.delete("clip");
+    const query = params.toString();
+    router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
+  }, [pathname, router, searchParams]);
+
+  return {
+    selectedClipIndex: selectedClipIndex >= 0 ? selectedClipIndex : null,
+    openClip,
+    closeClip,
+    syncActiveClip,
+  };
+}
+
 export function FeedClipViewerModal({
   clips,
   initialIndex,
+  onActiveClipChange,
   onClose,
 }: {
   clips: IssueVideoUpdate[];
   initialIndex: number;
+  onActiveClipChange?: (clip: IssueVideoUpdate) => void;
   onClose: () => void;
 }) {
   const [activeIndex, setActiveIndex] = useState(initialIndex);
@@ -296,7 +363,11 @@ export function FeedClipViewerModal({
 
   useEffect(() => {
     playVisibleVideo(activeIndex);
-  }, [activeIndex, playVisibleVideo]);
+    const activeClip = clips[activeIndex];
+    if (activeClip) {
+      onActiveClipChange?.(activeClip);
+    }
+  }, [activeIndex, clips, onActiveClipChange, playVisibleVideo]);
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
@@ -329,7 +400,7 @@ export function FeedClipViewerModal({
   }
 
   async function shareClip(clip: IssueVideoUpdate) {
-    const url = `${window.location.origin}/issues/${clip.issue_slug}#clips`;
+    const url = `${window.location.origin}/issues/${clip.issue_slug}?clip=${clip.id}`;
     if (navigator.share) {
       await navigator.share({ title: clip.title, url });
       return;

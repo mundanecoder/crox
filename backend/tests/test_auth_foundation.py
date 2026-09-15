@@ -6815,6 +6815,117 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
             assert audit_log is not None
             self.assertEqual(audit_log.metadata_json["reason"], "Uploaded video exposes private personal information.")
 
+    async def test_creator_can_delete_own_video_update_with_audit_reason(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            creator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            issue = Issue(
+                creator_user_id=creator.id,
+                slug="creator-delete-video-issue",
+                title="Creator delete video issue",
+                description="Approved issue room with a creator-owned video.",
+                topic="roads",
+                scope="District",
+                location="Guwahati, Assam",
+                evidence_note="",
+                status=IssueStatus.OPEN,
+            )
+            db.add(issue)
+            db.flush()
+            video_update = IssueVideoUpdate(
+                issue_id=issue.id,
+                creator_user_id=creator.id,
+                title="Creator video to delete",
+                caption="This update should be deleted by its creator.",
+                video_storage_key=f"issue-video-updates/{issue.id}/creator-delete.mp4",
+                video_file_name="creator-delete.mp4",
+                video_content_type="video/mp4",
+                video_size_bytes=2048,
+                video_width=720,
+                video_height=1280,
+                status=IssueVideoUpdateStatus.APPROVED,
+            )
+            db.add(video_update)
+            db.commit()
+            creator_id = creator.id
+            video_update_id = video_update.id
+
+        response = await self.client.request(
+            "DELETE",
+            f"/api/v1/video-updates/{video_update_id}",
+            json={"reason": "Uploader removed this clip from Croxz."},
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(response.status_code, 204)
+        with session_factory() as db:
+            self.assertIsNone(db.get(IssueVideoUpdate, video_update_id))
+            audit_log = db.scalar(
+                select(AuditLog).where(
+                    AuditLog.event_type == "issue_video_update.deleted_by_creator"
+                )
+            )
+            self.assertIsNotNone(audit_log)
+            assert audit_log is not None
+            self.assertEqual(audit_log.actor_user_id, creator_id)
+            self.assertEqual(
+                audit_log.metadata_json["reason"],
+                "Uploader removed this clip from Croxz.",
+            )
+
+    async def test_other_user_cannot_delete_video_update(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            creator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            issue = Issue(
+                creator_user_id=creator.id,
+                slug="protected-video-delete-issue",
+                title="Protected video delete issue",
+                description="Approved issue room with a creator-owned video.",
+                topic="roads",
+                scope="District",
+                location="Guwahati, Assam",
+                evidence_note="",
+                status=IssueStatus.OPEN,
+            )
+            db.add(issue)
+            db.flush()
+            video_update = IssueVideoUpdate(
+                issue_id=issue.id,
+                creator_user_id=creator.id,
+                title="Protected creator video",
+                caption="Another user should not delete this update.",
+                video_storage_key=f"issue-video-updates/{issue.id}/protected-delete.mp4",
+                video_file_name="protected-delete.mp4",
+                video_content_type="video/mp4",
+                video_size_bytes=2048,
+                video_width=720,
+                video_height=1280,
+                status=IssueVideoUpdateStatus.APPROVED,
+            )
+            db.add(video_update)
+            db.commit()
+            video_update_id = video_update.id
+
+        response = await self.client.request(
+            "DELETE",
+            f"/api/v1/video-updates/{video_update_id}",
+            json={"reason": "Trying to remove someone else's video."},
+            headers={"Authorization": "Bearer other-user"},
+        )
+
+        self.assertEqual(response.status_code, 403)
+        with session_factory() as db:
+            self.assertIsNotNone(db.get(IssueVideoUpdate, video_update_id))
+
     async def test_moderator_can_archive_issue_from_public_view_with_reason(self) -> None:
         session_factory = self.app.state.db_session_factory
         with session_factory() as db:
