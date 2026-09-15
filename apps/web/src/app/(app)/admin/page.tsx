@@ -30,24 +30,31 @@ import {
   type CroxPlatformRole,
 } from "@/lib/crox-permissions";
 import { listPublicIssues, type Issue } from "@/lib/crox-issues";
+import { issueTopicOptions } from "@/lib/issue-taxonomy";
 import { cn } from "@/lib/utils";
 
 const roleLabels = {
   normal_user: "Normal user",
   moderator: "Moderator",
+  super_moderator: "Super moderator",
   admin: "Admin",
+  super_admin: "Super admin",
 } satisfies Record<CroxPlatformRole, string>;
 
 const roleDescriptions = {
   normal_user: "Default account access.",
-  moderator: "Issue request review access.",
-  admin: "Platform governance access.",
+  moderator: "Scoped issue creation access.",
+  super_moderator: "Scoped review and moderation access.",
+  admin: "Platform operations and role management.",
+  super_admin: "Full platform governance access.",
 } satisfies Record<CroxPlatformRole, string>;
 
 const roleTone = {
   normal_user: "bg-muted text-muted-foreground ring-border/25",
   moderator: "bg-brand/10 text-brand ring-brand/20",
+  super_moderator: "bg-sky-500/10 text-sky-700 ring-sky-500/20 dark:text-sky-300",
   admin: "bg-amber-500/10 text-amber-700 ring-amber-500/20 dark:text-amber-300",
+  super_admin: "bg-rose-500/10 text-rose-700 ring-rose-500/20 dark:text-rose-300",
 } satisfies Record<CroxPlatformRole, string>;
 
 const accountStatusLabels = {
@@ -94,6 +101,8 @@ type ModeratorInviteDraft = {
   email: string;
   state: string;
   district: string;
+  topics: string[];
+  allowedActions: ModeratorAction[];
   invitationReason: string;
   adminNote: string;
 };
@@ -101,7 +110,6 @@ type ModeratorInviteDraft = {
 const permissionLabels: Record<string, string> = {
   "admin:manage_roles": "Manage roles",
   "admin:view_audit": "View audit trail",
-  "issue:create": "Create issue",
   "issue:view": "View issues",
   "issue_request:auto_approve": "Auto-approve issue request",
   "issue_request:create": "Create issue request",
@@ -112,6 +120,8 @@ const permissionLabels: Record<string, string> = {
   "moderation:review_issue_request": "Moderate issue request",
   "moderation:view_queue": "View moderation queue",
 };
+
+const editablePermissionIds = new Set(Object.keys(permissionLabels));
 
 const moderatorActionLabels: Record<ModeratorAction, string> = {
   create_issue_requests: "Create issue requests",
@@ -138,6 +148,8 @@ export default function AdminPage() {
       email: "",
       state: "Assam",
       district: "",
+      topics: [],
+      allowedActions: ["create_issue_requests"],
       invitationReason: "",
       adminNote: "",
     });
@@ -165,7 +177,9 @@ export default function AdminPage() {
   >({
     normal_user: [],
     moderator: [],
+    super_moderator: [],
     admin: [],
+    super_admin: [],
   });
   const [isPermissionMatrixExpanded, setIsPermissionMatrixExpanded] =
     useState(false);
@@ -236,10 +250,13 @@ export default function AdminPage() {
         counts[adminUser.platform_role] += 1;
         return counts;
       },
-      { normal_user: 0, moderator: 0, admin: 0 } satisfies Record<
-        CroxPlatformRole,
-        number
-      >,
+      {
+        normal_user: 0,
+        moderator: 0,
+        super_moderator: 0,
+        admin: 0,
+        super_admin: 0,
+      } satisfies Record<CroxPlatformRole, number>,
     );
   }, [users]);
 
@@ -249,19 +266,18 @@ export default function AdminPage() {
   const canGoNext = userPage.offset + userPage.limit < userPage.total;
 
   const permissionRows = useMemo(() => {
-    return Array.from(
-      new Set([
-        ...Object.keys(permissionLabels),
-        ...roleCatalog.flatMap((item) => item.permissions),
-      ]),
-    ).sort((a, b) => permissionLabel(a).localeCompare(permissionLabel(b)));
-  }, [roleCatalog]);
+    return Object.keys(permissionLabels).sort((a, b) =>
+      permissionLabel(a).localeCompare(permissionLabel(b)),
+    );
+  }, []);
 
   const changedRoles = useMemo(() => {
     return new Set(
       (Object.keys(roleLabels) as CroxPlatformRole[]).filter((role) => {
         const savedPermissions =
-          roleCatalog.find((item) => item.role === role)?.permissions ?? [];
+          roleCatalog
+            .find((item) => item.role === role)
+            ?.permissions.filter(isEditablePermission) ?? [];
         return !samePermissionSet(savedPermissions, permissionDrafts[role]);
       }),
     );
@@ -311,7 +327,9 @@ export default function AdminPage() {
 
   function resetRolePermissions(role: CroxPlatformRole) {
     const savedPermissions =
-      roleCatalog.find((item) => item.role === role)?.permissions ?? [];
+      roleCatalog
+        .find((item) => item.role === role)
+        ?.permissions.filter(isEditablePermission) ?? [];
     setPermissionDrafts((current) => ({
       ...current,
       [role]: [...savedPermissions],
@@ -326,7 +344,7 @@ export default function AdminPage() {
     try {
       const updatedRole = await updateRolePermissions(
         role,
-        permissionDrafts[role],
+        permissionDrafts[role].filter(isEditablePermission),
         getToken,
       );
       setRoleCatalog((current) =>
@@ -354,6 +372,10 @@ export default function AdminPage() {
       setErrorMessage("Add invite email, assigned state, and invitation reason.");
       return;
     }
+    if (moderatorInviteDraft.allowedActions.length === 0) {
+      setErrorMessage("Choose at least one moderator action for this invite.");
+      return;
+    }
 
     setIsCreatingModeratorInvite(true);
     setErrorMessage(null);
@@ -364,8 +386,8 @@ export default function AdminPage() {
           email,
           state,
           district: moderatorInviteDraft.district.trim() || null,
-          topics: [],
-          allowed_actions: ["create_issue_requests", "review_issue_requests"],
+          topics: moderatorInviteDraft.topics,
+          allowed_actions: moderatorInviteDraft.allowedActions,
           invitation_reason: reason,
           admin_note: moderatorInviteDraft.adminNote.trim() || null,
         },
@@ -376,6 +398,8 @@ export default function AdminPage() {
         email: "",
         state: "Assam",
         district: "",
+        topics: [],
+        allowedActions: ["create_issue_requests"],
         invitationReason: "",
         adminNote: "",
       });
@@ -950,6 +974,16 @@ export default function AdminPage() {
                                   </span>
                                 </span>
                               ) : null}
+                              {moderatorAssignmentSummary(adminUser) ? (
+                                <span
+                                  className="inline-flex max-w-[180px] rounded-full bg-violet-500/10 px-2 py-1 text-[11px] font-bold text-violet-700 ring-1 ring-violet-500/20 dark:text-violet-300"
+                                  title={moderatorAssignmentSummary(adminUser) ?? undefined}
+                                >
+                                  <span className="truncate">
+                                    {moderatorAssignmentSummary(adminUser)}
+                                  </span>
+                                </span>
+                              ) : null}
                             </div>
                           </td>
                           <td className="px-3 py-3 text-xs font-medium text-muted-foreground">
@@ -1427,6 +1461,93 @@ function ModeratorInvitationsSection({
               />
             </label>
           </div>
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                Allowed actions
+              </span>
+              <span className="text-[10px] font-semibold text-muted-foreground">
+                Required
+              </span>
+            </div>
+            <div className="grid gap-2">
+              {(Object.keys(moderatorActionLabels) as ModeratorAction[]).map(
+                (action) => {
+                  const isSelected = draft.allowedActions.includes(action);
+                  return (
+                    <button
+                      key={action}
+                      type="button"
+                      onClick={() =>
+                        onDraftChange({
+                          allowedActions: toggleModeratorListValue(
+                            draft.allowedActions,
+                            action,
+                          ),
+                        })
+                      }
+                      className={cn(
+                        "flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-xs font-bold ring-1 transition",
+                        isSelected
+                          ? "bg-brand/12 text-brand ring-brand/30"
+                          : "bg-background text-muted-foreground ring-border/25 hover:text-foreground",
+                      )}
+                    >
+                      <span>{moderatorActionLabels[action]}</span>
+                      <Icon
+                        icon={
+                          isSelected
+                            ? "material-symbols:check-circle-rounded"
+                            : "material-symbols:add-circle-outline-rounded"
+                        }
+                        className="size-4"
+                        aria-hidden="true"
+                      />
+                    </button>
+                  );
+                },
+              )}
+            </div>
+          </div>
+          <div className="space-y-2">
+            <div>
+              <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                Topic scope
+              </span>
+              <p className="mt-1 text-[11px] leading-4 text-muted-foreground">
+                Leave all unselected for all topics in this area.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {issueTopicOptions
+                .filter((topic) => topic.value !== "other")
+                .map((topic) => {
+                  const isSelected = draft.topics.includes(topic.value);
+                  return (
+                    <button
+                      key={topic.value}
+                      type="button"
+                      onClick={() =>
+                        onDraftChange({
+                          topics: toggleModeratorListValue(
+                            draft.topics,
+                            topic.value,
+                          ),
+                        })
+                      }
+                      className={cn(
+                        "rounded-lg px-2.5 py-1.5 text-[11px] font-bold ring-1 transition",
+                        isSelected
+                          ? "bg-brand text-primary-foreground ring-brand"
+                          : "bg-background text-muted-foreground ring-border/25 hover:text-foreground",
+                      )}
+                    >
+                      {topic.label}
+                    </button>
+                  );
+                })}
+            </div>
+          </div>
           <label className="block space-y-1.5">
             <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
               Reason
@@ -1482,6 +1603,12 @@ function ModeratorInvitationsSection({
                       {invitation.allowed_actions
                         .map((action) => moderatorActionLabels[action])
                         .join(", ")}
+                    </p>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Topics:{" "}
+                      {invitation.topics.length > 0
+                        ? invitation.topics.join(", ")
+                        : "all topics"}
                     </p>
                     {invitation.acceptance_reason ? (
                       <p className="mt-2 line-clamp-2 text-xs leading-5 text-muted-foreground">
@@ -1549,6 +1676,12 @@ function moderatorInviteUrl(token: string) {
   return `${window.location.origin}${path}`;
 }
 
+function toggleModeratorListValue<T extends string>(values: T[], value: T): T[] {
+  return values.includes(value)
+    ? values.filter((item) => item !== value)
+    : [...values, value];
+}
+
 function hasClipUploadAccess(user: Pick<AdminUser, "active_capabilities">) {
   return user.active_capabilities.includes("issue_video:create");
 }
@@ -1570,6 +1703,17 @@ function clipUploadAccessSummary(user: AdminUser) {
           : "issue room";
   const expiry = grant.expires_at ? ` until ${formatDate(grant.expires_at)}` : "";
   return `Clips: ${scope}${expiry}`;
+}
+
+function moderatorAssignmentSummary(user: AdminUser) {
+  const assignments = user.moderator_assignments ?? [];
+  if (assignments.length === 0) return null;
+
+  const assignment = assignments[0];
+  const place = [assignment.state, assignment.district].filter(Boolean).join(" / ");
+  const topic = assignment.topics.length > 0 ? assignment.topics.join(", ") : "all topics";
+  const extra = assignments.length > 1 ? ` +${assignments.length - 1}` : "";
+  return `Issue scope: ${place || "all areas"} · ${topic}${extra}`;
 }
 
 function RolePermissionMatrix({
@@ -2140,11 +2284,19 @@ function roleCatalogToDrafts(roleCatalog: RoleCatalogItem[]) {
   return (Object.keys(roleLabels) as CroxPlatformRole[]).reduce(
     (drafts, role) => {
       drafts[role] = [
-        ...(roleCatalog.find((item) => item.role === role)?.permissions ?? []),
+        ...(roleCatalog
+          .find((item) => item.role === role)
+          ?.permissions.filter(isEditablePermission) ?? []),
       ];
       return drafts;
     },
-    { normal_user: [], moderator: [], admin: [] } as Record<CroxPlatformRole, string[]>,
+    {
+      normal_user: [],
+      moderator: [],
+      super_moderator: [],
+      admin: [],
+      super_admin: [],
+    } as Record<CroxPlatformRole, string[]>,
   );
 }
 
@@ -2158,6 +2310,13 @@ function permissionLabel(permission: string) {
   return permissionLabels[permission] ?? permission.replaceAll("_", " ");
 }
 
+function isEditablePermission(permission: string) {
+  return editablePermissionIds.has(permission);
+}
+
 function isLockedPermission(role: CroxPlatformRole, permission: string) {
-  return role === "admin" && permission === "admin:manage_roles";
+  return (
+    (role === "admin" || role === "super_admin") &&
+    permission === "admin:manage_roles"
+  );
 }

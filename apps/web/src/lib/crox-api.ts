@@ -76,6 +76,13 @@ export async function croxApiErrorMessage(
   }
 
   if (response.status === 403) {
+    if (
+      typeof detail === "string" &&
+      detail.trim() &&
+      !detail.startsWith("Permission denied for ")
+    ) {
+      return detail;
+    }
     return "You do not have permission to do this.";
   }
 

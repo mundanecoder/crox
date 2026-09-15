@@ -11,7 +11,9 @@ from crox.core.database import Base
 class PlatformRole(StrEnum):
     NORMAL_USER = "normal_user"
     MODERATOR = "moderator"
+    SUPER_MODERATOR = "super_moderator"
     ADMIN = "admin"
+    SUPER_ADMIN = "super_admin"
 
 
 class ProfileVisibility(StrEnum):

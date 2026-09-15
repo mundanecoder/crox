@@ -16,6 +16,14 @@ DEFAULT_ROLE_PERMISSIONS: dict[PlatformRole, frozenset[PermissionTuple]] = {
             (AuthzFeature.ISSUE, AuthzAction.VIEW),
             (AuthzFeature.ISSUE_REQUEST, AuthzAction.CREATE),
             (AuthzFeature.ISSUE_REQUEST, AuthzAction.VIEW_OWN),
+            (AuthzFeature.ISSUE_REQUEST, AuthzAction.AUTO_APPROVE),
+        }
+    ),
+    PlatformRole.SUPER_MODERATOR: frozenset(
+        {
+            (AuthzFeature.ISSUE, AuthzAction.VIEW),
+            (AuthzFeature.ISSUE_REQUEST, AuthzAction.CREATE),
+            (AuthzFeature.ISSUE_REQUEST, AuthzAction.VIEW_OWN),
             (AuthzFeature.ISSUE_REQUEST, AuthzAction.VIEW_QUEUE),
             (AuthzFeature.ISSUE_REQUEST, AuthzAction.REVIEW_ISSUE_REQUEST),
             (AuthzFeature.ISSUE_REQUEST, AuthzAction.ASSIGN_REVIEWER),
@@ -32,6 +40,22 @@ DEFAULT_ROLE_PERMISSIONS: dict[PlatformRole, frozenset[PermissionTuple]] = {
             (AuthzFeature.ISSUE_REQUEST, AuthzAction.VIEW_QUEUE),
             (AuthzFeature.ISSUE_REQUEST, AuthzAction.REVIEW_ISSUE_REQUEST),
             (AuthzFeature.ISSUE_REQUEST, AuthzAction.ASSIGN_REVIEWER),
+            (AuthzFeature.ISSUE_REQUEST, AuthzAction.AUTO_APPROVE),
+            (AuthzFeature.MODERATION, AuthzAction.VIEW_QUEUE),
+            (AuthzFeature.MODERATION, AuthzAction.REVIEW_ISSUE_REQUEST),
+            (AuthzFeature.ADMIN, AuthzAction.MANAGE_ROLES),
+            (AuthzFeature.ADMIN, AuthzAction.VIEW_AUDIT),
+        }
+    ),
+    PlatformRole.SUPER_ADMIN: frozenset(
+        {
+            (AuthzFeature.ISSUE, AuthzAction.VIEW),
+            (AuthzFeature.ISSUE_REQUEST, AuthzAction.CREATE),
+            (AuthzFeature.ISSUE_REQUEST, AuthzAction.VIEW_OWN),
+            (AuthzFeature.ISSUE_REQUEST, AuthzAction.VIEW_QUEUE),
+            (AuthzFeature.ISSUE_REQUEST, AuthzAction.REVIEW_ISSUE_REQUEST),
+            (AuthzFeature.ISSUE_REQUEST, AuthzAction.ASSIGN_REVIEWER),
+            (AuthzFeature.ISSUE_REQUEST, AuthzAction.AUTO_APPROVE),
             (AuthzFeature.MODERATION, AuthzAction.VIEW_QUEUE),
             (AuthzFeature.MODERATION, AuthzAction.REVIEW_ISSUE_REQUEST),
             (AuthzFeature.ADMIN, AuthzAction.MANAGE_ROLES),
@@ -41,7 +65,8 @@ DEFAULT_ROLE_PERMISSIONS: dict[PlatformRole, frozenset[PermissionTuple]] = {
 }
 
 LOCKED_ROLE_PERMISSIONS: dict[PlatformRole, frozenset[PermissionTuple]] = {
-    PlatformRole.ADMIN: frozenset({(AuthzFeature.ADMIN, AuthzAction.MANAGE_ROLES)})
+    PlatformRole.ADMIN: frozenset({(AuthzFeature.ADMIN, AuthzAction.MANAGE_ROLES)}),
+    PlatformRole.SUPER_ADMIN: frozenset({(AuthzFeature.ADMIN, AuthzAction.MANAGE_ROLES)}),
 }
 
 

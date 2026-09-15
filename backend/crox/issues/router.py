@@ -106,12 +106,7 @@ def list_issues(
 
 @router.get("/moderation/all", response_model=IssuePageResponse)
 def list_moderation_issues(
-    actor: ActorContext = Depends(
-        require_permission(
-            AuthzFeature.ISSUE_REQUEST,
-            AuthzAction.REVIEW_ISSUE_REQUEST,
-        )
-    ),
+    actor: ActorContext = Depends(get_actor_context),
     db: Session = Depends(get_db),
     storage_signer: StorageSigner = Depends(get_storage_signer),
     limit: int = Query(default=25, ge=1, le=100),
@@ -119,9 +114,9 @@ def list_moderation_issues(
     search: str | None = Query(default=None, min_length=1, max_length=120),
     status_filter: IssueStatus | None = Query(default=None, alias="status"),
 ) -> IssuePageResponse:
-    del actor
     issue_service = IssueService(db)
     issues, total = issue_service.list_moderation_issues(
+        actor=actor,
         limit=limit,
         offset=offset,
         search=search,
@@ -150,12 +145,7 @@ def list_moderation_issues(
 def update_moderation_issue_status(
     slug: str,
     payload: IssueStatusUpdate,
-    actor: ActorContext = Depends(
-        require_permission(
-            AuthzFeature.ISSUE_REQUEST,
-            AuthzAction.REVIEW_ISSUE_REQUEST,
-        )
-    ),
+    actor: ActorContext = Depends(get_actor_context),
     db: Session = Depends(get_db),
     storage_signer: StorageSigner = Depends(get_storage_signer),
 ) -> IssueResponse:
@@ -180,12 +170,7 @@ def update_moderation_issue_status(
 def update_moderation_issue_room_policy(
     slug: str,
     payload: IssueRoomPolicyUpdate,
-    actor: ActorContext = Depends(
-        require_permission(
-            AuthzFeature.ISSUE_REQUEST,
-            AuthzAction.REVIEW_ISSUE_REQUEST,
-        )
-    ),
+    actor: ActorContext = Depends(get_actor_context),
     db: Session = Depends(get_db),
     storage_signer: StorageSigner = Depends(get_storage_signer),
 ) -> IssueResponse:

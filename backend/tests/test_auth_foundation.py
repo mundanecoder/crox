@@ -484,14 +484,14 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("issue_request:create", update_response.json()["permissions"])
         self.assertEqual(create_response.status_code, 403)
 
-    async def test_bootstrap_admin_email_is_lazy_created_as_admin(self) -> None:
+    async def test_bootstrap_admin_email_is_lazy_created_as_super_admin(self) -> None:
         response = await self.client.get(
             "/api/v1/users/me", headers={"Authorization": "Bearer bootstrap-admin"}
         )
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["email"], "first-admin@example.com")
-        self.assertEqual(response.json()["platform_role"], "admin")
+        self.assertEqual(response.json()["platform_role"], "super_admin")
 
     async def test_current_user_reuses_existing_internal_user(self) -> None:
         first_response = await self.client.get(
@@ -1366,7 +1366,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
             )
             admin = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_admin",
@@ -1419,7 +1419,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
             )
             admin = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_admin",
@@ -1508,7 +1508,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
             )
             admin = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_admin",
@@ -1837,14 +1837,14 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
             "svix-signature": signature,
         }
 
-    async def test_moderator_can_access_moderation_route(self) -> None:
+    async def test_super_moderator_can_access_moderation_route(self) -> None:
         session_factory = self.app.state.db_session_factory
         with session_factory() as db:
             UserRepository(db).create_clerk_user(
                 clerk_user_id="user_mod",
                 email="mod@example.com",
-                display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                display_name="Crox Super Moderator",
+                platform_role=PlatformRole.SUPER_MODERATOR,
             )
             db.commit()
 
@@ -2044,15 +2044,26 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         roles = {role["role"]: role for role in response.json()}
         self.assertIn("normal_user", roles)
         self.assertIn("moderator", roles)
+        self.assertIn("super_moderator", roles)
         self.assertIn("admin", roles)
+        self.assertIn("super_admin", roles)
         self.assertNotIn("issue_request:create", roles["normal_user"]["permissions"])
         self.assertIn("issue_request:create", roles["moderator"]["permissions"])
         self.assertIn("issue_request:create", roles["admin"]["permissions"])
         self.assertIn(
+            "issue_request:auto_approve",
+            roles["moderator"]["permissions"],
+        )
+        self.assertIn(
+            "issue_request:review_issue_request",
+            roles["super_moderator"]["permissions"],
+        )
+        self.assertNotIn(
             "issue_request:review_issue_request",
             roles["moderator"]["permissions"],
         )
         self.assertIn("admin:manage_roles", roles["admin"]["permissions"])
+        self.assertIn("admin:manage_roles", roles["super_admin"]["permissions"])
 
     async def test_admin_can_update_role_permissions_used_by_route_guards(self) -> None:
         session_factory = self.app.state.db_session_factory
@@ -2201,6 +2212,102 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(assam_response.json()["state"], "Assam")
         self.assertEqual(outside_scope_response.status_code, 403)
 
+    async def test_moderator_invite_requires_at_least_one_allowed_action(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            db.commit()
+
+        response = await self.client.post(
+            "/api/v1/admin/moderator-invitations",
+            json={
+                "email": "citizen@example.com",
+                "state": "Assam",
+                "district": None,
+                "topics": [],
+                "allowed_actions": [],
+                "invitation_reason": "Trusted Assam launch moderator.",
+                "admin_note": "Invite for controlled launch.",
+            },
+            headers={"Authorization": "Bearer admin"},
+        )
+
+        self.assertEqual(response.status_code, 422)
+
+    async def test_moderator_invite_approval_does_not_downgrade_existing_super_moderator(
+        self,
+    ) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+                platform_role=PlatformRole.SUPER_MODERATOR,
+            )
+            db.commit()
+
+        invite_response = await self.client.post(
+            "/api/v1/admin/moderator-invitations",
+            json={
+                "email": "citizen@example.com",
+                "state": "Assam",
+                "district": "Barpeta",
+                "topics": ["roads"],
+                "allowed_actions": ["create_issue_requests"],
+                "invitation_reason": "Trusted Barpeta issue creator.",
+                "admin_note": "Do not reduce existing role.",
+            },
+            headers={"Authorization": "Bearer admin"},
+        )
+        invitation = invite_response.json()
+        accept_response = await self.client.post(
+            f"/api/v1/moderator-invitations/{invitation['token']}/accept",
+            json={
+                "full_name": "Crox Citizen",
+                "location": "Barpeta",
+                "reason": "I can help create scoped civic issue rooms.",
+                "experience": "I have followed public road issues locally.",
+                "affiliation": "",
+                "conflict_of_interest": "I will avoid conflicts.",
+                "agrees_evidence_rules": True,
+                "agrees_conflict_rules": True,
+                "agrees_audit_log": True,
+                "agrees_removal": True,
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        approve_response = await self.client.patch(
+            f"/api/v1/admin/moderator-invitations/{invitation['id']}/review",
+            json={
+                "status": "approved",
+                "review_reason": "Approved scoped issue creation.",
+            },
+            headers={"Authorization": "Bearer admin"},
+        )
+        me_response = await self.client.get(
+            "/api/v1/users/me",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(invite_response.status_code, 201)
+        self.assertEqual(accept_response.status_code, 200)
+        self.assertEqual(approve_response.status_code, 200)
+        self.assertEqual(me_response.json()["platform_role"], "super_moderator")
+        self.assertEqual(len(me_response.json()["moderator_assignments"]), 1)
+        self.assertEqual(me_response.json()["moderator_assignments"][0]["topics"], ["roads"])
+
     async def test_scoped_moderator_clear_issue_request_auto_publishes_room(self) -> None:
         session_factory = self.app.state.db_session_factory
         with session_factory() as db:
@@ -2288,6 +2395,207 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(issues[0]["desired_outcomes"], ["inspection", "repair"])
         self.assertEqual(issues[0]["supporting_links"], ["https://example.com/nalbari-road"])
 
+    async def test_moderator_can_archive_own_auto_approved_issue_room(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            moderator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            db.commit()
+            moderator_id = moderator.id
+            admin_id = admin.id
+        self._assign_moderator_scope(moderator_id, admin_id, state="Assam")
+
+        create_response = await self.client.post(
+            "/api/v1/issue-requests",
+            json={
+                "title": "Nalbari own room archive",
+                "description": "The road shoulder near Nalbari market needs immediate review.",
+                "topic": "roads",
+                "issue_type": "infrastructure_damage",
+                "short_summary": "Road shoulder damage is creating a safety risk.",
+                "urgency_level": "high",
+                "why_now": "The damaged shoulder is active after rain and may worsen quickly.",
+                "public_interest_reason": (
+                    "This affects a public market road used by daily commuters "
+                    "and requires visible civic response."
+                ),
+                "scope": "District",
+                "state": "Assam",
+                "district": "Nalbari",
+                "location": "Nalbari, Assam",
+                "latitude": 26.4446,
+                "longitude": 91.4411,
+                "evidence_note": "Local photos and witness notes are available.",
+            },
+            headers={"Authorization": "Bearer moderator"},
+        )
+        archive_response = await self.client.patch(
+            "/api/v1/issues/moderation/nalbari-own-room-archive/status",
+            json={
+                "status": "archived",
+                "reason": "Creator moderator is correcting this issue room.",
+            },
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(create_response.status_code, 201)
+        self.assertEqual(create_response.json()["status"], "approved")
+        self.assertEqual(archive_response.status_code, 200)
+        self.assertEqual(archive_response.json()["status"], "archived")
+
+    async def test_moderator_cannot_archive_other_user_issue_room(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            db.add(
+                Issue(
+                    creator_user_id=normal_user.id,
+                    slug="other-user-room",
+                    title="Other user room",
+                    description="Base moderators cannot moderate rooms they did not create.",
+                    topic="roads",
+                    scope="District",
+                    state="Assam",
+                    district="Nalbari",
+                    location="Nalbari, Assam",
+                    evidence_note="",
+                    status=IssueStatus.OPEN,
+                )
+            )
+            db.commit()
+
+        response = await self.client.patch(
+            "/api/v1/issues/moderation/other-user-room/status",
+            json={
+                "status": "archived",
+                "reason": "Trying to hide another user's room.",
+            },
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(
+            response.json()["detail"],
+            "You do not have permission to moderate this issue room.",
+        )
+
+    async def test_moderator_auto_approve_is_controlled_by_role_permission(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            moderator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            db.commit()
+            moderator_id = moderator.id
+            admin_id = admin.id
+        self._assign_moderator_scope(
+            moderator_id,
+            admin_id,
+            state="Assam",
+            allowed_actions=[ModeratorAction.CREATE_ISSUE_REQUESTS.value],
+        )
+
+        update_response = await self.client.put(
+            "/api/v1/admin/roles/moderator/permissions",
+            json={
+                "permissions": [
+                    "issue:view",
+                    "issue_request:create",
+                    "issue_request:view_own",
+                ]
+            },
+            headers={"Authorization": "Bearer admin"},
+        )
+        response = await self.client.post(
+            "/api/v1/issue-requests",
+            json={
+                "title": "Nalbari road shoulder damage",
+                "description": "The road shoulder near Nalbari market has collapsed after rain.",
+                "topic": "roads",
+                "issue_type": "infrastructure_damage",
+                "short_summary": "Road shoulder damage is creating a safety risk.",
+                "urgency_level": "high",
+                "why_now": "The damaged shoulder is active after rain and may worsen quickly.",
+                "public_interest_reason": (
+                    "This affects a public market road used by daily commuters "
+                    "and requires visible civic response."
+                ),
+                "scope": "District",
+                "state": "Assam",
+                "district": "Nalbari",
+                "location": "Nalbari, Assam",
+                "latitude": 26.4446,
+                "longitude": 91.4411,
+                "evidence_note": "Local photos and witness notes are available.",
+            },
+            headers={"Authorization": "Bearer moderator"},
+        )
+        issues_response = await self.client.get(
+            "/api/v1/issues",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(update_response.status_code, 200)
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()["status"], "submitted")
+        self.assertEqual(issues_response.status_code, 200)
+        self.assertEqual(issues_response.json(), [])
+
+    async def test_super_moderator_permissions_are_available_in_role_catalog(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            db.commit()
+
+        response = await self.client.get(
+            "/api/v1/admin/roles",
+            headers={"Authorization": "Bearer admin"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        roles = {role["role"]: role for role in response.json()}
+        self.assertIn("super_moderator", roles)
+        self.assertIn("super_admin", roles)
+        self.assertIn(
+            "issue_request:auto_approve",
+            roles["super_moderator"]["permissions"],
+        )
+        self.assertIn("admin:manage_roles", roles["super_admin"]["permissions"])
+
     async def test_scoped_moderator_possible_duplicate_stays_in_review_queue(self) -> None:
         session_factory = self.app.state.db_session_factory
         with session_factory() as db:
@@ -2374,7 +2682,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(
             response.json()["detail"],
-            "Admin role must keep role management permission.",
+            "Administrative roles must keep role management permission.",
         )
 
     async def test_role_permission_update_rejects_unknown_permission(self) -> None:
@@ -2785,7 +3093,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(create_response.status_code, 201)
         created = create_response.json()
         self.assertEqual(created["title"], "Scholarship payments delayed")
-        self.assertEqual(created["status"], "submitted")
+        self.assertEqual(created["status"], "approved")
         self.assertEqual(created["latitude"], 26.322)
         self.assertEqual(created["longitude"], 91.0063)
         self.assertEqual(mine_response.status_code, 200)
@@ -3033,11 +3341,17 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 email="citizen@example.com",
                 display_name="Crox Citizen",
             )
-            UserRepository(db).create_clerk_user(
+            moderator = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
             )
             issue_request = IssueRequest(
                 creator_user_id=normal_user.id,
@@ -3299,11 +3613,17 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 email="citizen@example.com",
                 display_name="Crox Citizen",
             )
-            UserRepository(db).create_clerk_user(
+            moderator = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
             )
             issue_request = IssueRequest(
                 creator_user_id=normal_user.id,
@@ -3394,7 +3714,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
             )
             admin = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_admin",
@@ -3445,7 +3765,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
             )
             admin = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_admin",
@@ -3532,7 +3852,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
             )
             admin = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_admin",
@@ -3586,11 +3906,17 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 email="citizen@example.com",
                 display_name="Crox Citizen",
             )
-            UserRepository(db).create_clerk_user(
+            moderator = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
             )
             db.add(
                 IssueRequest(
@@ -3627,7 +3953,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
             )
             admin = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_admin",
@@ -3680,7 +4006,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
             )
             admin = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_admin",
@@ -3731,7 +4057,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
             )
             admin = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_admin",
@@ -3779,7 +4105,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
             )
             issue_request = IssueRequest(
                 creator_user_id=normal_user.id,
@@ -3815,7 +4141,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
             )
             admin = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_admin",
@@ -3888,7 +4214,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
             )
             admin = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_admin",
@@ -3949,7 +4275,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
             )
             admin = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_admin",
@@ -4168,7 +4494,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
             )
             admin = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_admin",
@@ -4233,7 +4559,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
             )
             admin = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_admin",
@@ -4304,7 +4630,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
             )
             admin = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_admin",
@@ -4384,7 +4710,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
             )
             admin = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_admin",
@@ -4440,7 +4766,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
             )
             admin = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_admin",
@@ -4551,7 +4877,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
             )
             admin = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_admin",
@@ -4655,7 +4981,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
             )
             admin = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_admin",
@@ -4725,7 +5051,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
             )
             admin = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_admin",
@@ -4825,7 +5151,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
             )
             admin = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_admin",
@@ -4904,7 +5230,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
             )
             admin = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_admin",
@@ -5014,7 +5340,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(notifications_response.status_code, 200)
         body = notifications_response.json()
         self.assertEqual(body["unread_count"], 1)
-        self.assertEqual(body["items"][0]["notification_type"], "issue_request_submitted")
+        self.assertEqual(body["items"][0]["notification_type"], "issue_request_approved")
         self.assertEqual(body["items"][0]["href"], f"/requests/{response.json()['id']}")
 
     async def test_issue_request_review_creates_decision_notification(self) -> None:
@@ -5029,7 +5355,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
             )
             admin = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_admin",
@@ -5117,7 +5443,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(response.status_code, 403)
 
-    async def test_moderator_can_list_all_moderation_issues(self) -> None:
+    async def test_super_moderator_can_list_assigned_moderation_issues(self) -> None:
         session_factory = self.app.state.db_session_factory
         with session_factory() as db:
             normal_user = UserRepository(db).create_clerk_user(
@@ -5125,11 +5451,17 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 email="citizen@example.com",
                 display_name="Crox Citizen",
             )
-            UserRepository(db).create_clerk_user(
+            moderator = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
             )
             db.add_all(
                 [
@@ -5140,6 +5472,8 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                         description="Moderators should see this open issue.",
                         topic="roads",
                         scope="District",
+                        state="Assam",
+                        district="Guwahati",
                         location="Guwahati, Assam",
                         evidence_note="",
                         status=IssueStatus.OPEN,
@@ -5151,6 +5485,8 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                         description="Moderators should still see this archived issue.",
                         topic="water",
                         scope="Ward",
+                        state="Assam",
+                        district="Barpeta",
                         location="Barpeta, Assam",
                         evidence_note="",
                         status=IssueStatus.ARCHIVED,
@@ -5158,6 +5494,9 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 ]
             )
             db.commit()
+            moderator_id = moderator.id
+            admin_id = admin.id
+        self._assign_moderator_scope(moderator_id, admin_id, state="Assam")
 
         response = await self.client.get(
             "/api/v1/issues/moderation/all",
@@ -5171,6 +5510,62 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
             {item["slug"] for item in body["items"]},
             {"visible-public-issue", "archived-public-issue"},
         )
+
+    async def test_moderator_can_list_own_moderation_issue_only(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            moderator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            other_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_other",
+                email="other@example.com",
+                display_name="Other Citizen",
+            )
+            db.add_all(
+                [
+                    Issue(
+                        creator_user_id=moderator.id,
+                        slug="own-public-issue",
+                        title="Own public issue",
+                        description="Base moderators should see their own rooms.",
+                        topic="roads",
+                        scope="District",
+                        state="Assam",
+                        district="Guwahati",
+                        location="Guwahati, Assam",
+                        evidence_note="",
+                        status=IssueStatus.OPEN,
+                    ),
+                    Issue(
+                        creator_user_id=other_user.id,
+                        slug="other-public-issue",
+                        title="Other public issue",
+                        description="Base moderators should not see other rooms.",
+                        topic="roads",
+                        scope="District",
+                        state="Assam",
+                        district="Guwahati",
+                        location="Guwahati, Assam",
+                        evidence_note="",
+                        status=IssueStatus.OPEN,
+                    ),
+                ]
+            )
+            db.commit()
+
+        response = await self.client.get(
+            "/api/v1/issues/moderation/all",
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["total"], 1)
+        self.assertEqual(body["items"][0]["slug"], "own-public-issue")
 
     async def test_normal_user_needs_clip_upload_grant_for_video_update(self) -> None:
         session_factory = self.app.state.db_session_factory
@@ -5413,7 +5808,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
             )
             admin = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_admin",
@@ -5495,11 +5890,17 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 email="citizen@example.com",
                 display_name="Crox Citizen",
             )
-            UserRepository(db).create_clerk_user(
+            moderator = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
             )
             db.add(
                 Issue(
@@ -5622,11 +6023,17 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 email="citizen@example.com",
                 display_name="Crox Citizen",
             )
-            UserRepository(db).create_clerk_user(
+            moderator = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
             )
             db.add(
                 Issue(
@@ -5882,7 +6289,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
             )
             admin = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_admin",
@@ -6173,7 +6580,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
             )
             issue = Issue(
                 creator_user_id=creator.id,
@@ -6276,7 +6683,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
             )
             issue = Issue(
                 creator_user_id=creator.id,
@@ -6343,7 +6750,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
             )
             issue = Issue(
                 creator_user_id=creator.id,
@@ -6547,7 +6954,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
             )
             issue = Issue(
                 creator_user_id=creator.id,
@@ -6649,7 +7056,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
             )
             issue = Issue(
                 creator_user_id=creator.id,
@@ -6712,7 +7119,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
             )
             issue = Issue(
                 creator_user_id=creator.id,
@@ -6764,7 +7171,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
             )
             issue = Issue(
                 creator_user_id=creator.id,
@@ -6934,11 +7341,17 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 email="citizen@example.com",
                 display_name="Crox Citizen",
             )
-            UserRepository(db).create_clerk_user(
+            moderator = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
             )
             db.add(
                 Issue(
@@ -6948,12 +7361,17 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                     description="Moderators need to remove this from public view.",
                     topic="roads",
                     scope="District",
+                    state="Assam",
+                    district="Guwahati",
                     location="Guwahati, Assam",
                     evidence_note="",
                     status=IssueStatus.OPEN,
                 )
             )
             db.commit()
+            moderator_id = moderator.id
+            admin_id = admin.id
+        self._assign_moderator_scope(moderator_id, admin_id, state="Assam")
 
         response = await self.client.patch(
             "/api/v1/issues/moderation/hide-this-public-issue/status",
@@ -6985,11 +7403,17 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 email="citizen@example.com",
                 display_name="Crox Citizen",
             )
-            UserRepository(db).create_clerk_user(
+            moderator = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
             )
             db.add(
                 Issue(
@@ -7172,7 +7596,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
             )
             admin = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_admin",
@@ -7229,7 +7653,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
             )
             admin = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_admin",
@@ -7311,11 +7735,17 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 email="citizen@example.com",
                 display_name="Crox Citizen",
             )
-            UserRepository(db).create_clerk_user(
+            moderator = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
             )
             db.add(
                 Issue(
@@ -7441,11 +7871,17 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 email="citizen@example.com",
                 display_name="Crox Citizen",
             )
-            UserRepository(db).create_clerk_user(
+            moderator = UserRepository(db).create_clerk_user(
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
             )
             db.add(
                 Issue(
@@ -7462,6 +7898,9 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 )
             )
             db.commit()
+            moderator_id = moderator.id
+            admin_id = admin.id
+        self._assign_moderator_scope(moderator_id, admin_id, state="Assam")
 
         denied_response = await self.client.patch(
             "/api/v1/issues/moderation/policy-change-room/room-policy",
@@ -8011,7 +8450,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
             )
             created_at = datetime(2026, 8, 30, 8, 0, tzinfo=UTC)
             issue_request = IssueRequest(
@@ -8131,7 +8570,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
             )
             db.add(
                 Issue(
@@ -8617,7 +9056,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
             )
             issue_request = IssueRequest(
                 creator_user_id=normal_user.id,

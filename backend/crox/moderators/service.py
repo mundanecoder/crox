@@ -188,7 +188,8 @@ class ModeratorService:
                 detail="Accepted user not found.",
             )
 
-        user_repository.update_platform_role(accepted_user, PlatformRole.MODERATOR)
+        if _role_rank(accepted_user.platform_role) < _role_rank(PlatformRole.MODERATOR):
+            user_repository.update_platform_role(accepted_user, PlatformRole.MODERATOR)
         self._repository.create_assignment_from_invitation(
             invitation=invitation,
             user_id=accepted_user.id,
@@ -238,3 +239,13 @@ class ModeratorService:
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="This invitation is not for the signed-in user.",
             )
+
+
+def _role_rank(role: PlatformRole) -> int:
+    return {
+        PlatformRole.NORMAL_USER: 0,
+        PlatformRole.MODERATOR: 1,
+        PlatformRole.SUPER_MODERATOR: 2,
+        PlatformRole.ADMIN: 3,
+        PlatformRole.SUPER_ADMIN: 4,
+    }[role]

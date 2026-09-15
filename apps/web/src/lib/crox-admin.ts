@@ -4,6 +4,7 @@ import {
 } from "@/lib/crox-api";
 import type {
   CroxAccountStatus,
+  CroxModeratorAssignment,
   CroxPlatformRole,
 } from "@/lib/crox-permissions";
 
@@ -24,6 +25,7 @@ export type AdminUser = {
   onboarding_completed_at: string | null;
   active_capabilities: string[];
   active_capability_grants: AdminUserCapabilityGrant[];
+  moderator_assignments?: CroxModeratorAssignment[];
   created_at: string;
   updated_at: string;
 };

@@ -3,6 +3,7 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from crox.capabilities.models import CapabilityScopeType
+from crox.moderators.schemas import ModeratorAssignmentResponse
 from crox.users.models import AccountStatus, PlatformRole
 
 
@@ -37,6 +38,7 @@ class AdminUserResponse(BaseModel):
     onboarding_completed_at: datetime | None
     active_capabilities: list[str] = Field(default_factory=list)
     active_capability_grants: list[AdminUserCapabilityGrantResponse] = Field(default_factory=list)
+    moderator_assignments: list[ModeratorAssignmentResponse] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 
