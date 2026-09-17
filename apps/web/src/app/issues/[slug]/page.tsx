@@ -31,7 +31,9 @@ export default async function IssueRoomPage({
         <header className="sticky top-0 z-20 border-b border-border/35 bg-background/88 px-4 py-4 backdrop-blur-xl dark:border-white/8 sm:px-6">
           <div className="flex items-start justify-between gap-4">
             <div className="min-w-0">
-              <p className="text-xs font-bold uppercase tracking-[0.18em] text-brand">{issue.topic} issue room</p>
+              <p className="text-xs font-bold uppercase tracking-[0.18em] text-brand">
+                {issue.topic} · {issue.roomTypeLabel ?? "Room"}
+              </p>
               <h1 className="mt-1 max-w-3xl font-serif text-2xl font-semibold leading-tight sm:text-3xl">{issue.title}</h1>
             </div>
             <ContentReportButton compact targetId={issue.slug} targetType="issue" />

@@ -30,6 +30,7 @@ import {
   type CroxPlatformRole,
 } from "@/lib/crox-permissions";
 import { listPublicIssues, type Issue } from "@/lib/crox-issues";
+import { indianStateOptions } from "@/lib/india-states";
 import { issueTopicOptions } from "@/lib/issue-taxonomy";
 import { cn } from "@/lib/utils";
 
@@ -107,25 +108,36 @@ type ModeratorInviteDraft = {
   adminNote: string;
 };
 
+type ModeratorRoleAssignmentDraft = {
+  user: AdminUser;
+  platformRole: Extract<CroxPlatformRole, "moderator" | "super_moderator">;
+  state: string;
+  district: string;
+  topics: string[];
+  allowedActions: ModeratorAction[];
+  expiresAt: string;
+  reason: string;
+};
+
 const permissionLabels: Record<string, string> = {
   "admin:manage_roles": "Manage roles",
   "admin:view_audit": "View audit trail",
   "issue:view": "View issues",
-  "issue_request:auto_approve": "Auto-approve issue request",
-  "issue_request:create": "Create issue request",
+  "issue_request:auto_approve": "Auto-approve room request",
+  "issue_request:create": "Create room request",
   "issue_request:assign_reviewer": "Assign reviewer",
-  "issue_request:review_issue_request": "Review issue request",
+  "issue_request:review_issue_request": "Review room request",
   "issue_request:view_own": "View own requests",
   "issue_request:view_queue": "View request queue",
-  "moderation:review_issue_request": "Moderate issue request",
+  "moderation:review_issue_request": "Moderate room request",
   "moderation:view_queue": "View moderation queue",
 };
 
 const editablePermissionIds = new Set(Object.keys(permissionLabels));
 
 const moderatorActionLabels: Record<ModeratorAction, string> = {
-  create_issue_requests: "Create issue requests",
-  review_issue_requests: "Review issue requests",
+  create_issue_requests: "Create room requests",
+  review_issue_requests: "Review room requests",
 };
 
 export default function AdminPage() {
@@ -168,10 +180,13 @@ export default function AdminPage() {
   const [restrictionDraft, setRestrictionDraft] =
     useState<RestrictionDraft | null>(null);
   const [clipGrantDraft, setClipGrantDraft] = useState<ClipGrantDraft | null>(null);
+  const [moderatorRoleDraft, setModeratorRoleDraft] =
+    useState<ModeratorRoleAssignmentDraft | null>(null);
   const [restrictionHistory, setRestrictionHistory] =
     useState<RestrictionHistoryState | null>(null);
   const [isSavingRestriction, setIsSavingRestriction] = useState(false);
   const [isSavingClipGrant, setIsSavingClipGrant] = useState(false);
+  const [isSavingModeratorRole, setIsSavingModeratorRole] = useState(false);
   const [permissionDrafts, setPermissionDrafts] = useState<
     Record<CroxPlatformRole, string[]>
   >({
@@ -285,6 +300,10 @@ export default function AdminPage() {
 
   async function changeRole(adminUser: AdminUser, nextRole: CroxPlatformRole) {
     if (adminUser.platform_role === nextRole) return;
+    if (nextRole === "moderator" || nextRole === "super_moderator") {
+      openModeratorRoleDialog(adminUser, nextRole);
+      return;
+    }
 
     setActionUserId(adminUser.id);
     setErrorMessage(null);
@@ -304,6 +323,78 @@ export default function AdminPage() {
         error instanceof Error ? error.message : "Role could not be updated.",
       );
     } finally {
+      setActionUserId(null);
+    }
+  }
+
+  function openModeratorRoleDialog(
+    adminUser: AdminUser,
+    platformRole: Extract<CroxPlatformRole, "moderator" | "super_moderator">,
+  ) {
+    const currentAssignment = adminUser.moderator_assignments?.[0];
+    setModeratorRoleDraft({
+      user: adminUser,
+      platformRole,
+      state: currentAssignment?.state || "Assam",
+      district: currentAssignment?.district || "",
+      topics: currentAssignment?.topics ?? [],
+      allowedActions: (currentAssignment?.allowed_actions as ModeratorAction[]) ?? [
+        "create_issue_requests",
+      ],
+      expiresAt: "",
+      reason: "",
+    });
+  }
+
+  async function saveModeratorRoleAssignment() {
+    if (!moderatorRoleDraft) return;
+    const state = moderatorRoleDraft.state.trim();
+    const reason = moderatorRoleDraft.reason.trim();
+    if (!state || reason.length < 5) {
+      setErrorMessage("Choose a state and add a reason for moderator access.");
+      return;
+    }
+    if (moderatorRoleDraft.allowedActions.length === 0) {
+      setErrorMessage("Choose at least one moderator action.");
+      return;
+    }
+
+    setIsSavingModeratorRole(true);
+    setActionUserId(moderatorRoleDraft.user.id);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      const updatedUser = await updateAdminUserRole(
+        moderatorRoleDraft.user.id,
+        {
+          platform_role: moderatorRoleDraft.platformRole,
+          state,
+          district: moderatorRoleDraft.district.trim() || null,
+          topics: moderatorRoleDraft.topics,
+          allowed_actions: moderatorRoleDraft.allowedActions,
+          expires_at: moderatorRoleDraft.expiresAt
+            ? new Date(moderatorRoleDraft.expiresAt).toISOString()
+            : null,
+          reason,
+        },
+        getToken,
+      );
+      setUserPage((current) => ({
+        ...current,
+        items: current.items.map((item) =>
+          item.id === updatedUser.id ? updatedUser : item,
+        ),
+      }));
+      setModeratorRoleDraft(null);
+      setStatusMessage(
+        `Assigned ${roleLabels[moderatorRoleDraft.platformRole]} access for ${displayUserName(updatedUser)}.`,
+      );
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error ? error.message : "Moderator access could not be assigned.",
+      );
+    } finally {
+      setIsSavingModeratorRole(false);
       setActionUserId(null);
     }
   }
@@ -369,7 +460,7 @@ export default function AdminPage() {
     const state = moderatorInviteDraft.state.trim();
     const reason = moderatorInviteDraft.invitationReason.trim();
     if (!email || !state || reason.length < 5) {
-      setErrorMessage("Add invite email, assigned state, and invitation reason.");
+      setErrorMessage("Add the user's account email, assigned state, and invite reason.");
       return;
     }
     if (moderatorInviteDraft.allowedActions.length === 0) {
@@ -403,7 +494,7 @@ export default function AdminPage() {
         invitationReason: "",
         adminNote: "",
       });
-      setStatusMessage("Moderator invite created. Copy the invite link and send it manually.");
+      setStatusMessage("Moderator invite sent in app.");
     } catch (error) {
       setErrorMessage(
         error instanceof Error ? error.message : "Moderator invite could not be created.",
@@ -723,7 +814,7 @@ export default function AdminPage() {
                 <div>
                   <h2 className="text-sm font-bold">Role access</h2>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    Toggle `issue_request:create` for normal users to open or pause public issue requests.
+                    Toggle `issue_request:create` for normal users to open or pause public room requests.
                   </p>
                 </div>
                 <Button
@@ -997,6 +1088,29 @@ export default function AdminPage() {
                                 variant="secondary"
                                 disabled={isSelf || actionUserId === adminUser.id}
                                 onClick={() =>
+                                  openModeratorRoleDialog(
+                                    adminUser,
+                                    adminUser.platform_role === "super_moderator"
+                                      ? "super_moderator"
+                                      : "moderator",
+                                  )
+                                }
+                                className={cn(
+                                  "h-8 cursor-pointer px-2 text-xs disabled:cursor-not-allowed",
+                                  adminUser.platform_role === "moderator" ||
+                                    adminUser.platform_role === "super_moderator"
+                                    ? ""
+                                    : "hidden",
+                                )}
+                              >
+                                Edit scope
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="secondary"
+                                disabled={isSelf || actionUserId === adminUser.id}
+                                onClick={() =>
                                   hasClipUploadAccess(adminUser)
                                     ? void updateClipUploadAccess(adminUser, false)
                                     : openClipGrantDialog(adminUser)
@@ -1168,6 +1282,18 @@ export default function AdminPage() {
               />
             ) : null}
 
+            {moderatorRoleDraft ? (
+              <ModeratorRoleDialog
+                draft={moderatorRoleDraft}
+                isSaving={isSavingModeratorRole}
+                onChange={setModeratorRoleDraft}
+                onClose={() => {
+                  if (!isSavingModeratorRole) setModeratorRoleDraft(null);
+                }}
+                onSubmit={() => void saveModeratorRoleAssignment()}
+              />
+            ) : null}
+
             {restrictionHistory ? (
               <RestrictionHistoryDialog
                 history={restrictionHistory}
@@ -1191,6 +1317,273 @@ function RoleCountCard({ role, value }: { role: CroxPlatformRole; value: number 
       <p className="mt-2 text-xs leading-5 text-muted-foreground">
         {roleDescriptions[role]}
       </p>
+    </div>
+  );
+}
+
+function ModeratorRoleDialog({
+  draft,
+  isSaving,
+  onChange,
+  onClose,
+  onSubmit,
+}: {
+  draft: ModeratorRoleAssignmentDraft;
+  isSaving: boolean;
+  onChange: (draft: ModeratorRoleAssignmentDraft) => void;
+  onClose: () => void;
+  onSubmit: () => void;
+}) {
+  const isInvalid =
+    !draft.state.trim() ||
+    draft.reason.trim().length < 5 ||
+    draft.allowedActions.length === 0;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-background/78 p-4 backdrop-blur-xl"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Assign moderator access"
+    >
+      <div className="w-full max-w-2xl overflow-hidden rounded-xl bg-background ring-1 ring-border/30 dark:ring-white/10">
+        <div className="flex items-start justify-between gap-4 border-b border-border/25 px-5 py-4 dark:border-white/8">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-[0.18em] text-brand">
+              Direct role assignment
+            </p>
+            <h2 className="mt-1 text-lg font-bold">
+              Assign {roleLabels[draft.platformRole]} access
+            </h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {displayUserName(draft.user)} · {draft.user.email ?? "No email"}
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={isSaving}
+            onClick={onClose}
+            className="inline-flex size-9 cursor-pointer items-center justify-center rounded-lg text-muted-foreground ring-1 ring-border/25 transition hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+            aria-label="Close moderator access dialog"
+          >
+            <Icon icon="material-symbols:close-rounded" className="size-5" />
+          </button>
+        </div>
+
+        <div className="space-y-4 px-5 py-4">
+          <div className="rounded-lg bg-brand/8 p-3 text-sm leading-6 text-muted-foreground ring-1 ring-brand/15">
+            This updates the user role immediately and creates an active moderator
+            scope. The user will receive an in-app notification.
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block space-y-2">
+              <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                Role
+              </span>
+              <select
+                value={draft.platformRole}
+                disabled={isSaving}
+                onChange={(event) =>
+                  onChange({
+                    ...draft,
+                    platformRole: event.target.value as Extract<
+                      CroxPlatformRole,
+                      "moderator" | "super_moderator"
+                    >,
+                  })
+                }
+                className="h-10 w-full cursor-pointer rounded-lg bg-background px-3 text-sm font-bold outline-none ring-1 ring-border/30 transition focus:ring-brand disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <option value="moderator">Moderator</option>
+                <option value="super_moderator">Super moderator</option>
+              </select>
+            </label>
+
+            <label className="block space-y-2">
+              <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                State
+              </span>
+              <select
+                value={draft.state}
+                disabled={isSaving}
+                onChange={(event) => onChange({ ...draft, state: event.target.value })}
+                className="h-10 w-full cursor-pointer rounded-lg bg-background px-3 text-sm font-bold outline-none ring-1 ring-border/30 transition focus:ring-brand disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {draft.state &&
+                !indianStateOptions.includes(
+                  draft.state as (typeof indianStateOptions)[number],
+                ) ? (
+                  <option value={draft.state}>{draft.state}</option>
+                ) : null}
+                {indianStateOptions.map((state) => (
+                  <option key={state} value={state}>
+                    {state}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          <label className="block space-y-2">
+            <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              District
+            </span>
+            <input
+              value={draft.district}
+              disabled={isSaving}
+              onChange={(event) => onChange({ ...draft, district: event.target.value })}
+              placeholder="Optional, leave empty for all districts"
+              className="h-10 w-full rounded-lg bg-background px-3 text-sm outline-none ring-1 ring-border/30 transition focus:ring-brand disabled:opacity-60"
+            />
+          </label>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                Allowed actions
+              </span>
+              <span className="text-xs font-semibold text-muted-foreground">
+                Required
+              </span>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {(Object.keys(moderatorActionLabels) as ModeratorAction[]).map(
+                (action) => {
+                  const isSelected = draft.allowedActions.includes(action);
+                  return (
+                    <button
+                      key={action}
+                      type="button"
+                      disabled={isSaving}
+                      onClick={() =>
+                        onChange({
+                          ...draft,
+                          allowedActions: toggleModeratorListValue(
+                            draft.allowedActions,
+                            action,
+                          ),
+                        })
+                      }
+                      className={cn(
+                        "flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-xs font-bold ring-1 transition disabled:cursor-not-allowed disabled:opacity-60",
+                        isSelected
+                          ? "bg-brand/12 text-brand ring-brand/30"
+                          : "bg-background text-muted-foreground ring-border/25 hover:text-foreground",
+                      )}
+                    >
+                      <span>{moderatorActionLabels[action]}</span>
+                      <Icon
+                        icon={
+                          isSelected
+                            ? "material-symbols:check-circle-rounded"
+                            : "material-symbols:add-circle-outline-rounded"
+                        }
+                        className="size-4"
+                        aria-hidden="true"
+                      />
+                    </button>
+                  );
+                },
+              )}
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <div>
+              <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                Topic scope
+              </span>
+              <p className="mt-1 text-xs leading-5 text-muted-foreground">
+                Leave all unselected for all topics in this area.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {issueTopicOptions
+                .filter((topic) => topic.value !== "other")
+                .map((topic) => {
+                  const isSelected = draft.topics.includes(topic.value);
+                  return (
+                    <button
+                      key={topic.value}
+                      type="button"
+                      disabled={isSaving}
+                      onClick={() =>
+                        onChange({
+                          ...draft,
+                          topics: toggleModeratorListValue(
+                            draft.topics,
+                            topic.value,
+                          ),
+                        })
+                      }
+                      className={cn(
+                        "rounded-lg px-2.5 py-1.5 text-[11px] font-bold ring-1 transition disabled:cursor-not-allowed disabled:opacity-60",
+                        isSelected
+                          ? "bg-brand text-primary-foreground ring-brand"
+                          : "bg-background text-muted-foreground ring-border/25 hover:text-foreground",
+                      )}
+                    >
+                      {topic.label}
+                    </button>
+                  );
+                })}
+            </div>
+          </div>
+
+          <label className="block space-y-2">
+            <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              Expires
+            </span>
+            <input
+              type="datetime-local"
+              value={draft.expiresAt}
+              disabled={isSaving}
+              onChange={(event) =>
+                onChange({ ...draft, expiresAt: event.target.value })
+              }
+              className="h-10 w-full rounded-lg bg-background px-3 text-sm outline-none ring-1 ring-border/30 transition focus:ring-brand disabled:opacity-60"
+            />
+            <span className="block text-xs text-muted-foreground">
+              Leave empty for no expiry.
+            </span>
+          </label>
+
+          <label className="block space-y-2">
+            <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              Reason
+            </span>
+            <textarea
+              value={draft.reason}
+              disabled={isSaving}
+              onChange={(event) => onChange({ ...draft, reason: event.target.value })}
+              rows={3}
+              placeholder="Why this user should receive moderator access."
+              className="w-full resize-none rounded-lg bg-background px-3 py-2 text-sm leading-6 outline-none ring-1 ring-border/30 transition focus:ring-brand disabled:opacity-60"
+            />
+          </label>
+        </div>
+
+        <div className="flex flex-wrap justify-end gap-2 border-t border-border/25 px-5 py-4 dark:border-white/8">
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={isSaving}
+            onClick={onClose}
+            className="cursor-pointer disabled:cursor-not-allowed"
+          >
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            disabled={isSaving || isInvalid}
+            onClick={onSubmit}
+            className="cursor-pointer bg-brand text-primary-foreground hover:bg-brand/90 disabled:cursor-not-allowed"
+          >
+            {isSaving ? "Assigning..." : "Assign access"}
+          </Button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -1420,7 +1813,7 @@ function ModeratorInvitationsSection({
       <div className="border-b border-border/25 px-4 py-3 dark:border-white/8">
         <h2 className="text-sm font-bold">Moderator invites</h2>
         <p className="mt-1 text-xs text-muted-foreground">
-          Invite trusted people, collect their acceptance form, then approve a state-scoped moderator assignment.
+          Send an in-app invite to an existing Croxz user, collect their acceptance form, then approve a scoped moderator assignment.
         </p>
       </div>
 
@@ -1428,7 +1821,7 @@ function ModeratorInvitationsSection({
         <div className="space-y-3 rounded-lg bg-background/45 p-3 ring-1 ring-border/20 dark:ring-white/8">
           <label className="block space-y-1.5">
             <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
-              Invite email
+              User email
             </span>
             <input
               value={draft.email}
@@ -1442,12 +1835,23 @@ function ModeratorInvitationsSection({
               <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
                 State
               </span>
-              <input
+              <select
                 value={draft.state}
                 onChange={(event) => onDraftChange({ state: event.target.value })}
-                placeholder="Assam"
-                className="h-10 w-full rounded-lg bg-background px-3 text-xs font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
-              />
+                className="h-10 w-full cursor-pointer rounded-lg bg-background px-3 text-xs font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+              >
+                {draft.state &&
+                !indianStateOptions.includes(
+                  draft.state as (typeof indianStateOptions)[number],
+                ) ? (
+                  <option value={draft.state}>{draft.state}</option>
+                ) : null}
+                {indianStateOptions.map((state) => (
+                  <option key={state} value={state}>
+                    {state}
+                  </option>
+                ))}
+              </select>
             </label>
             <label className="block space-y-1.5">
               <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
@@ -1570,7 +1974,7 @@ function ModeratorInvitationsSection({
             className="w-full bg-brand text-primary-foreground hover:bg-brand/90"
           >
             <Icon icon="material-symbols:send-rounded" className="size-4" aria-hidden="true" />
-            {isCreating ? "Creating..." : "Create invite"}
+            {isCreating ? "Sending..." : "Send in-app invite"}
           </Button>
         </div>
 
@@ -1581,7 +1985,6 @@ function ModeratorInvitationsSection({
             </div>
           ) : null}
           {invitations.map((invitation) => {
-            const inviteUrl = moderatorInviteUrl(invitation.token);
             const canApprove = invitation.status === "accepted_pending_review";
             const canCancel = invitation.status === "pending";
             return (
@@ -1617,15 +2020,6 @@ function ModeratorInvitationsSection({
                     ) : null}
                   </div>
                   <div className="flex flex-wrap justify-end gap-2">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => void navigator.clipboard.writeText(inviteUrl)}
-                    >
-                      <Icon icon="material-symbols:content-copy-rounded" className="size-4" aria-hidden="true" />
-                      Copy link
-                    </Button>
                     {canApprove ? (
                       <>
                         <Button
@@ -1668,12 +2062,6 @@ function ModeratorInvitationsSection({
       </div>
     </section>
   );
-}
-
-function moderatorInviteUrl(token: string) {
-  const path = `/moderator-invite/${token}`;
-  if (typeof window === "undefined") return path;
-  return `${window.location.origin}${path}`;
 }
 
 function toggleModeratorListValue<T extends string>(values: T[], value: T): T[] {

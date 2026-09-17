@@ -23,6 +23,7 @@ import {
   IssueLocationPicker,
   type IssueCoordinates,
 } from "@/components/app/issue-location-picker";
+import { OptionInfoModalButton } from "@/components/app/option-info-list";
 import { IssueRequestPreviewDialog } from "@/components/app/issue-request-preview-dialog";
 import { Button } from "@/components/ui/button";
 import { useCurrentCroxUser } from "@/hooks/current-crox-user-provider";
@@ -33,6 +34,7 @@ import {
   type IssueRequest,
   type IssueRequestAttachmentUploadProgress,
 } from "@/lib/crox-issue-requests";
+import { indianStateOptions } from "@/lib/india-states";
 import {
   issueScopeOptions,
   issueTopicOptions,
@@ -42,9 +44,15 @@ import {
   affectedGroupOptions,
   desiredOutcomeOptions,
   defaultIssuePolicies,
+  defaultRoomIntentForType,
   issueOwnershipOptions,
   issueTypeLabel,
   issueTypeOptions,
+  roomIntentLabel,
+  roomIntentOptions,
+  roomTypeLabel,
+  roomTypeNeedsIssueFrame,
+  roomTypeOptions,
   type IssueClipPolicy,
   type IssueCommentPolicy,
   type IssueCreatorIdentityPolicy,
@@ -54,6 +62,8 @@ import {
   type DesiredOutcome,
   type IssueType,
   type IssueUrgencyLevel,
+  type RoomIntent,
+  type RoomType,
   toggleCaseListValue,
   urgencyLabel,
   urgencyOptions,
@@ -76,6 +86,8 @@ export default function RequestIssuePage() {
   const [selectedScope, setSelectedScope] = useState("District");
   const [ownershipMode, setOwnershipMode] =
     useState<IssueOwnershipMode>("public_issue");
+  const [roomType, setRoomType] = useState<RoomType>("issue");
+  const [roomIntent, setRoomIntent] = useState<RoomIntent>("action_needed");
   const [issueType, setIssueType] = useState<IssueType | "">("");
   const [roomPolicies, setRoomPolicies] = useState<{
     comments_policy: IssueCommentPolicy;
@@ -119,10 +131,33 @@ export default function RequestIssuePage() {
   const selectedScopeOption = issueScopeOptions.find(
     (option) => option.label === selectedScope,
   );
+  const selectedRoomTypeOption = roomTypeOptions.find(
+    (option) => option.value === roomType,
+  );
+  const selectedRoomIntentOption = roomIntentOptions.find(
+    (option) => option.value === roomIntent,
+  );
+  const needsActionDetails =
+    roomIntent === "action_needed" || roomTypeNeedsIssueFrame(roomType);
   const imageEvidenceCount = attachments.filter((attachment) =>
     attachment.file.type.startsWith("image/"),
   ).length;
   const canCreateIssueRequest = can(croxUser, "issue_request:create");
+
+  function handleRoomTypeChange(nextRoomType: RoomType) {
+    setRoomType(nextRoomType);
+    setRoomIntent(defaultRoomIntentForType(nextRoomType));
+    if (nextRoomType === "personal_case") {
+      setOwnershipMode("personal_issue");
+      setRoomPolicies(defaultIssuePolicies("personal_issue"));
+      setShowCreatorName(false);
+      return;
+    }
+    if (ownershipMode === "personal_issue") {
+      setOwnershipMode("public_issue");
+      setRoomPolicies(defaultIssuePolicies("public_issue"));
+    }
+  }
 
   useEffect(() => {
     const searchParams = new URLSearchParams(window.location.search);
@@ -163,7 +198,7 @@ export default function RequestIssuePage() {
       setErrorMessage(
         error instanceof Error
           ? error.message
-          : "Could not load your issue requests.",
+          : "Could not load your room requests.",
       );
     }
   }
@@ -178,7 +213,7 @@ export default function RequestIssuePage() {
         setIssueRequests(mine);
       } catch {
         if (isCancelled) return;
-        setErrorMessage("Could not load your issue requests.");
+        setErrorMessage("Could not load your room requests.");
       }
     }
 
@@ -196,17 +231,17 @@ export default function RequestIssuePage() {
 
     if (!canCreateIssueRequest) {
       setErrorMessage(
-        "Public issue requests are paused for launch. Please contribute to active issue rooms for now.",
+        "Public room requests are paused for launch. Please contribute to active rooms for now.",
       );
       return;
     }
 
     if (title.trim().length < 12) {
-      setErrorMessage("Add a clearer issue title with at least 12 characters.");
+      setErrorMessage("Add a clearer room title with at least 12 characters.");
       return;
     }
 
-    if (!issueType) {
+    if (roomTypeNeedsIssueFrame(roomType) && !issueType) {
       setErrorMessage("Select the issue type.");
       return;
     }
@@ -217,7 +252,7 @@ export default function RequestIssuePage() {
     }
 
     if (description.trim().length < 80) {
-      setErrorMessage("Add a detailed problem statement with at least 80 characters.");
+      setErrorMessage("Add detailed room context with at least 80 characters.");
       return;
     }
 
@@ -227,42 +262,42 @@ export default function RequestIssuePage() {
     }
 
     if (whyNow.trim().length < 30) {
-      setErrorMessage("Explain why this issue should be opened now.");
+      setErrorMessage("Explain why this room should be opened now.");
       return;
     }
 
     if (publicInterestReason.trim().length < 30) {
-      setErrorMessage("Explain why this is a public-interest issue.");
+      setErrorMessage("Explain why this room matters publicly.");
       return;
     }
 
-    if (affectedGroups.length === 0) {
+    if (needsActionDetails && affectedGroups.length === 0) {
       setErrorMessage("Select who is affected.");
       return;
     }
 
-    if (affectedScope.trim().length < 10) {
+    if (needsActionDetails && affectedScope.trim().length < 10) {
       setErrorMessage("Add the affected count, area, or public scope.");
       return;
     }
 
-    if (responsibleParties.trim().length < 2) {
+    if (needsActionDetails && responsibleParties.trim().length < 2) {
       setErrorMessage("Add who should respond, or write unknown.");
       return;
     }
 
-    if (desiredOutcomes.length === 0) {
+    if (needsActionDetails && desiredOutcomes.length === 0) {
       setErrorMessage("Select at least one desired outcome.");
       return;
     }
 
-    if (firstPublicAction.trim().length < 20) {
+    if (needsActionDetails && firstPublicAction.trim().length < 20) {
       setErrorMessage("Add the first public action Croxz should support.");
       return;
     }
 
     if (state.trim().length < 2) {
-      setErrorMessage("Add the state for this issue.");
+      setErrorMessage("Add the state for this room.");
       return;
     }
 
@@ -272,7 +307,7 @@ export default function RequestIssuePage() {
     }
 
     if (!coordinates) {
-      setErrorMessage("Choose the issue location on the map.");
+      setErrorMessage("Choose the room location on the map.");
       return;
     }
 
@@ -282,7 +317,7 @@ export default function RequestIssuePage() {
         : selectedTopic;
 
     if (selectedTopic === "other" && topicValue.length < 2) {
-      setErrorMessage("Name the category for this issue.");
+      setErrorMessage("Name the category for this room.");
       return;
     }
 
@@ -304,7 +339,9 @@ export default function RequestIssuePage() {
           title: title.trim(),
           description: description.trim(),
           topic: topicValue,
-          issue_type: issueType,
+          room_type: roomType,
+          room_intent: roomIntent,
+          issue_type: issueType || null,
           short_summary: shortSummary.trim(),
           urgency_level: urgencyLevel,
           why_now: whyNow.trim(),
@@ -403,10 +440,12 @@ export default function RequestIssuePage() {
       setAttachments([]);
       setCustomTopic("");
       setOwnershipMode("public_issue");
+      setRoomType("issue");
+      setRoomIntent("action_needed");
       setRoomPolicies(defaultIssuePolicies("public_issue"));
       setStatusMessage(
         createdRequest.status === "approved"
-          ? "Issue room published."
+          ? "Room published."
           : attachmentsToUpload.length > 0
             ? "Submitted with evidence files for moderator review."
             : "Submitted for moderator review.",
@@ -416,7 +455,7 @@ export default function RequestIssuePage() {
       setErrorMessage(
         error instanceof Error
           ? error.message
-          : "Could not submit this issue request.",
+          : "Could not submit this room request.",
       );
     } finally {
       setIsSubmitting(false);
@@ -427,8 +466,12 @@ export default function RequestIssuePage() {
   return (
     <>
       <header className="sticky top-0 z-20 border-b border-border/35 bg-background/88 px-4 py-4 backdrop-blur-xl dark:border-white/8">
-        <p className="text-xs font-bold uppercase tracking-[0.18em] text-brand">Request issue</p>
-        <h1 className="mt-1 font-serif text-2xl font-semibold">Start with facts, not noise.</h1>
+        <p className="text-xs font-bold uppercase tracking-[0.18em] text-brand">
+          Request room
+        </p>
+        <h1 className="mt-1 font-serif text-2xl font-semibold">
+          Start with facts, not noise.
+        </h1>
       </header>
 
       {!isCroxUserLoading && !canCreateIssueRequest ? (
@@ -439,14 +482,14 @@ export default function RequestIssuePage() {
                 <Icon icon="material-symbols:lock-clock-rounded" className="size-5" aria-hidden="true" />
               </span>
               <div>
-                <h2 className="text-sm font-bold">Issue requests are paused for launch.</h2>
+                <h2 className="text-sm font-bold">Room requests are paused for launch.</h2>
                 <p className="mt-2 text-sm leading-6 text-muted-foreground">
-                  Croxz is currently using moderator-created issue rooms so the first
+                  Croxz is currently using moderator-created rooms so the first
                   public rooms stay focused and verified. You can still support,
                   comment, add evidence, and upload clips inside active rooms.
                 </p>
                 <Button size="sm" className="mt-4 bg-brand text-primary-foreground hover:bg-brand/90" asChild>
-                  <Link href="/rooms">Browse issue rooms</Link>
+                  <Link href="/rooms">Browse rooms</Link>
                 </Button>
               </div>
             </div>
@@ -456,6 +499,67 @@ export default function RequestIssuePage() {
 
       {canCreateIssueRequest ? (
       <form className="space-y-5 px-4 py-5" onSubmit={submitRequest}>
+        <section className="rounded-xl bg-muted/20 p-4 ring-1 ring-border/20 dark:ring-white/8">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-[11px] font-black uppercase tracking-[0.16em] text-brand">
+                Room type
+              </p>
+              <h2 className="mt-1 text-sm font-bold">
+                Choose what kind of public room this should become.
+              </h2>
+            </div>
+            <OptionInfoModalButton
+              activeValue={roomType}
+              label="Explain room types"
+              options={roomTypeOptions}
+            />
+          </div>
+          <div className="mt-4 grid gap-3 md:grid-cols-2">
+            <label className="block space-y-1.5">
+              <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                Room type
+              </span>
+              <select
+                value={roomType}
+                onChange={(event) =>
+                  handleRoomTypeChange(event.target.value as RoomType)
+                }
+                className="h-11 w-full rounded-lg bg-background px-3 text-sm font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+              >
+                {roomTypeOptions.map((type) => (
+                  <option key={type.value} value={type.value}>
+                    {type.label}
+                  </option>
+                ))}
+              </select>
+              <span className="block text-[11px] leading-4 text-muted-foreground">
+                {selectedRoomTypeOption?.hint}
+              </span>
+            </label>
+
+            <label className="block space-y-1.5">
+              <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                Room intent
+              </span>
+              <select
+                value={roomIntent}
+                onChange={(event) => setRoomIntent(event.target.value as RoomIntent)}
+                className="h-11 w-full rounded-lg bg-background px-3 text-sm font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+              >
+                {roomIntentOptions.map((intent) => (
+                  <option key={intent.value} value={intent.value}>
+                    {intent.label}
+                  </option>
+                ))}
+              </select>
+              <span className="block text-[11px] leading-4 text-muted-foreground">
+                {selectedRoomIntentOption?.hint}
+              </span>
+            </label>
+          </div>
+        </section>
+
         <section className="rounded-xl bg-muted/20 p-4 ring-1 ring-border/20 dark:ring-white/8">
           <div>
             <p className="text-[11px] font-black uppercase tracking-[0.16em] text-brand">
@@ -512,7 +616,7 @@ export default function RequestIssuePage() {
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <p className="text-[11px] font-black uppercase tracking-[0.16em] text-brand">
-                Issue brief
+                Room brief
               </p>
               <h2 className="mt-1 text-sm font-bold">
                 What is happening, where, why it matters, and why now?
@@ -525,7 +629,7 @@ export default function RequestIssuePage() {
           <div className="mt-4 space-y-4">
             <label className="block space-y-2">
               <span className="flex items-center justify-between gap-3 text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
-                Issue title
+                Room title
                 <span className="text-[10px] normal-case tracking-normal text-muted-foreground">
                   Min 12 characters
                 </span>
@@ -562,14 +666,18 @@ export default function RequestIssuePage() {
 
               <label className="block space-y-1.5">
                 <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
-                  Issue type
+                  {roomTypeNeedsIssueFrame(roomType) ? "Issue type" : "Public-interest frame"}
                 </span>
                 <select
                   value={issueType}
                   onChange={(event) => setIssueType(event.target.value as IssueType)}
                   className="h-10 w-full rounded-lg bg-background px-3 text-xs font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
                 >
-                  <option value="">Select issue type</option>
+                  <option value="">
+                    {roomTypeNeedsIssueFrame(roomType)
+                      ? "Select issue type"
+                      : "Optional frame"}
+                  </option>
                   {issueTypeOptions.map((type) => (
                     <option key={type.value} value={type.value}>
                       {type.label}
@@ -615,7 +723,7 @@ export default function RequestIssuePage() {
 
             <label className="block space-y-2">
               <span className="flex items-center justify-between gap-3 text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
-                Detailed problem statement
+                Detailed room context
                 <span className="text-[10px] normal-case tracking-normal text-muted-foreground">
                   Min 80 characters
                 </span>
@@ -624,7 +732,7 @@ export default function RequestIssuePage() {
                 value={description}
                 onChange={(event) => setDescription(event.target.value)}
                 rows={5}
-                placeholder="Explain the problem clearly enough for moderators, journalists, lawyers, or local volunteers to understand the public issue."
+                placeholder="Explain the room clearly enough for moderators, journalists, lawyers, or local volunteers to understand the public context."
                 className="w-full resize-none rounded-lg bg-background px-4 py-3 text-sm leading-6 outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
               />
             </label>
@@ -931,12 +1039,24 @@ export default function RequestIssuePage() {
                   <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
                     State
                   </span>
-                  <input
+                  <select
                     value={state}
                     onChange={(event) => setState(event.target.value)}
-                    placeholder="Assam"
-                    className="h-10 w-full rounded-lg bg-background px-3 text-xs font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
-                  />
+                    className="h-10 w-full cursor-pointer rounded-lg bg-background px-3 text-xs font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+                  >
+                    <option value="">Select state</option>
+                    {state &&
+                    !indianStateOptions.includes(
+                      state as (typeof indianStateOptions)[number],
+                    ) ? (
+                      <option value={state}>{state}</option>
+                    ) : null}
+                    {indianStateOptions.map((stateOption) => (
+                      <option key={stateOption} value={stateOption}>
+                        {stateOption}
+                      </option>
+                    ))}
+                  </select>
                 </label>
                 <label className="block space-y-1.5">
                   <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
@@ -1002,7 +1122,7 @@ export default function RequestIssuePage() {
               )}
             >
               {imageEvidenceCount} issue photo{imageEvidenceCount === 1 ? "" : "s"} added.
-              Evidence can be attached now or added after the issue room exists.
+          Evidence can be attached now or added after the room exists.
             </p>
           </Panel>
         </section>
@@ -1108,7 +1228,7 @@ export default function RequestIssuePage() {
           <div className="flex items-start gap-3">
             <Icon icon="material-symbols:verified-user-rounded" className="mt-0.5 size-5 shrink-0 text-brand" aria-hidden="true" />
             <p className="text-sm leading-6 text-muted-foreground">
-              Requests are not public immediately. Moderators check duplicate rooms, evidence quality, scope, public value, and fake-issue challenges before approval.
+              Room requests are not public immediately. Moderators check duplicate rooms, evidence quality, scope, public value, and fake-issue challenges before approval.
             </p>
           </div>
         </section>
@@ -1189,6 +1309,8 @@ export default function RequestIssuePage() {
           description,
           issueTypeLabel: issueTypeLabel(issueType),
           location,
+          roomIntentLabel: roomIntentLabel(roomIntent),
+          roomTypeLabel: roomTypeLabel(roomType),
           scope: selectedScope,
           showCreatorName,
           shortSummary,

@@ -24,6 +24,8 @@ from crox.issue_requests.models import (
     IssueOwnershipMode,
     IssueRequestType,
     IssueUrgencyLevel,
+    RoomIntent,
+    RoomType,
 )
 
 
@@ -198,6 +200,12 @@ class Issue(Base):
     title: Mapped[str] = mapped_column(String(160))
     description: Mapped[str] = mapped_column(Text)
     topic: Mapped[str] = mapped_column(String(80), index=True)
+    room_type: Mapped[RoomType] = mapped_column(
+        String(40), default=RoomType.ISSUE.value, index=True
+    )
+    room_intent: Mapped[RoomIntent] = mapped_column(
+        String(40), default=RoomIntent.ACTION_NEEDED.value, index=True
+    )
     issue_type: Mapped[IssueRequestType | None] = mapped_column(
         String(80), nullable=True, index=True
     )

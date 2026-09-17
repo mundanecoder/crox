@@ -8,6 +8,8 @@ import type {
   IssueCreatorIdentityPolicy,
   IssueEvidencePolicy,
   IssueOwnershipMode,
+  RoomIntent,
+  RoomType,
   IssueType,
   IssueUrgencyLevel,
 } from "@/lib/issue-brief";
@@ -29,6 +31,8 @@ export type IssueRequest = {
   title: string;
   description: string;
   topic: string;
+  room_type: RoomType;
+  room_intent: RoomIntent;
   issue_type: IssueType | null;
   short_summary: string | null;
   urgency_level: IssueUrgencyLevel | null;
@@ -71,6 +75,8 @@ export type IssueRequest = {
   pending_title: string | null;
   pending_description: string | null;
   pending_topic: string | null;
+  pending_room_type: RoomType | null;
+  pending_room_intent: RoomIntent | null;
   pending_issue_type: IssueType | null;
   pending_short_summary: string | null;
   pending_urgency_level: IssueUrgencyLevel | null;
@@ -183,6 +189,8 @@ export type IssueRequestCreatePayload = {
   title: string;
   description: string;
   topic: string;
+  room_type?: RoomType;
+  room_intent?: RoomIntent;
   issue_type?: IssueType | null;
   short_summary?: string | null;
   urgency_level?: IssueUrgencyLevel | null;
@@ -226,7 +234,7 @@ export async function createIssueRequest(
 
   if (!response.ok) {
     throw new Error(
-      await croxApiErrorMessage(response, "Issue request could not be submitted."),
+      await croxApiErrorMessage(response, "Room request could not be submitted."),
     );
   }
 
@@ -240,7 +248,7 @@ export async function listMyIssueRequests(getToken: GetToken) {
 
   if (!response.ok) {
     throw new Error(
-      await croxApiErrorMessage(response, "Issue requests could not be loaded."),
+      await croxApiErrorMessage(response, "Room requests could not be loaded."),
     );
   }
 
@@ -254,7 +262,7 @@ export async function getIssueRequest(issueRequestId: string, getToken: GetToken
 
   if (!response.ok) {
     throw new Error(
-      await croxApiErrorMessage(response, "Issue request could not be loaded."),
+      await croxApiErrorMessage(response, "Room request could not be loaded."),
     );
   }
 
@@ -274,7 +282,7 @@ export async function updateIssueRequest(
 
   if (!response.ok) {
     throw new Error(
-      await croxApiErrorMessage(response, "Issue request could not be updated."),
+      await croxApiErrorMessage(response, "Room request could not be updated."),
     );
   }
 
@@ -292,7 +300,7 @@ export async function deleteIssueRequest(
 
   if (!response.ok) {
     throw new Error(
-      await croxApiErrorMessage(response, "Issue request could not be deleted."),
+      await croxApiErrorMessage(response, "Room request could not be deleted."),
     );
   }
 }

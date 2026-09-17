@@ -1397,6 +1397,8 @@ class IssueRepository:
             title=issue_request.title,
             description=issue_request.description,
             topic=issue_request.topic,
+            room_type=issue_request.room_type,
+            room_intent=issue_request.room_intent,
             issue_type=issue_request.issue_type,
             short_summary=issue_request.short_summary,
             urgency_level=issue_request.urgency_level,
@@ -1443,6 +1445,8 @@ class IssueRepository:
         issue.title = issue_request.title
         issue.description = issue_request.description
         issue.topic = issue_request.topic
+        issue.room_type = issue_request.room_type
+        issue.room_intent = issue_request.room_intent
         issue.issue_type = issue_request.issue_type
         issue.short_summary = issue_request.short_summary
         issue.urgency_level = issue_request.urgency_level

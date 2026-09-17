@@ -12,6 +12,8 @@ from crox.issue_requests.models import (
     IssueOwnershipMode,
     IssueRequestType,
     IssueUrgencyLevel,
+    RoomIntent,
+    RoomType,
 )
 from crox.issue_requests.schemas import normalize_help_types
 from crox.issues.models import (
@@ -523,6 +525,8 @@ class IssueResponse(BaseModel):
     title: str
     description: str
     topic: str
+    room_type: RoomType
+    room_intent: RoomIntent
     issue_type: IssueRequestType | None
     short_summary: str | None
     urgency_level: IssueUrgencyLevel | None

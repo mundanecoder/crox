@@ -9,7 +9,16 @@ export type CroxNotification = {
     | "issue_request_approved"
     | "issue_request_rejected"
     | "profile_followed"
-    | "profile_contact_requested";
+    | "profile_contact_requested"
+    | "user_suspended"
+    | "user_banned"
+    | "user_restored"
+    | "reported_content_hidden"
+    | "moderation_review_needed"
+    | "moderator_access_assigned"
+    | "moderator_invitation_received"
+    | "moderator_invitation_accepted"
+    | "moderator_invitation_reviewed";
   title: string;
   body: string;
   href: string | null;

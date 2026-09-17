@@ -25,6 +25,7 @@ class ModeratorRepository:
         self,
         *,
         email: str,
+        invited_user_id: str | None,
         invited_by_admin_id: str,
         state: str,
         district: str | None,
@@ -37,6 +38,7 @@ class ModeratorRepository:
         invitation = ModeratorInvitation(
             token=token_urlsafe(32),
             email=email,
+            invited_user_id=invited_user_id,
             invited_by_admin_id=invited_by_admin_id,
             state=state,
             district=district,
@@ -88,6 +90,41 @@ class ModeratorRepository:
         self._db.flush()
         self._db.refresh(assignment)
         return assignment
+
+    def create_direct_assignment(
+        self,
+        *,
+        user_id: str,
+        assigned_by_admin_id: str,
+        state: str,
+        district: str | None,
+        topics: list[str],
+        allowed_actions: list[str],
+        expires_at: datetime | None,
+    ) -> ModeratorAssignment:
+        assignment = ModeratorAssignment(
+            user_id=user_id,
+            assigned_by_admin_id=assigned_by_admin_id,
+            source_invitation_id=None,
+            state=state,
+            district=district,
+            topics=topics,
+            allowed_actions=allowed_actions,
+            starts_at=datetime.now(UTC),
+            expires_at=expires_at,
+        )
+        self._db.add(assignment)
+        self._db.flush()
+        self._db.refresh(assignment)
+        return assignment
+
+    def remove_active_assignments_for_user(self, user_id: str) -> list[ModeratorAssignment]:
+        assignments = self.list_active_assignments_for_user(user_id)
+        for assignment in assignments:
+            assignment.status = ModeratorAssignmentStatus.REMOVED
+            self._db.add(assignment)
+        self._db.flush()
+        return assignments
 
     def list_active_assignments_for_user(self, user_id: str) -> list[ModeratorAssignment]:
         now = datetime.now(UTC)

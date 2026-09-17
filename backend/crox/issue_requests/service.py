@@ -24,6 +24,7 @@ from crox.issue_requests.models import (
     IssueRequest,
     IssueRequestAttachmentStatus,
     IssueRequestStatus,
+    RoomType,
 )
 from crox.issue_requests.repository import IssueRequestRepository
 from crox.issue_requests.schemas import (
@@ -57,6 +58,8 @@ class IssueRequestService:
                 description=" ".join(
                     [
                         payload.short_summary or "",
+                        payload.room_type,
+                        payload.room_intent,
                         payload.description,
                         payload.why_now or "",
                         payload.public_interest_reason or "",
@@ -91,6 +94,8 @@ class IssueRequestService:
             title=payload.title,
             description=payload.description,
             topic=payload.topic,
+            room_type=payload.room_type,
+            room_intent=payload.room_intent,
             issue_type=payload.issue_type,
             short_summary=payload.short_summary,
             urgency_level=payload.urgency_level,
@@ -210,6 +215,8 @@ class IssueRequestService:
                 description=" ".join(
                     [
                         payload.short_summary or "",
+                        payload.room_type,
+                        payload.room_intent,
                         payload.description,
                         payload.why_now or "",
                         payload.public_interest_reason or "",
@@ -753,7 +760,9 @@ class IssueRequestService:
         issue_request.title = payload.title
         issue_request.description = payload.description
         issue_request.topic = payload.topic
-        issue_request.issue_type = payload.issue_type or issue_request.issue_type
+        issue_request.room_type = payload.room_type
+        issue_request.room_intent = payload.room_intent
+        issue_request.issue_type = payload.issue_type
         issue_request.short_summary = payload.short_summary or issue_request.short_summary
         issue_request.urgency_level = (
             payload.urgency_level or issue_request.urgency_level
@@ -807,7 +816,9 @@ class IssueRequestService:
         issue_request.pending_title = payload.title
         issue_request.pending_description = payload.description
         issue_request.pending_topic = payload.topic
-        issue_request.pending_issue_type = payload.issue_type or issue_request.issue_type
+        issue_request.pending_room_type = payload.room_type
+        issue_request.pending_room_intent = payload.room_intent
+        issue_request.pending_issue_type = payload.issue_type
         issue_request.pending_short_summary = (
             payload.short_summary or issue_request.short_summary
         )
@@ -860,6 +871,8 @@ class IssueRequestService:
         issue_request.pending_title = issue_request.title
         issue_request.pending_description = issue_request.description
         issue_request.pending_topic = issue_request.topic
+        issue_request.pending_room_type = issue_request.room_type
+        issue_request.pending_room_intent = issue_request.room_intent
         issue_request.pending_issue_type = issue_request.issue_type
         issue_request.pending_short_summary = issue_request.short_summary
         issue_request.pending_urgency_level = issue_request.urgency_level
@@ -913,9 +926,23 @@ class IssueRequestService:
         issue_request.title = issue_request.pending_title
         issue_request.description = issue_request.pending_description or ""
         issue_request.topic = issue_request.pending_topic or issue_request.topic
-        issue_request.issue_type = (
-            issue_request.pending_issue_type or issue_request.issue_type
+        issue_request.room_type = (
+            issue_request.pending_room_type or issue_request.room_type
         )
+        issue_request.room_intent = (
+            issue_request.pending_room_intent or issue_request.room_intent
+        )
+        if issue_request.pending_room_type in {
+            RoomType.ISSUE,
+            RoomType.PERSONAL_CASE,
+            RoomType.ISSUE.value,
+            RoomType.PERSONAL_CASE.value,
+        }:
+            issue_request.issue_type = (
+                issue_request.pending_issue_type or issue_request.issue_type
+            )
+        else:
+            issue_request.issue_type = None
         issue_request.short_summary = (
             issue_request.pending_short_summary or issue_request.short_summary
         )
@@ -988,6 +1015,8 @@ class IssueRequestService:
         issue_request.pending_title = None
         issue_request.pending_description = None
         issue_request.pending_topic = None
+        issue_request.pending_room_type = None
+        issue_request.pending_room_intent = None
         issue_request.pending_issue_type = None
         issue_request.pending_short_summary = None
         issue_request.pending_urgency_level = None
@@ -1027,6 +1056,8 @@ class IssueRequestService:
             (issue_request.title, issue_request.pending_title),
             (issue_request.description, issue_request.pending_description),
             (issue_request.topic, issue_request.pending_topic),
+            (issue_request.room_type, issue_request.pending_room_type),
+            (issue_request.room_intent, issue_request.pending_room_intent),
             (issue_request.issue_type, issue_request.pending_issue_type),
             (issue_request.short_summary, issue_request.pending_short_summary),
             (issue_request.urgency_level, issue_request.pending_urgency_level),
@@ -1135,7 +1166,7 @@ class IssueRequestService:
         if not allowed:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="You can only create issue requests inside your moderator assignment.",
+                detail="You can only create room requests inside your moderator assignment.",
             )
 
     def _should_auto_approve_on_create(
@@ -1221,7 +1252,7 @@ class IssueRequestService:
         if not issue_request.state or not issue_request.state.strip():
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="This issue request is missing state scope for moderator review.",
+                detail="This room request is missing state scope for moderator review.",
             )
         allowed = ModeratorRepository(self._repository.db).can_user_perform_in_state(
             user_id=user_id,
@@ -1233,7 +1264,7 @@ class IssueRequestService:
         if not allowed:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="You can only review issue requests inside your moderator assignment.",
+                detail="You can only review room requests inside your moderator assignment.",
             )
 
     def _require_minimum_image_evidence(self, issue_request_id: str) -> None:

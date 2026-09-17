@@ -74,7 +74,7 @@ class NewsRouteTest(unittest.IsolatedAsyncioTestCase):
                 clerk_user_id="user_mod",
                 email="mod@example.com",
                 display_name="Crox Moderator",
-                platform_role=PlatformRole.MODERATOR,
+                platform_role=PlatformRole.SUPER_MODERATOR,
             )
             db.commit()
         self.client = AsyncClient(

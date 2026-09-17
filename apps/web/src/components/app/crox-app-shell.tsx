@@ -176,7 +176,7 @@ export function CroxAppShell({
               type="button"
               size="sm"
               disabled
-              title={restrictionNotice?.body ?? "Issue requests are paused for launch."}
+              title={restrictionNotice?.body ?? "Room requests are paused for launch."}
               className="mt-5 w-full rounded-lg"
             >
               <Icon
@@ -184,13 +184,13 @@ export function CroxAppShell({
                 className="size-4 shrink-0"
                 aria-hidden="true"
               />
-              Request issue
+              Request room
             </Button>
           ) : (
             <Button size="sm" className="mt-5 w-full rounded-lg bg-brand text-primary-foreground hover:bg-brand/90" asChild>
               <Link href="/request-issue">
                 <Icon icon="material-symbols:add-rounded" className="size-4 shrink-0" aria-hidden="true" />
-                Request issue
+                Request room
               </Link>
             </Button>
           )}
@@ -354,7 +354,7 @@ export function CroxAppShell({
                 key={item.href}
                 type="button"
                 disabled
-                title={restrictionNotice?.body ?? "Issue requests are paused for launch."}
+                title={restrictionNotice?.body ?? "Room requests are paused for launch."}
                 className="flex flex-col items-center gap-1 rounded-xl px-2 py-2 text-[10px] font-semibold text-muted-foreground opacity-65"
               >
                 <Icon
