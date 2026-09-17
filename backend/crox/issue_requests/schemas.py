@@ -14,6 +14,8 @@ from crox.issue_requests.models import (
     IssueRequestType,
     IssueUrgencyLevel,
     IssueRequestStatus,
+    RoomIntent,
+    RoomType,
 )
 from crox.users.models import PlatformRole
 
@@ -46,6 +48,8 @@ class IssueRequestCreate(BaseModel):
     title: str = Field(min_length=8, max_length=160)
     description: str = Field(min_length=20, max_length=3000)
     topic: str = Field(min_length=2, max_length=80)
+    room_type: RoomType = RoomType.ISSUE
+    room_intent: RoomIntent = RoomIntent.ACTION_NEEDED
     issue_type: IssueRequestType | None = None
     short_summary: str | None = Field(default=None, max_length=220)
     urgency_level: IssueUrgencyLevel | None = None
@@ -163,6 +167,8 @@ class IssueRequestResponse(BaseModel):
     title: str
     description: str
     topic: str
+    room_type: RoomType
+    room_intent: RoomIntent
     issue_type: IssueRequestType | None
     short_summary: str | None
     urgency_level: IssueUrgencyLevel | None
@@ -205,6 +211,8 @@ class IssueRequestResponse(BaseModel):
     pending_title: str | None
     pending_description: str | None
     pending_topic: str | None
+    pending_room_type: RoomType | None
+    pending_room_intent: RoomIntent | None
     pending_issue_type: IssueRequestType | None
     pending_short_summary: str | None
     pending_urgency_level: IssueUrgencyLevel | None

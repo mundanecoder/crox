@@ -10,6 +10,25 @@ export type IssueType =
   | "public_health_risk"
   | "other";
 
+export type RoomType =
+  | "issue"
+  | "policy"
+  | "bill"
+  | "public_topic"
+  | "personal_case"
+  | "institution_watch"
+  | "explainer"
+  | "event";
+
+export type RoomIntent =
+  | "action_needed"
+  | "discussion_only"
+  | "fact_checking"
+  | "public_awareness"
+  | "policy_understanding"
+  | "personal_support"
+  | "monitoring";
+
 export type IssueUrgencyLevel = "low" | "medium" | "high" | "emergency";
 export type IssueOwnershipMode = "public_issue" | "personal_issue";
 export type IssueCommentPolicy =
@@ -57,6 +76,95 @@ export type DesiredOutcome =
   | "audit"
   | "hearing"
   | "media_coverage";
+
+export const roomTypeOptions: Array<{
+  value: RoomType;
+  label: string;
+  hint: string;
+}> = [
+  {
+    value: "issue",
+    label: "Public issue",
+    hint: "A civic problem where people may expect action, evidence, and accountability.",
+  },
+  {
+    value: "policy",
+    label: "Policy discussion",
+    hint: "A government policy, rule, scheme, or public decision that needs context.",
+  },
+  {
+    value: "bill",
+    label: "Bill or law",
+    hint: "A proposed or active law that people need to understand and discuss.",
+  },
+  {
+    value: "public_topic",
+    label: "Public topic",
+    hint: "A civic topic where people need facts, sources, and focused discussion.",
+  },
+  {
+    value: "personal_case",
+    label: "Personal case",
+    hint: "A personal matter that needs public attention while keeping stronger owner control.",
+  },
+  {
+    value: "institution_watch",
+    label: "Institution watch",
+    hint: "Track decisions, promises, documents, and public claims from an institution.",
+  },
+  {
+    value: "explainer",
+    label: "Explainer",
+    hint: "A factual room that helps people understand a complex public subject.",
+  },
+  {
+    value: "event",
+    label: "Event room",
+    hint: "A room for a public meeting, hearing, protest, deadline, or civic event.",
+  },
+];
+
+export const roomIntentOptions: Array<{
+  value: RoomIntent;
+  label: string;
+  hint: string;
+}> = [
+  {
+    value: "action_needed",
+    label: "Action needed",
+    hint: "The room should help move toward a public response, fix, review, or decision.",
+  },
+  {
+    value: "discussion_only",
+    label: "Discussion only",
+    hint: "The room is mainly for structured public conversation and understanding.",
+  },
+  {
+    value: "fact_checking",
+    label: "Fact checking",
+    hint: "The room should compare claims with sources, records, or visible evidence.",
+  },
+  {
+    value: "public_awareness",
+    label: "Public awareness",
+    hint: "The room should make a public-interest topic easier to discover and follow.",
+  },
+  {
+    value: "policy_understanding",
+    label: "Policy understanding",
+    hint: "The room should explain what a rule, scheme, policy, or bill means.",
+  },
+  {
+    value: "personal_support",
+    label: "Personal support",
+    hint: "The room should support a creator-owned case with restricted public contribution.",
+  },
+  {
+    value: "monitoring",
+    label: "Monitoring",
+    hint: "The room should track an institution, promise, deadline, or public process over time.",
+  },
+];
 
 export const issueTypeOptions: Array<{
   value: IssueType;
@@ -290,6 +398,28 @@ export const desiredOutcomeOptions: Array<{
 
 export function issueTypeLabel(value: IssueType | "" | null | undefined) {
   return issueTypeOptions.find((option) => option.value === value)?.label ?? null;
+}
+
+export function roomTypeLabel(value: RoomType | "" | null | undefined) {
+  return roomTypeOptions.find((option) => option.value === value)?.label ?? "Room";
+}
+
+export function roomIntentLabel(value: RoomIntent | "" | null | undefined) {
+  return roomIntentOptions.find((option) => option.value === value)?.label ?? null;
+}
+
+export function defaultRoomIntentForType(roomType: RoomType): RoomIntent {
+  if (roomType === "policy" || roomType === "bill" || roomType === "explainer") {
+    return "policy_understanding";
+  }
+  if (roomType === "personal_case") return "personal_support";
+  if (roomType === "institution_watch") return "monitoring";
+  if (roomType === "public_topic") return "discussion_only";
+  return "action_needed";
+}
+
+export function roomTypeNeedsIssueFrame(roomType: RoomType | "" | null | undefined) {
+  return roomType === "issue" || roomType === "personal_case";
 }
 
 export function urgencyLabel(value: IssueUrgencyLevel | "" | null | undefined) {

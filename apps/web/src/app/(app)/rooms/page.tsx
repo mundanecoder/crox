@@ -28,7 +28,7 @@ export default function RoomsPage() {
       setIssues(await listIssues(getToken));
     } catch (error) {
       setErrorMessage(
-        error instanceof Error ? error.message : "Could not load issue rooms.",
+        error instanceof Error ? error.message : "Could not load rooms.",
       );
     } finally {
       setIsLoading(false);
@@ -67,13 +67,13 @@ export default function RoomsPage() {
               Rooms
             </p>
             <h1 className="mt-1 font-serif text-2xl font-semibold">
-              Approved issue rooms.
+              Approved rooms.
             </h1>
           </div>
           <Button size="sm" className="bg-brand text-primary-foreground hover:bg-brand/90" asChild>
             <Link href="/request-issue">
               <Icon icon="material-symbols:add-rounded" className="size-4" aria-hidden="true" />
-              Request issue
+              Request room
             </Link>
           </Button>
         </div>
@@ -138,7 +138,7 @@ export default function RoomsPage() {
             </span>
             <h2 className="mt-3 text-sm font-semibold">No approved rooms found.</h2>
             <p className="mt-1 text-sm leading-6 text-muted-foreground">
-              Approved issue requests will appear here as public rooms.
+              Approved room requests will appear here as public rooms.
             </p>
           </div>
         ) : null}

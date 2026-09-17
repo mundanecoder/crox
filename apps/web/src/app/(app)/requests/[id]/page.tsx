@@ -36,12 +36,18 @@ import {
   affectedGroupLabel,
   affectedGroupOptions,
   defaultIssuePolicies,
+  defaultRoomIntentForType,
   desiredOutcomeLabel,
   desiredOutcomeOptions,
   issueOwnershipLabel,
   issueOwnershipOptions,
   issueTypeLabel,
   issueTypeOptions,
+  roomIntentLabel,
+  roomIntentOptions,
+  roomTypeLabel,
+  roomTypeNeedsIssueFrame,
+  roomTypeOptions,
   roomPolicyLabel,
   type AffectedGroup,
   type DesiredOutcome,
@@ -52,6 +58,8 @@ import {
   type IssueOwnershipMode,
   type IssueType,
   type IssueUrgencyLevel,
+  type RoomIntent,
+  type RoomType,
   toggleCaseListValue,
   urgencyLabel,
   urgencyOptions,
@@ -344,6 +352,14 @@ function IssueRequestDetail({
               <span className="rounded-full bg-muted px-2.5 py-1 text-[11px] font-bold text-muted-foreground">
                 {request.scope}
               </span>
+              <span className="rounded-full bg-brand/10 px-2.5 py-1 text-[11px] font-bold text-brand">
+                {roomTypeLabel(request.pending_room_type ?? request.room_type)}
+              </span>
+              {roomIntentLabel(request.pending_room_intent ?? request.room_intent) ? (
+                <span className="rounded-full bg-muted px-2.5 py-1 text-[11px] font-bold text-muted-foreground">
+                  {roomIntentLabel(request.pending_room_intent ?? request.room_intent)}
+                </span>
+              ) : null}
               {request.issue_type ? (
                 <span className="rounded-full bg-muted px-2.5 py-1 text-[11px] font-bold text-muted-foreground">
                   {issueTypeLabel(request.issue_type)}
@@ -730,6 +746,12 @@ function PendingUpdateSummary({ request }: { request: IssueRequest }) {
   const rows = [
     ["Title", request.title, request.pending_title],
     ["Topic", request.topic, request.pending_topic],
+    ["Room type", roomTypeLabel(request.room_type), roomTypeLabel(request.pending_room_type)],
+    [
+      "Room intent",
+      roomIntentLabel(request.room_intent),
+      roomIntentLabel(request.pending_room_intent),
+    ],
     ["Issue type", issueTypeLabel(request.issue_type), issueTypeLabel(request.pending_issue_type)],
     [
       "Ownership",
@@ -868,6 +890,12 @@ function IssueRequestEditForm({
   const [description, setDescription] = useState(
     request.pending_description ?? request.description,
   );
+  const [roomType, setRoomType] = useState<RoomType>(
+    request.pending_room_type ?? request.room_type ?? "issue",
+  );
+  const [roomIntent, setRoomIntent] = useState<RoomIntent>(
+    request.pending_room_intent ?? request.room_intent ?? "action_needed",
+  );
   const [issueType, setIssueType] = useState<IssueType | "">(
     request.pending_issue_type ?? request.issue_type ?? "",
   );
@@ -974,17 +1002,40 @@ function IssueRequestEditForm({
     request.pending_requested_help_types ?? request.requested_help_types,
   );
   const [formError, setFormError] = useState<string | null>(null);
+  const selectedRoomTypeOption = roomTypeOptions.find(
+    (option) => option.value === roomType,
+  );
+  const selectedRoomIntentOption = roomIntentOptions.find(
+    (option) => option.value === roomIntent,
+  );
+  const needsActionDetails =
+    roomIntent === "action_needed" || roomTypeNeedsIssueFrame(roomType);
+
+  function handleRoomTypeChange(nextRoomType: RoomType) {
+    setRoomType(nextRoomType);
+    setRoomIntent(defaultRoomIntentForType(nextRoomType));
+    if (nextRoomType === "personal_case") {
+      setOwnershipMode("personal_issue");
+      setRoomPolicies(defaultIssuePolicies("personal_issue"));
+      setShowCreatorName(false);
+      return;
+    }
+    if (ownershipMode === "personal_issue") {
+      setOwnershipMode("public_issue");
+      setRoomPolicies(defaultIssuePolicies("public_issue"));
+    }
+  }
 
   function submitEdit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setFormError(null);
 
     if (title.trim().length < 12) {
-      setFormError("Add a clearer issue title with at least 12 characters.");
+      setFormError("Add a clearer room title with at least 12 characters.");
       return;
     }
 
-    if (!issueType) {
+    if (roomTypeNeedsIssueFrame(roomType) && !issueType) {
       setFormError("Select the issue type.");
       return;
     }
@@ -995,7 +1046,7 @@ function IssueRequestEditForm({
     }
 
     if (description.trim().length < 80) {
-      setFormError("Add a detailed problem statement with at least 80 characters.");
+      setFormError("Add detailed room context with at least 80 characters.");
       return;
     }
 
@@ -1005,42 +1056,42 @@ function IssueRequestEditForm({
     }
 
     if (whyNow.trim().length < 30) {
-      setFormError("Explain why this issue should be opened now.");
+      setFormError("Explain why this room should be opened now.");
       return;
     }
 
     if (publicInterestReason.trim().length < 30) {
-      setFormError("Explain why this is a public-interest issue.");
+      setFormError("Explain why this room matters publicly.");
       return;
     }
 
-    if (affectedGroups.length === 0) {
+    if (needsActionDetails && affectedGroups.length === 0) {
       setFormError("Select who is affected.");
       return;
     }
 
-    if (affectedScope.trim().length < 10) {
+    if (needsActionDetails && affectedScope.trim().length < 10) {
       setFormError("Add the affected count, area, or public scope.");
       return;
     }
 
-    if (responsibleParties.trim().length < 2) {
+    if (needsActionDetails && responsibleParties.trim().length < 2) {
       setFormError("Add who should respond, or write unknown.");
       return;
     }
 
-    if (desiredOutcomes.length === 0) {
+    if (needsActionDetails && desiredOutcomes.length === 0) {
       setFormError("Select at least one desired outcome.");
       return;
     }
 
-    if (firstPublicAction.trim().length < 20) {
+    if (needsActionDetails && firstPublicAction.trim().length < 20) {
       setFormError("Add the first public action Croxz should support.");
       return;
     }
 
     if (state.trim().length < 2) {
-      setFormError("Add the state for this issue.");
+      setFormError("Add the state for this room.");
       return;
     }
 
@@ -1050,7 +1101,7 @@ function IssueRequestEditForm({
     }
 
     if (!coordinates) {
-      setFormError("Choose the issue location on the map.");
+      setFormError("Choose the room location on the map.");
       return;
     }
 
@@ -1059,7 +1110,7 @@ function IssueRequestEditForm({
         ? normalizeCustomIssueTopic(customTopic)
         : selectedTopic;
     if (selectedTopic === "other" && topic.length < 2) {
-      setFormError("Name the category for this issue.");
+      setFormError("Name the category for this room.");
       return;
     }
 
@@ -1067,7 +1118,9 @@ function IssueRequestEditForm({
       title: title.trim(),
       description: description.trim(),
       topic,
-      issue_type: issueType,
+      room_type: roomType,
+      room_intent: roomIntent,
+      issue_type: issueType || null,
       short_summary: shortSummary.trim(),
       urgency_level: urgencyLevel,
       why_now: whyNow.trim(),
@@ -1129,7 +1182,56 @@ function IssueRequestEditForm({
       <div className="mt-4 grid gap-4">
         <section className="rounded-xl bg-background/70 p-3 ring-1 ring-border/20 dark:ring-white/8">
           <h4 className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
-            Issue ownership
+            Room type
+          </h4>
+          <div className="mt-3 grid gap-3 lg:grid-cols-2">
+            <label className="grid gap-1.5">
+              <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                Room type
+              </span>
+              <select
+                value={roomType}
+                onChange={(event) =>
+                  handleRoomTypeChange(event.target.value as RoomType)
+                }
+                className="h-11 w-full rounded-lg bg-background px-3 text-sm font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+              >
+                {roomTypeOptions.map((type) => (
+                  <option key={type.value} value={type.value}>
+                    {type.label}
+                  </option>
+                ))}
+              </select>
+              <span className="text-xs leading-5 text-muted-foreground">
+                {selectedRoomTypeOption?.hint}
+              </span>
+            </label>
+
+            <label className="grid gap-1.5">
+              <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                Room intent
+              </span>
+              <select
+                value={roomIntent}
+                onChange={(event) => setRoomIntent(event.target.value as RoomIntent)}
+                className="h-11 w-full rounded-lg bg-background px-3 text-sm font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+              >
+                {roomIntentOptions.map((intent) => (
+                  <option key={intent.value} value={intent.value}>
+                    {intent.label}
+                  </option>
+                ))}
+              </select>
+              <span className="text-xs leading-5 text-muted-foreground">
+                {selectedRoomIntentOption?.hint}
+              </span>
+            </label>
+          </div>
+        </section>
+
+        <section className="rounded-xl bg-background/70 p-3 ring-1 ring-border/20 dark:ring-white/8">
+          <h4 className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+            Room ownership
           </h4>
           <div className="mt-3 grid gap-2 lg:grid-cols-2">
             {issueOwnershipOptions.map((option) => {
@@ -1177,7 +1279,7 @@ function IssueRequestEditForm({
 
         <label className="grid gap-1.5">
           <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
-            Issue title
+            Room title
           </span>
           <input
             value={title}
@@ -1189,14 +1291,18 @@ function IssueRequestEditForm({
         <div className="grid items-start gap-4 lg:grid-cols-2">
           <div className="grid gap-2 self-start">
             <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
-              Issue type
+              {roomTypeNeedsIssueFrame(roomType) ? "Issue type" : "Public-interest frame"}
             </span>
             <select
               value={issueType}
               onChange={(event) => setIssueType(event.target.value as IssueType)}
               className="h-11 w-full rounded-lg bg-background px-3 text-sm font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
             >
-              <option value="">Select issue type</option>
+              <option value="">
+                {roomTypeNeedsIssueFrame(roomType)
+                  ? "Select issue type"
+                  : "Optional frame"}
+              </option>
               {issueTypeOptions.map((type) => (
                 <option key={type.value} value={type.value}>
                   {type.label} - {type.hint}
@@ -1243,7 +1349,7 @@ function IssueRequestEditForm({
 
         <label className="grid gap-1.5">
           <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
-            Detailed problem statement
+            Detailed room context
           </span>
           <textarea
             value={description}

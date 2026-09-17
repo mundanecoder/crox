@@ -56,6 +56,8 @@ import {
   issueOwnershipLabel,
   issueOwnershipOptions,
   issueTypeLabel,
+  roomIntentLabel,
+  roomTypeLabel,
   roomPolicyLabel,
   type IssueClipPolicy,
   type IssueCommentPolicy,
@@ -2788,6 +2790,14 @@ function IssueReviewPanel({
             <span className="rounded-full bg-muted px-2 py-1 text-[11px] font-bold text-muted-foreground">
               {request.pending_scope ?? request.scope}
             </span>
+            <span className="rounded-full bg-brand/10 px-2 py-1 text-[11px] font-bold text-brand">
+              {roomTypeLabel(request.pending_room_type ?? request.room_type)}
+            </span>
+            {roomIntentLabel(request.pending_room_intent ?? request.room_intent) ? (
+              <span className="rounded-full bg-muted px-2 py-1 text-[11px] font-bold text-muted-foreground">
+                {roomIntentLabel(request.pending_room_intent ?? request.room_intent)}
+              </span>
+            ) : null}
             {request.pending_issue_type ?? request.issue_type ? (
               <span className="rounded-full bg-muted px-2 py-1 text-[11px] font-bold text-muted-foreground">
                 {issueTypeLabel(request.pending_issue_type ?? request.issue_type)}
@@ -3214,6 +3224,12 @@ function PendingUpdateSummary({ request }: { request: IssueRequest }) {
   const rows = [
     ["Title", request.title, request.pending_title],
     ["Topic", request.topic, request.pending_topic],
+    ["Room type", roomTypeLabel(request.room_type), roomTypeLabel(request.pending_room_type)],
+    [
+      "Room intent",
+      roomIntentLabel(request.room_intent),
+      roomIntentLabel(request.pending_room_intent),
+    ],
     ["Issue type", issueTypeLabel(request.issue_type), issueTypeLabel(request.pending_issue_type)],
     ["Short summary", request.short_summary, request.pending_short_summary],
     ["Urgency", urgencyLabel(request.urgency_level), urgencyLabel(request.pending_urgency_level)],

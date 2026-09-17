@@ -24,8 +24,6 @@ import { Button } from "@/components/ui/button";
 import { issueToRoom, listPublicIssues } from "@/lib/crox-issues";
 import { listVideoUpdates } from "@/lib/crox-video-updates";
 
-const tabs = ["For you", "Assam", "India-wide", "Evidence", "Live"];
-
 export default async function FeedPage() {
   const approvedRooms = await listPublicIssues()
     .then((issues) => issues.map(issueToRoom))
@@ -60,27 +58,13 @@ export default async function FeedPage() {
         <div className="flex items-center justify-between gap-3">
           <div>
             <p className="text-xs font-bold uppercase tracking-[0.18em] text-brand">Civic feed</p>
-            <h1 className="mt-1 font-serif text-2xl font-semibold">Issue rooms only.</h1>
+            <h1 className="mt-1 font-serif text-2xl font-semibold">Public rooms.</h1>
           </div>
           <div className="flex items-center gap-2">
             <Button size="sm" variant="ghost" aria-label="Search issues">
               <Search className="size-4" aria-hidden="true" />
             </Button>
           </div>
-        </div>
-        <div className="mt-4 flex gap-1.5 overflow-x-auto rounded-2xl bg-muted/20 p-1 ring-1 ring-border/20 dark:ring-white/8">
-          {tabs.map((tab, index) => (
-            <button
-              key={tab}
-              className={
-                index === 0
-                  ? "shrink-0 rounded-xl bg-brand px-3.5 py-2 text-[11px] font-black text-primary-foreground shadow-sm shadow-brand/15"
-                  : "shrink-0 rounded-xl px-3.5 py-2 text-[11px] font-bold text-muted-foreground transition hover:bg-background/70 hover:text-foreground"
-              }
-            >
-              {tab}
-            </button>
-          ))}
         </div>
       </header>
 
@@ -108,9 +92,9 @@ export default async function FeedPage() {
           {evidencePosts.length === 0 ? (
             <EmptyFeedState
               title="No evidence has been published yet."
-              body="Approved evidence will appear here after moderators review submitted issue requests."
+              body="Approved evidence will appear here after moderators review submitted room requests."
               href="/request-issue"
-              action="Request an issue room"
+              action="Request a room"
             />
           ) : null}
 

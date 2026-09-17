@@ -16,6 +16,7 @@ import {
   type SelectedIssueAttachment,
 } from "@/components/app/issue-attachment-controls";
 import { IssueBylineChoice } from "@/components/app/issue-byline-choice";
+import { OptionInfoModalButton } from "@/components/app/option-info-list";
 import { IssueRequestPreviewDialog } from "@/components/app/issue-request-preview-dialog";
 import { UserAvatar } from "@/components/app/user-avatar";
 import { Button } from "@/components/ui/button";
@@ -29,6 +30,7 @@ import {
   isCroxAccountRestricted,
   type CroxUser,
 } from "@/lib/crox-permissions";
+import { indianStateOptions } from "@/lib/india-states";
 import {
   issueScopeOptions,
   issueTopicOptions,
@@ -36,12 +38,20 @@ import {
 } from "@/lib/issue-taxonomy";
 import {
   defaultIssuePolicies,
+  defaultRoomIntentForType,
   issueOwnershipOptions,
   issueTypeLabel,
   issueTypeOptions,
+  roomIntentLabel,
+  roomIntentOptions,
+  roomTypeLabel,
+  roomTypeNeedsIssueFrame,
+  roomTypeOptions,
   type IssueOwnershipMode,
   type IssueType,
   type IssueUrgencyLevel,
+  type RoomIntent,
+  type RoomType,
   urgencyLabel,
   urgencyOptions,
 } from "@/lib/issue-brief";
@@ -61,6 +71,8 @@ export function FeedComposer() {
   const isAccountRestricted = isCroxAccountRestricted(croxUser);
   const [ownershipMode, setOwnershipMode] =
     useState<IssueOwnershipMode>("public_issue");
+  const [roomType, setRoomType] = useState<RoomType>("issue");
+  const [roomIntent, setRoomIntent] = useState<RoomIntent>("action_needed");
   const [selectedTopic, setSelectedTopic] = useState("education");
   const [customTopic, setCustomTopic] = useState("");
   const [selectedScope, setSelectedScope] = useState("District");
@@ -97,6 +109,25 @@ export function FeedComposer() {
   const imageEvidenceCount = attachments.filter((attachment) =>
     attachment.file.type.startsWith("image/"),
   ).length;
+  const selectedRoomTypeOption = roomTypeOptions.find(
+    (option) => option.value === roomType,
+  );
+  const selectedRoomIntentOption = roomIntentOptions.find(
+    (option) => option.value === roomIntent,
+  );
+
+  function handleRoomTypeChange(nextRoomType: RoomType) {
+    setRoomType(nextRoomType);
+    setRoomIntent(defaultRoomIntentForType(nextRoomType));
+    if (nextRoomType === "personal_case") {
+      setOwnershipMode("personal_issue");
+      setShowCreatorName(false);
+      return;
+    }
+    if (ownershipMode === "personal_issue") {
+      setOwnershipMode("public_issue");
+    }
+  }
 
   useEffect(() => {
     if (!croxUser) return;
@@ -113,7 +144,7 @@ export function FeedComposer() {
     setStatusMessage(null);
 
     if (!isSignedIn) {
-      setErrorMessage("Sign in to request an issue.");
+      setErrorMessage("Sign in to request a room.");
       return;
     }
 
@@ -123,11 +154,11 @@ export function FeedComposer() {
     }
 
     if (title.trim().length < 12) {
-      setErrorMessage("Add a clearer issue title with at least 12 characters.");
+      setErrorMessage("Add a clearer room title with at least 12 characters.");
       return;
     }
 
-    if (!issueType) {
+    if (roomTypeNeedsIssueFrame(roomType) && !issueType) {
       setErrorMessage("Select the issue type.");
       return;
     }
@@ -138,7 +169,7 @@ export function FeedComposer() {
     }
 
     if (description.trim().length < 80) {
-      setErrorMessage("Add a detailed problem statement with at least 80 characters.");
+      setErrorMessage("Add detailed room context with at least 80 characters.");
       return;
     }
 
@@ -148,17 +179,17 @@ export function FeedComposer() {
     }
 
     if (whyNow.trim().length < 30) {
-      setErrorMessage("Explain why this issue should be opened now.");
+      setErrorMessage("Explain why this room should be opened now.");
       return;
     }
 
     if (publicInterestReason.trim().length < 30) {
-      setErrorMessage("Explain why this is a public-interest issue.");
+      setErrorMessage("Explain why this room matters publicly.");
       return;
     }
 
     if (state.trim().length < 2) {
-      setErrorMessage("Add the state for this issue.");
+      setErrorMessage("Add the state for this room.");
       return;
     }
 
@@ -168,7 +199,7 @@ export function FeedComposer() {
     }
 
     if (!coordinates) {
-      setErrorMessage("Add latitude and longitude for the issue location.");
+      setErrorMessage("Add latitude and longitude for the room location.");
       return;
     }
 
@@ -178,7 +209,7 @@ export function FeedComposer() {
         : selectedTopic;
 
     if (selectedTopic === "other" && topicValue.length < 2) {
-      setErrorMessage("Name the category for this issue.");
+      setErrorMessage("Name the category for this room.");
       return;
     }
 
@@ -201,7 +232,9 @@ export function FeedComposer() {
           title: title.trim(),
           description: description.trim(),
           topic: topicValue,
-          issue_type: issueType,
+          room_type: roomType,
+          room_intent: roomIntent,
+          issue_type: issueType || null,
           short_summary: shortSummary.trim(),
           urgency_level: urgencyLevel,
           why_now: whyNow.trim(),
@@ -269,6 +302,8 @@ export function FeedComposer() {
       setDescription("");
       setIssueType("");
       setOwnershipMode("public_issue");
+      setRoomType("issue");
+      setRoomIntent("action_needed");
       setShortSummary("");
       setUrgencyLevel("");
       setWhyNow("");
@@ -286,14 +321,14 @@ export function FeedComposer() {
       setIsExpanded(false);
       setStatusMessage(
         attachmentsToUpload.length > 0
-          ? "Issue request and evidence files submitted for review."
-          : "Issue request submitted for review.",
+          ? "Room request and evidence files submitted for review."
+          : "Room request submitted for review.",
       );
     } catch (error) {
       setErrorMessage(
         error instanceof Error
           ? error.message
-          : "Could not submit this issue request.",
+          : "Could not submit this room request.",
       );
     } finally {
       setIsSubmitting(false);
@@ -328,7 +363,7 @@ export function FeedComposer() {
                     : "hover:bg-background hover:text-foreground",
                 )}
               >
-                Request an issue for moderator review
+                Request a room for moderator review
               </button>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
@@ -404,7 +439,7 @@ export function FeedComposer() {
               size="md"
             />
             <div className="min-w-0">
-              <p className="truncate text-sm font-semibold">Request an issue</p>
+              <p className="truncate text-sm font-semibold">Request a room</p>
               <p className="text-xs font-medium text-muted-foreground">
                 Add the facts moderators need before it becomes a public room.
               </p>
@@ -431,10 +466,63 @@ export function FeedComposer() {
           </p>
         ) : null}
 
+        <div className="mt-4 grid gap-3 rounded-xl bg-background/55 p-3 ring-1 ring-border/20 dark:ring-white/8 sm:grid-cols-2">
+          <div className="flex items-center justify-between gap-3 sm:col-span-2">
+            <p className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              Room setup
+            </p>
+            <OptionInfoModalButton
+              activeValue={roomType}
+              label="Explain room types"
+              options={roomTypeOptions}
+            />
+          </div>
+          <label className="grid gap-1.5">
+            <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              Room type
+            </span>
+            <select
+              value={roomType}
+              onChange={(event) =>
+                handleRoomTypeChange(event.target.value as RoomType)
+              }
+              className="h-10 w-full rounded-lg bg-background/82 px-3 text-xs font-semibold outline-none ring-1 ring-border/30 transition focus-visible:ring-2 focus-visible:ring-brand"
+            >
+              {roomTypeOptions.map((type) => (
+                <option key={type.value} value={type.value}>
+                  {type.label}
+                </option>
+              ))}
+            </select>
+            <span className="text-[11px] leading-4 text-muted-foreground">
+              {selectedRoomTypeOption?.hint}
+            </span>
+          </label>
+          <label className="grid gap-1.5">
+            <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              Room intent
+            </span>
+            <select
+              value={roomIntent}
+              onChange={(event) => setRoomIntent(event.target.value as RoomIntent)}
+              className="h-10 w-full rounded-lg bg-background/82 px-3 text-xs font-semibold outline-none ring-1 ring-border/30 transition focus-visible:ring-2 focus-visible:ring-brand"
+            >
+              {roomIntentOptions.map((intent) => (
+                <option key={intent.value} value={intent.value}>
+                  {intent.label}
+                </option>
+              ))}
+            </select>
+            <span className="text-[11px] leading-4 text-muted-foreground">
+              {selectedRoomIntentOption?.hint}
+            </span>
+          </label>
+        </div>
+
         <div className="mt-4 grid gap-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
-              Issue ownership
+              Room ownership
             </span>
             <span className="text-[11px] font-medium text-muted-foreground">
               Choose before writing the brief.
@@ -485,7 +573,7 @@ export function FeedComposer() {
         <div className="mt-4 grid gap-3">
           <label className="grid gap-1.5">
             <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
-              Issue title
+              Room title
             </span>
             <input
               value={title}
@@ -509,7 +597,7 @@ export function FeedComposer() {
 
           <label className="grid gap-1.5">
             <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
-              Detailed problem statement
+              Detailed room context
             </span>
             <textarea
               value={description}
@@ -524,14 +612,18 @@ export function FeedComposer() {
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
           <label className="grid gap-1.5">
             <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
-              Issue type
+              {roomTypeNeedsIssueFrame(roomType) ? "Issue type" : "Public-interest frame"}
             </span>
             <select
               value={issueType}
               onChange={(event) => setIssueType(event.target.value as IssueType)}
               className="h-10 w-full rounded-lg bg-background/82 px-3 text-xs font-semibold outline-none ring-1 ring-border/30 transition focus-visible:ring-2 focus-visible:ring-brand"
             >
-              <option value="">Select issue type</option>
+              <option value="">
+                {roomTypeNeedsIssueFrame(roomType)
+                  ? "Select issue type"
+                  : "Optional frame"}
+              </option>
               {issueTypeOptions.map((type) => (
                 <option key={type.value} value={type.value}>
                   {type.label}
@@ -638,12 +730,24 @@ export function FeedComposer() {
             <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
               State
             </span>
-            <input
+            <select
               value={state}
               onChange={(event) => setState(event.target.value)}
-              placeholder="Assam"
-              className="h-10 w-full rounded-lg bg-background/82 px-3 text-sm font-semibold outline-none ring-1 ring-border/30 transition placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-brand"
-            />
+              className="h-10 w-full cursor-pointer rounded-lg bg-background/82 px-3 text-sm font-semibold outline-none ring-1 ring-border/30 transition focus-visible:ring-2 focus-visible:ring-brand"
+            >
+              <option value="">Select state</option>
+              {state &&
+              !indianStateOptions.includes(
+                state as (typeof indianStateOptions)[number],
+              ) ? (
+                <option value={state}>{state}</option>
+              ) : null}
+              {indianStateOptions.map((stateOption) => (
+                <option key={stateOption} value={stateOption}>
+                  {stateOption}
+                </option>
+              ))}
+            </select>
           </label>
           <label className="grid gap-1.5">
             <span className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
@@ -784,7 +888,7 @@ export function FeedComposer() {
           )}
         >
           {imageEvidenceCount} issue photo{imageEvidenceCount === 1 ? "" : "s"} added.
-          Evidence can be attached now or added after the issue room exists.
+          Evidence can be attached now or added after the room exists.
         </p>
 
         <div className="mt-4">
@@ -859,6 +963,8 @@ export function FeedComposer() {
           description,
           issueTypeLabel: issueTypeLabel(issueType),
           location,
+          roomIntentLabel: roomIntentLabel(roomIntent),
+          roomTypeLabel: roomTypeLabel(roomType),
           scope: selectedScope,
           showCreatorName,
           shortSummary,

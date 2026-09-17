@@ -212,7 +212,7 @@ export async function createModeratorInvitation(
 
   if (!response.ok) {
     throw new Error(
-      await croxApiErrorMessage(response, "Moderator invitation could not be created."),
+      await croxApiErrorMessage(response, "Moderator invitation could not be sent."),
     );
   }
 
@@ -247,13 +247,25 @@ export async function reviewModeratorInvitation(
 
 export async function updateAdminUserRole(
   userId: string,
-  platformRole: CroxPlatformRole,
+  payload:
+    | CroxPlatformRole
+    | {
+        platform_role: CroxPlatformRole;
+        state?: string | null;
+        district?: string | null;
+        topics?: string[];
+        allowed_actions?: ModeratorAction[];
+        reason?: string | null;
+        expires_at?: string | null;
+      },
   getToken: GetToken,
 ) {
   const response = await croxApiFetch(`/api/v1/admin/users/${userId}/platform-role`, {
     method: "PATCH",
     getToken,
-    body: JSON.stringify({ platform_role: platformRole }),
+    body: JSON.stringify(
+      typeof payload === "string" ? { platform_role: payload } : payload,
+    ),
   });
 
   if (!response.ok) {

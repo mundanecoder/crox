@@ -337,7 +337,7 @@ export default function ProfilePage() {
         <div className="rounded-xl bg-muted/18 ring-1 ring-border/20 dark:ring-white/8">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/20 px-4 py-3 dark:border-white/8">
             <div>
-              <h2 className="text-sm font-semibold">My issue requests</h2>
+              <h2 className="text-sm font-semibold">My room requests</h2>
               <p className="mt-1 text-xs text-muted-foreground">
                 Track what you submitted and open moderator decisions.
               </p>
@@ -345,7 +345,7 @@ export default function ProfilePage() {
             <Button size="sm" className="bg-brand text-primary-foreground hover:bg-brand/90" asChild>
               <Link href="/request-issue">
                 <Icon icon="material-symbols:add-rounded" className="size-4" aria-hidden="true" />
-                Request issue
+                Request room
               </Link>
             </Button>
           </div>
@@ -378,7 +378,7 @@ export default function ProfilePage() {
                 <Icon icon="material-symbols:add-location-alt-rounded" className="size-4" aria-hidden="true" />
               </span>
               <div>
-                <h3 className="text-sm font-semibold">No issue requests yet.</h3>
+                <h3 className="text-sm font-semibold">No room requests yet.</h3>
                 <p className="mt-1 text-sm leading-6 text-muted-foreground">
                   Start one with a title, place, map pin, and evidence note.
                 </p>

@@ -8,16 +8,20 @@ import type {
   IssueRoom,
   IssueStatus,
 } from "@/lib/crox-data";
-import type {
-  AffectedGroup,
-  DesiredOutcome,
-  IssueClipPolicy,
-  IssueCommentPolicy,
-  IssueCreatorIdentityPolicy,
-  IssueEvidencePolicy,
-  IssueOwnershipMode,
-  IssueType,
-  IssueUrgencyLevel,
+import {
+  roomIntentLabel,
+  roomTypeLabel,
+  type AffectedGroup,
+  type DesiredOutcome,
+  type IssueClipPolicy,
+  type IssueCommentPolicy,
+  type IssueCreatorIdentityPolicy,
+  type IssueEvidencePolicy,
+  type IssueOwnershipMode,
+  type IssueType,
+  type IssueUrgencyLevel,
+  type RoomIntent,
+  type RoomType,
 } from "@/lib/issue-brief";
 
 type GetToken = () => Promise<string | null>;
@@ -35,6 +39,8 @@ export type Issue = {
   title: string;
   description: string;
   topic: string;
+  room_type: RoomType;
+  room_intent: RoomIntent;
   issue_type: IssueType | null;
   short_summary: string | null;
   urgency_level: IssueUrgencyLevel | null;
@@ -933,6 +939,10 @@ export function issueToRoom(issue: Issue): IssueRoom {
     slug: issue.slug,
     title: issue.title,
     topic: toTitleCase(issue.topic),
+    roomType: issue.room_type,
+    roomTypeLabel: roomTypeLabel(issue.room_type),
+    roomIntent: issue.room_intent,
+    roomIntentLabel: roomIntentLabel(issue.room_intent),
     issueType: issue.issue_type,
     issueTypeLabel: issue.issue_type ? toTitleCase(issue.issue_type.replaceAll("_", " ")) : undefined,
     urgencyLevel: issue.urgency_level,

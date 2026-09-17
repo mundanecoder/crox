@@ -29,7 +29,11 @@ from crox.issue_requests.models import (
     IssueRequestAttachmentType,
     IssueRequestStatus,
 )
-from crox.moderators.models import ModeratorAction, ModeratorAssignment
+from crox.moderators.models import (
+    ModeratorAction,
+    ModeratorAssignment,
+    ModeratorAssignmentStatus,
+)
 from crox.issues.models import (
     Issue,
     IssueComment,
@@ -44,7 +48,7 @@ from crox.issues.models import (
     IssueVideoUpdateStatus,
 )
 from crox.main import create_app
-from crox.notifications.models import Notification
+from crox.notifications.models import Notification, NotificationType
 from crox.participation.models import (
     ActionCategory,
     AllowanceMode,
@@ -1261,6 +1265,8 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                     "school routes, and nearby clinics."
                 ),
                 "topic": "water",
+                "room_type": "policy",
+                "room_intent": "policy_understanding",
                 "issue_type": "public_safety_risk",
                 "short_summary": "Repeated waterlogging blocks a public market road.",
                 "urgency_level": "high",
@@ -1299,6 +1305,8 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(response.status_code, 201)
         body = response.json()
+        self.assertEqual(body["room_type"], "policy")
+        self.assertEqual(body["room_intent"], "policy_understanding")
         self.assertEqual(body["issue_type"], "public_safety_risk")
         self.assertEqual(
             body["short_summary"], "Repeated waterlogging blocks a public market road."
@@ -1324,6 +1332,13 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             body["supporting_links"], ["https://example.com/waterlogging-report"]
         )
+        issues_response = await self.client.get(
+            "/api/v1/issues", headers={"Authorization": "Bearer valid-user"}
+        )
+        self.assertEqual(issues_response.status_code, 200)
+        issues = issues_response.json()
+        self.assertEqual(issues[0]["room_type"], "policy")
+        self.assertEqual(issues[0]["room_intent"], "policy_understanding")
 
     async def test_issue_request_rejects_invalid_issue_brief_fields(self) -> None:
         response = await self.client.post(
@@ -2121,7 +2136,14 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 display_name="Crox Admin",
                 platform_role=PlatformRole.ADMIN,
             )
+            citizen = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+                platform_role=PlatformRole.NORMAL_USER,
+            )
             db.commit()
+            citizen_id = citizen.id
 
         invite_response = await self.client.post(
             "/api/v1/admin/moderator-invitations",
@@ -2138,6 +2160,21 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(invite_response.status_code, 201)
         invitation = invite_response.json()
+        self.assertEqual(invitation["invited_user_id"], citizen_id)
+
+        notifications_response = await self.client.get(
+            "/api/v1/notifications",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        self.assertEqual(notifications_response.status_code, 200)
+        self.assertEqual(
+            notifications_response.json()["items"][0]["notification_type"],
+            NotificationType.MODERATOR_INVITATION_RECEIVED,
+        )
+        self.assertEqual(
+            notifications_response.json()["items"][0]["href"],
+            f"/moderator-invite/{invitation['token']}",
+        )
 
         accept_response = await self.client.post(
             f"/api/v1/moderator-invitations/{invitation['token']}/accept",
@@ -2211,6 +2248,48 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(assam_response.status_code, 201)
         self.assertEqual(assam_response.json()["state"], "Assam")
         self.assertEqual(outside_scope_response.status_code, 403)
+
+        with session_factory() as db:
+            citizen_notifications = list(
+                db.scalars(
+                    select(Notification).where(Notification.user_id == citizen_id)
+                )
+            )
+            self.assertIn(
+                NotificationType.MODERATOR_INVITATION_REVIEWED,
+                {
+                    NotificationType(notification.notification_type)
+                    for notification in citizen_notifications
+                },
+            )
+
+    async def test_admin_moderator_invite_requires_existing_crox_user(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            db.commit()
+
+        response = await self.client.post(
+            "/api/v1/admin/moderator-invitations",
+            json={
+                "email": "not-yet-a-user@example.com",
+                "state": "Assam",
+                "district": None,
+                "topics": [],
+                "allowed_actions": ["create_issue_requests"],
+                "invitation_reason": "Trusted Assam launch moderator.",
+                "admin_note": "Invite after signup.",
+            },
+            headers={"Authorization": "Bearer admin"},
+        )
+
+        self.assertEqual(response.status_code, 404)
+        self.assertIn("sign up", response.json()["detail"])
 
     async def test_moderator_invite_requires_at_least_one_allowed_action(self) -> None:
         session_factory = self.app.state.db_session_factory
@@ -2740,6 +2819,102 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(event.event_type, "user.platform_role_changed")
             self.assertEqual(event.metadata_json["old_platform_role"], "normal_user")
             self.assertEqual(event.metadata_json["new_platform_role"], "moderator")
+
+    async def test_admin_can_assign_moderator_role_with_scope_directly(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            target = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_target",
+                email="target@example.com",
+                display_name="Target User",
+            )
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            target_id = target.id
+            db.commit()
+
+        response = await self.client.patch(
+            f"/api/v1/admin/users/{target_id}/platform-role",
+            json={
+                "platform_role": "moderator",
+                "state": "Assam",
+                "district": "Barpeta",
+                "topics": ["roads"],
+                "allowed_actions": ["create_issue_requests"],
+                "reason": "Trusted local room requester.",
+            },
+            headers={"Authorization": "Bearer admin"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["platform_role"], "moderator")
+        self.assertEqual(len(body["moderator_assignments"]), 1)
+        self.assertEqual(body["moderator_assignments"][0]["state"], "Assam")
+        self.assertEqual(body["moderator_assignments"][0]["district"], "Barpeta")
+        self.assertEqual(body["moderator_assignments"][0]["topics"], ["roads"])
+        self.assertEqual(
+            body["moderator_assignments"][0]["allowed_actions"],
+            ["create_issue_requests"],
+        )
+
+        with session_factory() as db:
+            notification = db.scalar(
+                select(Notification).where(Notification.user_id == target_id)
+            )
+            self.assertIsNotNone(notification)
+            assert notification is not None
+            self.assertEqual(
+                notification.notification_type,
+                "moderator_access_assigned",
+            )
+            self.assertEqual(notification.href, "/moderation")
+
+    async def test_admin_non_moderator_role_change_removes_active_moderator_scope(
+        self,
+    ) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            target = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_target",
+                email="target@example.com",
+                display_name="Target User",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            target_id = target.id
+            admin_id = admin.id
+            db.commit()
+        self._assign_moderator_scope(target_id, admin_id, state="Assam")
+
+        response = await self.client.patch(
+            f"/api/v1/admin/users/{target_id}/platform-role",
+            json={"platform_role": "admin"},
+            headers={"Authorization": "Bearer admin"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["platform_role"], "admin")
+        self.assertEqual(response.json()["moderator_assignments"], [])
+
+        with session_factory() as db:
+            assignment = db.scalar(
+                select(ModeratorAssignment).where(
+                    ModeratorAssignment.user_id == target_id
+                )
+            )
+            self.assertIsNotNone(assignment)
+            assert assignment is not None
+            self.assertEqual(assignment.status, ModeratorAssignmentStatus.REMOVED)
 
     async def test_admin_cannot_change_own_platform_role(self) -> None:
         session_factory = self.app.state.db_session_factory
@@ -3991,7 +4166,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 403)
         self.assertEqual(
             response.json()["detail"],
-            "You can only review issue requests inside your moderator assignment.",
+            "You can only review room requests inside your moderator assignment.",
         )
 
     async def test_moderator_cannot_review_request_without_state_scope(self) -> None:
@@ -4042,7 +4217,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 403)
         self.assertEqual(
             response.json()["detail"],
-            "This issue request is missing state scope for moderator review.",
+            "This room request is missing state scope for moderator review.",
         )
 
     async def test_moderator_can_assign_issue_request_reviewer(self) -> None:

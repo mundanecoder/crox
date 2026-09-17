@@ -1,7 +1,8 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from crox.admin.schemas import (
+    AdminPlatformRoleUpdateRequest,
     AdminUserResponse,
     AdminUserPageResponse,
     RoleCatalogResponse,
@@ -31,9 +32,9 @@ from crox.moderators.schemas import (
 )
 from crox.moderators.repository import ModeratorRepository
 from crox.moderators.service import ModeratorService
+from crox.notifications.service import NotificationService
 from crox.users.models import AccountStatus, PlatformRole, User
 from crox.users.repository import UserRepository
-from crox.users.schemas import PlatformRoleUpdateRequest
 from crox.users.service import UserService
 
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -175,14 +176,10 @@ def list_moderator_invitations(
 )
 def create_moderator_invitation(
     payload: ModeratorInvitationCreate,
-    request: Request,
     actor: ActorContext = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    return ModeratorService(
-        db,
-        email_sender=getattr(request.app.state, "email_sender", None),
-    ).create_invitation(actor=actor, payload=payload)
+    return ModeratorService(db).create_invitation(actor=actor, payload=payload)
 
 
 @router.patch(
@@ -260,7 +257,7 @@ def update_role_permissions(
 @router.patch("/users/{user_id}/platform-role", response_model=AdminUserResponse)
 def update_user_platform_role(
     user_id: str,
-    payload: PlatformRoleUpdateRequest,
+    payload: AdminPlatformRoleUpdateRequest,
     actor: ActorContext = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> AdminUserResponse:
@@ -280,6 +277,37 @@ def update_user_platform_role(
 
     old_role = target_user.platform_role
     updated_user = repository.update_platform_role(target_user, payload.platform_role)
+    moderator_repository = ModeratorRepository(db)
+    created_assignment = None
+    removed_assignments = []
+    if _is_scoped_moderator_role(payload.platform_role) and payload.state:
+        removed_assignments = moderator_repository.remove_active_assignments_for_user(
+            updated_user.id
+        )
+        allowed_actions = [
+            action.value for action in payload.allowed_actions
+        ] or ["create_issue_requests"]
+        created_assignment = moderator_repository.create_direct_assignment(
+            user_id=updated_user.id,
+            assigned_by_admin_id=actor.user_id,
+            state=payload.state,
+            district=payload.district,
+            topics=payload.topics,
+            allowed_actions=allowed_actions,
+            expires_at=payload.expires_at,
+        )
+        NotificationService(db).notify_moderator_access_assigned(
+            user=updated_user,
+            role=payload.platform_role.value,
+            state=created_assignment.state,
+            district=created_assignment.district,
+            topics=created_assignment.topics or [],
+            allowed_actions=created_assignment.allowed_actions or [],
+        )
+    elif not _is_scoped_moderator_role(payload.platform_role):
+        removed_assignments = moderator_repository.remove_active_assignments_for_user(
+            updated_user.id
+        )
     AuditLogRepository(db).record(
         event_type="user.platform_role_changed",
         actor_user_id=actor.user_id,
@@ -287,9 +315,20 @@ def update_user_platform_role(
         metadata_json={
             "old_platform_role": str(old_role),
             "new_platform_role": str(updated_user.platform_role),
+            "moderator_assignment_id": created_assignment.id
+            if created_assignment is not None
+            else None,
+            "removed_moderator_assignment_ids": [
+                assignment.id for assignment in removed_assignments
+            ],
+            "reason": payload.reason,
         },
     )
     return _admin_user_response_for_user(db, updated_user)
+
+
+def _is_scoped_moderator_role(role: PlatformRole) -> bool:
+    return role in {PlatformRole.MODERATOR, PlatformRole.SUPER_MODERATOR}
 
 
 @router.patch("/users/{user_id}/restriction", response_model=AdminUserResponse)

@@ -5,7 +5,6 @@ from sqlalchemy.orm import Session
 
 from crox.audit_logs.repository import AuditLogRepository
 from crox.authz.context import ActorContext
-from crox.email import EmailSender
 from crox.moderators.models import (
     ModeratorInvitation,
     ModeratorInvitationStatus,
@@ -16,14 +15,14 @@ from crox.moderators.schemas import (
     ModeratorInvitationCreate,
     ModeratorInvitationReview,
 )
+from crox.notifications.service import NotificationService
 from crox.users.models import PlatformRole
 from crox.users.repository import UserRepository
 
 
 class ModeratorService:
-    def __init__(self, db: Session, email_sender: EmailSender | None = None) -> None:
+    def __init__(self, db: Session) -> None:
         self._repository = ModeratorRepository(db)
-        self._email_sender = email_sender
 
     def create_invitation(
         self,
@@ -31,8 +30,19 @@ class ModeratorService:
         actor: ActorContext,
         payload: ModeratorInvitationCreate,
     ) -> ModeratorInvitation:
+        invited_user = UserRepository(self._repository.db).get_by_email(payload.email)
+        if invited_user is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=(
+                    "No Croxz account exists for this email. Ask the person to sign up "
+                    "before sending an in-app moderator invite."
+                ),
+            )
+
         invitation = self._repository.create_invitation(
             email=payload.email,
+            invited_user_id=invited_user.id,
             invited_by_admin_id=actor.user_id,
             state=payload.state,
             district=payload.district,
@@ -49,37 +59,25 @@ class ModeratorService:
             metadata_json={
                 "moderator_invitation_id": invitation.id,
                 "email": invitation.email,
+                "invited_user_id": invited_user.id,
                 "state": invitation.state,
                 "district": invitation.district,
                 "allowed_actions": invitation.allowed_actions,
             },
         )
-        if self._email_sender is not None:
-            try:
-                email_sent = self._email_sender.send_moderator_invite(invitation)
-            except Exception as exc:
-                AuditLogRepository(self._repository.db).record(
-                    event_type="moderator.invitation_email_failed",
-                    actor_user_id=actor.user_id,
-                    target_user_id=None,
-                    metadata_json={
-                        "moderator_invitation_id": invitation.id,
-                        "email": invitation.email,
-                        "error": str(exc),
-                    },
-                )
-            else:
-                AuditLogRepository(self._repository.db).record(
-                    event_type="moderator.invitation_email_sent"
-                    if email_sent
-                    else "moderator.invitation_email_skipped",
-                    actor_user_id=actor.user_id,
-                    target_user_id=None,
-                    metadata_json={
-                        "moderator_invitation_id": invitation.id,
-                        "email": invitation.email,
-                    },
-                )
+        NotificationService(self._repository.db).notify_moderator_invitation_received(
+            invitation=invitation,
+            invited_user=invited_user,
+        )
+        AuditLogRepository(self._repository.db).record(
+            event_type="moderator.invitation_notification_sent",
+            actor_user_id=actor.user_id,
+            target_user_id=invited_user.id,
+            metadata_json={
+                "moderator_invitation_id": invitation.id,
+                "email": invitation.email,
+            },
+        )
         return invitation
 
     def list_invitations(self) -> list[ModeratorInvitation]:
@@ -124,6 +122,9 @@ class ModeratorService:
             target_user_id=actor.user_id,
             metadata_json={"moderator_invitation_id": saved_invitation.id},
         )
+        NotificationService(self._repository.db).notify_moderator_invitation_accepted(
+            invitation=saved_invitation,
+        )
         return saved_invitation
 
     def review_invitation(
@@ -159,6 +160,9 @@ class ModeratorService:
                 "district": saved_invitation.district,
                 "review_reason": saved_invitation.review_reason,
             },
+        )
+        NotificationService(self._repository.db).notify_moderator_invitation_reviewed(
+            invitation=saved_invitation,
         )
         return saved_invitation
 
