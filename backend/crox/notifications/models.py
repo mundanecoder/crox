@@ -19,6 +19,10 @@ class NotificationType(StrEnum):
     USER_RESTORED = "user_restored"
     REPORTED_CONTENT_HIDDEN = "reported_content_hidden"
     MODERATION_REVIEW_NEEDED = "moderation_review_needed"
+    MODERATOR_ACCESS_ASSIGNED = "moderator_access_assigned"
+    MODERATOR_INVITATION_RECEIVED = "moderator_invitation_received"
+    MODERATOR_INVITATION_ACCEPTED = "moderator_invitation_accepted"
+    MODERATOR_INVITATION_REVIEWED = "moderator_invitation_reviewed"
 
 
 class Notification(Base):

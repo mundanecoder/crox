@@ -34,6 +34,27 @@ class IssueRequestType(StrEnum):
     OTHER = "other"
 
 
+class RoomType(StrEnum):
+    ISSUE = "issue"
+    POLICY = "policy"
+    BILL = "bill"
+    PUBLIC_TOPIC = "public_topic"
+    PERSONAL_CASE = "personal_case"
+    INSTITUTION_WATCH = "institution_watch"
+    EXPLAINER = "explainer"
+    EVENT = "event"
+
+
+class RoomIntent(StrEnum):
+    ACTION_NEEDED = "action_needed"
+    DISCUSSION_ONLY = "discussion_only"
+    FACT_CHECKING = "fact_checking"
+    PUBLIC_AWARENESS = "public_awareness"
+    POLICY_UNDERSTANDING = "policy_understanding"
+    PERSONAL_SUPPORT = "personal_support"
+    MONITORING = "monitoring"
+
+
 class IssueUrgencyLevel(StrEnum):
     LOW = "low"
     MEDIUM = "medium"
@@ -101,6 +122,12 @@ class IssueRequest(Base):
     title: Mapped[str] = mapped_column(String(160))
     description: Mapped[str] = mapped_column(Text)
     topic: Mapped[str] = mapped_column(String(80), index=True)
+    room_type: Mapped[RoomType] = mapped_column(
+        String(40), default=RoomType.ISSUE.value, index=True
+    )
+    room_intent: Mapped[RoomIntent] = mapped_column(
+        String(40), default=RoomIntent.ACTION_NEEDED.value, index=True
+    )
     issue_type: Mapped[IssueRequestType | None] = mapped_column(
         String(80), nullable=True, index=True
     )
@@ -176,6 +203,12 @@ class IssueRequest(Base):
     pending_title: Mapped[str | None] = mapped_column(String(160), nullable=True)
     pending_description: Mapped[str | None] = mapped_column(Text, nullable=True)
     pending_topic: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    pending_room_type: Mapped[RoomType | None] = mapped_column(
+        String(40), nullable=True
+    )
+    pending_room_intent: Mapped[RoomIntent | None] = mapped_column(
+        String(40), nullable=True
+    )
     pending_issue_type: Mapped[IssueRequestType | None] = mapped_column(
         String(80), nullable=True
     )

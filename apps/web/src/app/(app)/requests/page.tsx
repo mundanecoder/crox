@@ -39,7 +39,7 @@ const statusMeta = {
     label: "Redirected",
     icon: "material-symbols:call-merge-rounded",
     className: "bg-sky-500/10 text-sky-700 ring-sky-500/20 dark:text-sky-300",
-    next: "A similar issue room already exists. Contribute there so attention stays focused.",
+    next: "A similar room already exists. Contribute there so attention stays focused.",
   },
 } satisfies Record<
   IssueRequestStatus,
@@ -162,7 +162,7 @@ export default function RequestsPage() {
                 <Icon icon="material-symbols:add-location-alt-rounded" className="size-4" aria-hidden="true" />
               </span>
               <div>
-                <h2 className="text-sm font-semibold">No issue requests yet.</h2>
+                <h2 className="text-sm font-semibold">No room requests yet.</h2>
                 <p className="mt-1 text-sm text-muted-foreground">
                   Start one with a title, place, map pin, and evidence note.
                 </p>

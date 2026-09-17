@@ -2,6 +2,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
 from crox.issue_requests.models import IssueRequest
+from crox.moderators.models import ModeratorInvitation, ModeratorInvitationStatus
 from crox.notifications.models import Notification, NotificationType
 from crox.notifications.repository import NotificationRepository
 from crox.users.models import AccountStatus, ProfileContactRequest, User
@@ -49,7 +50,7 @@ class NotificationService:
         self._repository.create(
             user_id=issue_request.creator_user_id,
             notification_type=NotificationType.ISSUE_REQUEST_SUBMITTED,
-            title="Issue request submitted",
+            title="Room request submitted",
             body=f"{issue_request.title} is waiting for moderator review.",
             href=f"/requests/{issue_request.id}",
             metadata_json={"issue_request_id": issue_request.id},
@@ -61,7 +62,7 @@ class NotificationService:
             self._repository.create(
                 user_id=issue_request.creator_user_id,
                 notification_type=NotificationType.ISSUE_REQUEST_APPROVED,
-                title="Issue request approved",
+                title="Room request approved",
                 body=f"{issue_request.title} is now a public issue room.",
                 href=f"/requests/{issue_request.id}",
                 metadata_json={"issue_request_id": issue_request.id},
@@ -73,7 +74,7 @@ class NotificationService:
             self._repository.create(
                 user_id=issue_request.creator_user_id,
                 notification_type=NotificationType.ISSUE_REQUEST_REJECTED,
-                title="Issue request rejected",
+                title="Room request rejected",
                 body=f"{issue_request.title}: {reason}",
                 href=f"/requests/{issue_request.id}",
                 metadata_json={"issue_request_id": issue_request.id},
@@ -145,6 +146,129 @@ class NotificationService:
             body=f"Your Crox account is banned from posting. Reason: {user.restriction_reason}.",
             href="/settings",
             metadata_json={"account_status": account_status.value},
+        )
+
+    def notify_moderator_access_assigned(
+        self,
+        *,
+        user: User,
+        role: str,
+        state: str,
+        district: str | None,
+        topics: list[str],
+        allowed_actions: list[str],
+    ) -> None:
+        place = f"{state} / {district}" if district else state
+        topic_text = ", ".join(topics) if topics else "all topics"
+        self._repository.create(
+            user_id=user.id,
+            notification_type=NotificationType.MODERATOR_ACCESS_ASSIGNED,
+            title="Moderator access assigned",
+            body=(
+                f"You now have {role.replace('_', ' ')} access for {place} "
+                f"covering {topic_text}."
+            ),
+            href="/moderation",
+            metadata_json={
+                "platform_role": role,
+                "state": state,
+                "district": district,
+                "topics": topics,
+                "allowed_actions": allowed_actions,
+            },
+        )
+
+    def notify_moderator_invitation_received(
+        self,
+        *,
+        invitation: ModeratorInvitation,
+        invited_user: User,
+    ) -> None:
+        place = (
+            f"{invitation.state} / {invitation.district}"
+            if invitation.district
+            else invitation.state
+        )
+        self._repository.create(
+            user_id=invited_user.id,
+            notification_type=NotificationType.MODERATOR_INVITATION_RECEIVED,
+            title="Moderator invite received",
+            body=(
+                f"You were invited to moderate rooms for {place}. "
+                "Review and accept the responsibility form."
+            ),
+            href=f"/moderator-invite/{invitation.token}",
+            metadata_json={
+                "moderator_invitation_id": invitation.id,
+                "state": invitation.state,
+                "district": invitation.district,
+                "allowed_actions": invitation.allowed_actions,
+            },
+        )
+
+    def notify_moderator_invitation_accepted(
+        self,
+        *,
+        invitation: ModeratorInvitation,
+    ) -> None:
+        self._repository.create(
+            user_id=invitation.invited_by_admin_id,
+            notification_type=NotificationType.MODERATOR_INVITATION_ACCEPTED,
+            title="Moderator invite accepted",
+            body=(
+                f"{invitation.email} accepted the moderator invite for "
+                f"{invitation.state}. Review the request in admin."
+            ),
+            href="/admin",
+            metadata_json={
+                "moderator_invitation_id": invitation.id,
+                "accepted_by_user_id": invitation.accepted_by_user_id,
+                "state": invitation.state,
+                "district": invitation.district,
+            },
+        )
+
+    def notify_moderator_invitation_reviewed(
+        self,
+        *,
+        invitation: ModeratorInvitation,
+    ) -> None:
+        target_user_id = invitation.accepted_by_user_id or invitation.invited_user_id
+        if not target_user_id:
+            return
+
+        status_label = str(invitation.status).replace("_", " ")
+        if invitation.status == ModeratorInvitationStatus.APPROVED:
+            title = "Moderator invite approved"
+            body = f"Your moderator access for {invitation.state} is active."
+            href = "/moderation"
+        elif invitation.status == ModeratorInvitationStatus.REJECTED:
+            title = "Moderator invite rejected"
+            body = (
+                f"Your moderator invite for {invitation.state} was rejected. "
+                f"Reason: {invitation.review_reason}."
+            )
+            href = "/profile"
+        else:
+            title = "Moderator invite cancelled"
+            body = (
+                f"Your moderator invite for {invitation.state} was cancelled. "
+                f"Reason: {invitation.review_reason}."
+            )
+            href = "/profile"
+
+        self._repository.create(
+            user_id=target_user_id,
+            notification_type=NotificationType.MODERATOR_INVITATION_REVIEWED,
+            title=title,
+            body=body,
+            href=href,
+            metadata_json={
+                "moderator_invitation_id": invitation.id,
+                "status": status_label,
+                "state": invitation.state,
+                "district": invitation.district,
+            },
         )
 
     def notify_reported_content_hidden(

@@ -105,10 +105,22 @@ export function IssueCard({ issue, compact = false }: { issue: IssueRoom; compac
             {issue.scope} · {issue.location}
           </p>
 
-          {issue.issueTypeLabel ? (
-            <p className="mt-2 text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">
-              {issue.issueTypeLabel}
-            </p>
+          {issue.roomTypeLabel || issue.roomIntentLabel || issue.issueTypeLabel ? (
+            <div className="mt-2 flex flex-wrap gap-2 text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">
+              {issue.roomTypeLabel ? (
+                <span className="rounded-full bg-brand/10 px-2 py-1 text-brand">
+                  {issue.roomTypeLabel}
+                </span>
+              ) : null}
+              {issue.roomIntentLabel ? (
+                <span className="rounded-full bg-muted/50 px-2 py-1">
+                  {issue.roomIntentLabel}
+                </span>
+              ) : null}
+              <span className="rounded-full bg-muted/50 px-2 py-1">
+                {issue.issueTypeLabel}
+              </span>
+            </div>
           ) : null}
 
           <p className="mt-3 text-sm leading-6 text-muted-foreground">{issue.summary}</p>

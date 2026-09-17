@@ -15,7 +15,7 @@ class AlembicConfigTest(unittest.TestCase):
         config = Config("alembic.ini")
         script = ScriptDirectory.from_config(config)
 
-        self.assertEqual(script.get_heads(), ["20260915_0050"])
+        self.assertEqual(script.get_heads(), ["20260917_0051"])
 
     def test_initial_migration_creates_auth_foundation_tables(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -85,6 +85,10 @@ class AlembicConfigTest(unittest.TestCase):
             self.assertIn("pending_title", issue_request_columns)
             self.assertIn("pending_description", issue_request_columns)
             self.assertIn("pending_topic", issue_request_columns)
+            self.assertIn("room_type", issue_request_columns)
+            self.assertIn("room_intent", issue_request_columns)
+            self.assertIn("pending_room_type", issue_request_columns)
+            self.assertIn("pending_room_intent", issue_request_columns)
             self.assertIn("issue_type", issue_request_columns)
             self.assertIn("short_summary", issue_request_columns)
             self.assertIn("urgency_level", issue_request_columns)
@@ -137,6 +141,8 @@ class AlembicConfigTest(unittest.TestCase):
             self.assertIn("longitude", issue_columns)
             self.assertIn("state", issue_columns)
             self.assertIn("district", issue_columns)
+            self.assertIn("room_type", issue_columns)
+            self.assertIn("room_intent", issue_columns)
             self.assertIn("issue_type", issue_columns)
             self.assertIn("short_summary", issue_columns)
             self.assertIn("urgency_level", issue_columns)

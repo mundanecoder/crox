@@ -3,6 +3,7 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from crox.capabilities.models import CapabilityScopeType
+from crox.moderators.models import ModeratorAction
 from crox.moderators.schemas import ModeratorAssignmentResponse
 from crox.users.models import AccountStatus, PlatformRole
 
@@ -73,6 +74,34 @@ class RoleCatalogResponse(BaseModel):
 
 class RolePermissionsUpdateRequest(BaseModel):
     permissions: list[str]
+
+
+class AdminPlatformRoleUpdateRequest(BaseModel):
+    platform_role: PlatformRole
+    state: str | None = Field(default=None, max_length=80)
+    district: str | None = Field(default=None, max_length=80)
+    topics: list[str] = Field(default_factory=list, max_length=20)
+    allowed_actions: list[ModeratorAction] = Field(default_factory=list, max_length=8)
+    reason: str | None = Field(default=None, max_length=1200)
+    expires_at: datetime | None = None
+
+    @field_validator("state", "district", "reason")
+    @classmethod
+    def strip_optional_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        text = value.strip()
+        return text or None
+
+    @field_validator("topics")
+    @classmethod
+    def normalize_topics(cls, values: list[str]) -> list[str]:
+        normalized: list[str] = []
+        for value in values:
+            text = value.strip().lower().replace("-", "_").replace(" ", "_")
+            if text and text not in normalized:
+                normalized.append(text)
+        return normalized
 
 
 class UserRestrictionUpdateRequest(BaseModel):

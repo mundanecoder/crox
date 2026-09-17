@@ -31,6 +31,8 @@ export type IssueRequestPreviewCardProps = {
   description: string;
   issueTypeLabel?: string | null;
   location: string;
+  roomIntentLabel?: string | null;
+  roomTypeLabel?: string | null;
   scope: string;
   showCreatorName: boolean;
   shortSummary?: string;
@@ -47,6 +49,8 @@ export function IssueRequestPreviewCard({
   description,
   issueTypeLabel,
   location,
+  roomIntentLabel,
+  roomTypeLabel,
   scope,
   showCreatorName,
   shortSummary,
@@ -93,7 +97,7 @@ export function IssueRequestPreviewCard({
             <div className="min-w-0">
               <p className="truncate text-sm font-bold">{publicName}</p>
               <p className="mt-0.5 text-xs font-semibold text-muted-foreground">
-                Issue requester · pending review
+                Room requester · pending review
               </p>
             </div>
             <span className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-brand/8 px-2 py-1 text-[11px] font-semibold text-brand">
@@ -103,7 +107,7 @@ export function IssueRequestPreviewCard({
           </div>
 
           <h3 className="mt-4 font-serif text-[1.25rem] font-semibold leading-tight tracking-normal sm:text-[1.45rem]">
-            {title.trim() || "Issue title will appear here"}
+            {title.trim() || "Room title will appear here"}
           </h3>
 
           <p className="mt-2 flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
@@ -171,6 +175,8 @@ export function IssueRequestPreviewCard({
             <PreviewStat icon={Users} label="0 affected" />
             <PreviewStat icon={Paperclip} label={`${evidenceCount} evidence`} />
             <PreviewStat icon={MessageCircle} label="0 discussion" />
+            {roomTypeLabel ? <PreviewStat icon={FileText} label={roomTypeLabel} /> : null}
+            {roomIntentLabel ? <PreviewStat icon={BadgeCheck} label={roomIntentLabel} /> : null}
             <PreviewStat icon={BadgeCheck} label={topicLabel} />
             {issueTypeLabel ? <PreviewStat icon={FileText} label={issueTypeLabel} /> : null}
             {urgencyLabel ? <PreviewStat icon={Siren} label={urgencyLabel} /> : null}
