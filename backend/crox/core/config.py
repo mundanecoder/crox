@@ -180,6 +180,19 @@ class Settings:
             "2024-12-01-preview",
         )
     )
+    exa_api_key: str | None = field(
+        default_factory=lambda: os.getenv("CROX_EXA_API_KEY")
+        or os.getenv("CROX_EXA_api_key")
+    )
+    tavily_api_key: str | None = field(
+        default_factory=lambda: os.getenv("CROX_TAVILY_API_KEY")
+    )
+    brave_search_api_key: str | None = field(
+        default_factory=lambda: os.getenv("CROX_BRAVE_SEARCH_API_KEY")
+    )
+    duckduckgo_news_enabled: bool = field(
+        default_factory=lambda: _get_bool_env("CROX_DUCKDUCKGO_NEWS_ENABLED", True)
+    )
     frontend_base_url: str = field(
         default_factory=lambda: _get_str_env(
             "CROX_FRONTEND_BASE_URL",

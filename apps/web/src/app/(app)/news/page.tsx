@@ -4,7 +4,7 @@
 
 import { useAuth } from "@clerk/nextjs";
 import { Icon } from "@iconify/react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { useCurrentCroxUser } from "@/hooks/current-crox-user-provider";
@@ -88,7 +88,7 @@ export default function NewsPage() {
   const [state, setState] = useState("Assam");
   const [district, setDistrict] = useState("Guwahati");
   const [feed, setFeed] = useState<NewsItem[]>([]);
-  const [selectedNews, setSelectedNews] = useState<NewsItem | null>(null);
+  const [selectedNewsId, setSelectedNewsId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isIngesting, setIsIngesting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -197,6 +197,21 @@ export default function NewsPage() {
     });
   }
 
+  const visibleSelectedNewsId =
+    selectedNewsId && feed.some((item) => item.id === selectedNewsId)
+      ? selectedNewsId
+      : null;
+
+  function openNewsReader(newsId: string) {
+    setSelectedNewsId(newsId);
+    updateStoryUrl(newsId, "push");
+  }
+
+  function closeNewsReader() {
+    setSelectedNewsId(null);
+    updateStoryUrl(null, "replace");
+  }
+
   useEffect(() => {
     const timeoutId = window.setTimeout(() => {
       void loadNews();
@@ -205,6 +220,22 @@ export default function NewsPage() {
     return () => window.clearTimeout(timeoutId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [district, query, scope, state]);
+
+  useEffect(() => {
+    function syncStoryFromUrl() {
+      const storyId = new URL(window.location.href).searchParams.get("story");
+      setSelectedNewsId(storyId);
+    }
+
+    syncStoryFromUrl();
+    window.addEventListener("popstate", syncStoryFromUrl);
+    return () => window.removeEventListener("popstate", syncStoryFromUrl);
+  }, []);
+
+  const updateActiveStory = useCallback((newsId: string) => {
+    setSelectedNewsId(newsId);
+    updateStoryUrl(newsId, "replace");
+  }, []);
 
   return (
     <>
@@ -468,17 +499,19 @@ export default function NewsPage() {
               <NewsCard
                 key={item.id}
                 item={item}
-                onOpen={() => setSelectedNews(item)}
+                onOpen={() => openNewsReader(item.id)}
               />
             ))}
           </div>
         ) : null}
       </section>
 
-      {selectedNews ? (
-        <NewsDetailModal
-          item={selectedNews}
-          onClose={() => setSelectedNews(null)}
+      {visibleSelectedNewsId && feed.length > 0 ? (
+        <NewsReader
+          items={feed}
+          selectedNewsId={visibleSelectedNewsId}
+          onActiveStoryChange={updateActiveStory}
+          onClose={closeNewsReader}
         />
       ) : null}
     </>
@@ -563,109 +596,338 @@ function NewsCard({ item, onOpen }: { item: NewsItem; onOpen: () => void }) {
   );
 }
 
-function NewsDetailModal({
-  item,
+function NewsReader({
+  items,
+  selectedNewsId,
+  onActiveStoryChange,
   onClose,
 }: {
-  item: NewsItem;
+  items: NewsItem[];
+  selectedNewsId: string;
+  onActiveStoryChange: (newsId: string) => void;
   onClose: () => void;
 }) {
-  const detail = stripHtml(
-    item.detailed_summary ||
-      item.classification_summary ||
-      item.summary ||
-      item.title,
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const itemRefs = useRef<Record<string, HTMLElement | null>>({});
+  const [initialIndex] = useState(() =>
+    Math.max(
+      0,
+      items.findIndex((item) => item.id === selectedNewsId),
+    ),
+  );
+  const orderedItems = useMemo(() => {
+    const boundedInitialIndex = Math.min(initialIndex, items.length - 1);
+    if (boundedInitialIndex <= 0) return items;
+    return [
+      ...items.slice(boundedInitialIndex),
+      ...items.slice(0, boundedInitialIndex),
+    ];
+  }, [initialIndex, items]);
+  const activeIndex = Math.max(
+    0,
+    items.findIndex((item) => item.id === selectedNewsId),
   );
 
+  const scrollToIndex = useCallback((nextIndex: number) => {
+    const boundedIndex = Math.min(Math.max(nextIndex, 0), orderedItems.length - 1);
+    const nextItem = orderedItems[boundedIndex];
+    if (!nextItem) return;
+    itemRefs.current[nextItem.id]?.scrollIntoView({
+      behavior: "smooth",
+      block: "start",
+    });
+  }, [orderedItems]);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visibleEntry = entries
+          .filter((entry) => entry.isIntersecting)
+          .sort((a, b) => b.intersectionRatio - a.intersectionRatio)[0];
+        if (!visibleEntry) return;
+
+        const newsId = visibleEntry.target.getAttribute("data-news-id");
+        if (!newsId) return;
+        onActiveStoryChange(newsId);
+      },
+      {
+        root: container,
+        threshold: [0.58, 0.72, 0.86],
+      },
+    );
+
+    Object.values(itemRefs.current).forEach((node) => {
+      if (node) observer.observe(node);
+    });
+
+    return () => observer.disconnect();
+  }, [orderedItems, onActiveStoryChange]);
+
+  useEffect(() => {
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = previousOverflow;
+    };
+  }, []);
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        onClose();
+        return;
+      }
+      if (event.key === "ArrowDown" || event.key === "PageDown") {
+        event.preventDefault();
+        scrollToIndex(activeIndex + 1);
+      }
+      if (event.key === "ArrowUp" || event.key === "PageUp") {
+        event.preventDefault();
+        scrollToIndex(activeIndex - 1);
+      }
+    }
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [activeIndex, onClose, scrollToIndex]);
+
   return (
-    <div className="fixed inset-0 z-50 bg-background/80 px-4 py-6 backdrop-blur-sm">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="news-detail-title"
-        className="mx-auto flex max-h-[calc(100vh-3rem)] max-w-3xl flex-col overflow-hidden rounded-xl bg-background ring-1 ring-border/35 dark:ring-white/10"
-      >
-        <div className="flex items-center justify-between gap-3 border-b border-border/30 p-4 dark:border-white/8">
+    <div
+      className="fixed inset-0 z-50 bg-background"
+      role="dialog"
+      aria-modal="true"
+      aria-label="News reader"
+    >
+      <div className="pointer-events-none fixed inset-x-0 top-0 z-20 border-b border-border/30 bg-background/86 px-3 py-2 backdrop-blur-xl dark:border-white/8">
+        <div className="mx-auto flex max-w-4xl items-center justify-between gap-3">
           <div className="min-w-0">
-            <p className="truncate text-xs font-black uppercase tracking-[0.14em] text-brand">
-              {item.source_name}
+            <p className="text-[10px] font-black uppercase tracking-[0.18em] text-brand">
+              News reader
             </p>
-            <p className="mt-1 text-xs font-semibold text-muted-foreground">
-              {item.published_at ? formatDate(item.published_at) : "Stored news"}
+            <p className="truncate text-xs font-semibold text-muted-foreground">
+              {activeIndex + 1} / {items.length} · Swipe or scroll for the next story
             </p>
           </div>
           <Button
             type="button"
             size="sm"
-            variant="ghost"
+            variant="secondary"
             onClick={onClose}
-            className="size-8 shrink-0 px-0"
-            aria-label="Close news detail"
+            className="pointer-events-auto size-9 shrink-0 px-0"
+            aria-label="Close news reader"
           >
             <Icon icon="material-symbols:close-rounded" className="size-4" aria-hidden="true" />
           </Button>
         </div>
+      </div>
 
-        <div className="overflow-y-auto p-4">
-          {item.image_url ? (
-            <NewsVisual item={item} className="mb-4 aspect-video h-auto rounded-lg" />
-          ) : (
-            <NewsVisual item={item} className="mb-4 aspect-video h-auto rounded-lg" />
+      <div
+        ref={containerRef}
+        className="h-dvh snap-y snap-mandatory overflow-y-auto overscroll-contain scroll-smooth bg-background [scrollbar-width:none]"
+      >
+        {orderedItems.map((item, index) => (
+          <NewsReaderStory
+            key={item.id}
+            refCallback={(node) => {
+              itemRefs.current[item.id] = node;
+            }}
+            item={item}
+            index={index}
+            displayIndex={items.findIndex((candidate) => candidate.id === item.id)}
+            total={items.length}
+            onNext={() => scrollToIndex(index + 1)}
+            onPrevious={() => scrollToIndex(index - 1)}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function NewsReaderStory({
+  item,
+  index,
+  displayIndex,
+  total,
+  refCallback,
+  onNext,
+  onPrevious,
+}: {
+  item: NewsItem;
+  index: number;
+  displayIndex: number;
+  total: number;
+  refCallback: (node: HTMLElement | null) => void;
+  onNext: () => void;
+  onPrevious: () => void;
+}) {
+  const detail = getNewsDetail(item);
+  const hasUsefulSummary = isUsefulNewsSummary(detail, item.title);
+  const summaryPoints = buildSummaryPoints(detail, item.title);
+  const hasImage = Boolean(item.image_url);
+  const locationLabel = [
+    item.geography_level.replace(/_/g, " "),
+    item.detected_district,
+    item.detected_state,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const sourcePreview = buildSourcePreview(item, locationLabel);
+
+  return (
+    <article
+      ref={refCallback}
+      data-news-id={item.id}
+      data-news-index={index}
+      className="flex min-h-dvh snap-start flex-col px-4 pb-5 pt-16"
+    >
+      <div className="mx-auto flex h-[calc(100dvh-5.25rem)] w-full max-w-4xl flex-col overflow-hidden rounded-xl bg-muted/14 ring-1 ring-border/25 dark:ring-white/8">
+        <div
+          className={cn(
+            "grid min-h-0 flex-1",
+            hasImage
+              ? "lg:grid-cols-[minmax(0,1.02fr)_minmax(22rem,0.98fr)]"
+              : "lg:grid-cols-1",
           )}
-
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded-full bg-muted px-2 py-1 text-[11px] font-bold capitalize text-muted-foreground">
-              {item.category.replace(/_/g, " ")}
-            </span>
-            <span className="rounded-full bg-muted px-2 py-1 text-[11px] font-bold text-muted-foreground">
-              {item.civic_relevance}/100 civic relevance
-            </span>
+        >
+          <div
+            className={cn(
+              "min-h-0 border-b border-border/25 bg-background/40 dark:border-white/8",
+              hasImage && "lg:border-b-0 lg:border-r",
+            )}
+          >
+            <NewsVisual
+              item={item}
+              className={cn(
+                "rounded-none",
+                hasImage ? "h-[34vh] min-h-56 lg:h-full" : "h-44 sm:h-52",
+              )}
+            />
           </div>
 
-          <h2 id="news-detail-title" className="mt-3 font-serif text-2xl font-semibold leading-8">
-            {item.title}
-          </h2>
-
-          <p className="mt-4 whitespace-pre-line text-sm leading-7 text-muted-foreground">
-            {detail}
-          </p>
-
-          {item.topics.length > 0 ? (
-            <div className="mt-5 flex flex-wrap gap-2">
-              {item.topics.map((topic) => (
-                <span
-                  key={topic}
-                  className="rounded-full bg-muted px-2.5 py-1 text-[11px] font-bold capitalize text-muted-foreground"
-                >
-                  {topic.replace(/_/g, " ")}
-                </span>
-              ))}
+          <div
+            className={cn(
+              "flex min-h-0 flex-col overflow-hidden p-4 sm:p-5",
+              !hasImage && "mx-auto w-full max-w-3xl",
+            )}
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded-full bg-brand/10 px-2.5 py-1 text-[10px] font-black uppercase tracking-[0.1em] text-brand">
+                {item.source_name}
+              </span>
+              <span className="rounded-full bg-muted px-2.5 py-1 text-[10px] font-bold capitalize text-muted-foreground">
+                {item.category.replace(/_/g, " ")}
+              </span>
+              <span className="rounded-full bg-muted px-2.5 py-1 text-[10px] font-bold text-muted-foreground">
+                {item.civic_relevance}/100 civic
+              </span>
             </div>
-          ) : null}
 
-          <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-border/30 pt-4 dark:border-white/8">
-            <span className="text-xs font-semibold capitalize text-muted-foreground">
-              {[
-                item.geography_level.replace(/_/g, " "),
-                item.detected_district,
-                item.detected_state,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            </span>
-            <a
-              href={item.url}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex h-8 items-center gap-1 rounded-md bg-brand px-3 text-xs font-black text-primary-foreground transition hover:bg-brand/90"
-            >
-              Read source
-              <Icon icon="material-symbols:open-in-new-rounded" className="size-3.5" aria-hidden="true" />
-            </a>
+            <h2 className="mt-4 font-serif text-2xl font-semibold leading-8 sm:text-3xl sm:leading-9">
+              {item.title}
+            </h2>
+
+            <div className="mt-3 flex flex-wrap items-center gap-2 text-xs font-semibold capitalize text-muted-foreground">
+              {item.published_at ? <span>{formatDate(item.published_at)}</span> : null}
+              {item.published_at && locationLabel ? <span>·</span> : null}
+              {locationLabel ? <span>{locationLabel}</span> : null}
+            </div>
+
+            <div className="mt-5 min-h-0 flex-1 overflow-y-auto overscroll-contain pr-1 [scrollbar-width:thin]">
+              {hasUsefulSummary ? (
+                <section className="space-y-2">
+                  <p className="text-[10px] font-black uppercase tracking-[0.16em] text-brand">
+                    Source summary
+                  </p>
+                  <p className="text-base leading-7 text-foreground/90">
+                    {detail}
+                  </p>
+                </section>
+              ) : (
+                <section className="rounded-lg bg-background/70 p-4 ring-1 ring-border/20">
+                  <p className="text-[10px] font-black uppercase tracking-[0.16em] text-brand">
+                    Source preview
+                  </p>
+                  <p className="mt-2 text-sm leading-6 text-foreground/85">
+                    {sourcePreview}
+                  </p>
+                  <p className="mt-2 text-xs leading-5 text-muted-foreground">
+                    Crox could not extract a reliable full summary from this
+                    source yet. Open the original report for the complete story.
+                  </p>
+                </section>
+              )}
+
+              {summaryPoints.length > 1 ? (
+                <ul className="mt-5 space-y-3 text-sm leading-6 text-muted-foreground">
+                  {summaryPoints.map((point) => (
+                    <li key={point} className="flex gap-2">
+                      <span className="mt-2 size-1.5 shrink-0 rounded-full bg-brand" />
+                      <span>{point}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+
+              {item.topics.length > 0 ? (
+                <div className="mt-5 flex flex-wrap gap-2 pb-1">
+                  {item.topics.slice(0, 5).map((topic) => (
+                    <span
+                      key={topic}
+                      className="rounded-full bg-background/70 px-2.5 py-1 text-[11px] font-bold capitalize text-muted-foreground ring-1 ring-border/20"
+                    >
+                      {topic.replace(/_/g, " ")}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+
+            <div className="mt-4 flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-border/25 pt-4 dark:border-white/8">
+              <div className="text-xs font-semibold text-muted-foreground">
+                Story {displayIndex + 1} of {total}
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={onPrevious}
+                  disabled={index === 0}
+                  className="size-8 px-0"
+                  aria-label="Previous story"
+                >
+                  <Icon icon="material-symbols:keyboard-arrow-up-rounded" className="size-4" aria-hidden="true" />
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={onNext}
+                  disabled={index === total - 1}
+                  className="size-8 px-0"
+                  aria-label="Next story"
+                >
+                  <Icon icon="material-symbols:keyboard-arrow-down-rounded" className="size-4" aria-hidden="true" />
+                </Button>
+                <a
+                  href={item.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex h-8 items-center gap-1 rounded-md bg-brand px-3 text-xs font-black text-primary-foreground transition hover:bg-brand/90"
+                >
+                  Read source
+                  <Icon icon="material-symbols:open-in-new-rounded" className="size-3.5" aria-hidden="true" />
+                </a>
+              </div>
+            </div>
           </div>
         </div>
       </div>
-    </div>
+    </article>
   );
 }
 
@@ -690,18 +952,33 @@ function NewsVisual({
   return (
     <div
       className={cn(
-        "flex h-52 w-full items-end bg-[radial-gradient(circle_at_18%_16%,rgba(20,184,166,0.22),transparent_28%),linear-gradient(135deg,rgba(20,184,166,0.16),rgba(39,39,42,0.72))] p-4",
+        "flex h-52 w-full items-end bg-[linear-gradient(135deg,rgba(10,10,11,0.98),rgba(24,24,27,0.92))] p-4",
         className,
       )}
     >
-      <div>
-        <div className="mb-2 inline-flex size-9 items-center justify-center rounded-lg bg-background/70 ring-1 ring-white/10">
-          <Icon icon={categoryIcon(item.category)} className="size-5 text-brand" aria-hidden="true" />
+      <div className="w-full">
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <div className="inline-flex size-9 items-center justify-center rounded-lg bg-brand/10 ring-1 ring-brand/20">
+            <Icon icon={categoryIcon(item.category)} className="size-5 text-brand" aria-hidden="true" />
+          </div>
+          <span className="rounded-full bg-white/5 px-2.5 py-1 text-[10px] font-bold text-muted-foreground ring-1 ring-white/10">
+            No image from source
+          </span>
         </div>
         <p className="text-xs font-black uppercase tracking-[0.18em] text-brand">
-          {item.category.replace(/_/g, " ")}
+          {item.source_name}
         </p>
-        <p className="mt-1 line-clamp-2 max-w-lg font-serif text-xl font-semibold leading-6 text-foreground">
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <span className="rounded-full bg-white/5 px-2 py-1 text-[10px] font-bold uppercase tracking-[0.08em] text-muted-foreground ring-1 ring-white/10">
+            {item.category.replace(/_/g, " ")}
+          </span>
+          {item.detected_state ? (
+            <span className="rounded-full bg-white/5 px-2 py-1 text-[10px] font-bold text-muted-foreground ring-1 ring-white/10">
+              {item.detected_state}
+            </span>
+          ) : null}
+        </div>
+        <p className="mt-3 line-clamp-2 max-w-2xl font-serif text-xl font-semibold leading-6 text-foreground">
           {item.title}
         </p>
       </div>
@@ -725,6 +1002,27 @@ function categoryIcon(category: string) {
   return icons[category] ?? "material-symbols:newspaper-rounded";
 }
 
+function getNewsDetail(item: NewsItem) {
+  return stripHtml(
+    item.detailed_summary ||
+      item.classification_summary ||
+      item.summary ||
+      "",
+  );
+}
+
+function isUsefulNewsSummary(detail: string, title: string) {
+  const normalizedDetail = detail.toLowerCase().replace(/\W+/g, " ").trim();
+  const normalizedTitle = title.toLowerCase().replace(/\W+/g, " ").trim();
+  return normalizedDetail.length >= 80 && normalizedDetail !== normalizedTitle;
+}
+
+function buildSourcePreview(item: NewsItem, locationLabel: string) {
+  const category = item.category.replace(/_/g, " ");
+  const location = locationLabel ? ` in ${locationLabel}` : "";
+  return `Linked report from ${item.source_name} about ${item.title}${location}. Crox has classified it under ${category} with a ${item.civic_relevance}/100 civic relevance score.`;
+}
+
 function stripHtml(value: string) {
   const parser = new DOMParser();
   const decoded = parser.parseFromString(value, "text/html").documentElement
@@ -746,9 +1044,38 @@ function buildScrapeFilters(activeQuery: string) {
   return Array.from(filters.values());
 }
 
+function buildSummaryPoints(detail: string, title: string) {
+  if (!isUsefulNewsSummary(detail, title)) return [];
+
+  const sentences = detail
+    .split(/(?<=[.!?])\s+/)
+    .map((sentence) => sentence.trim())
+    .filter((sentence) => sentence.length > 0);
+
+  return sentences.slice(0, 4);
+}
+
 function formatDate(value: string) {
   return new Intl.DateTimeFormat("en-IN", {
     dateStyle: "medium",
     timeStyle: "short",
   }).format(new Date(value));
+}
+
+function updateStoryUrl(newsId: string | null, mode: "push" | "replace") {
+  if (typeof window === "undefined") return;
+
+  const url = new URL(window.location.href);
+  if (newsId) {
+    url.searchParams.set("story", newsId);
+  } else {
+    url.searchParams.delete("story");
+  }
+
+  const nextUrl = `${url.pathname}${url.search}${url.hash}`;
+  if (mode === "push") {
+    window.history.pushState({ newsStoryId: newsId }, "", nextUrl);
+    return;
+  }
+  window.history.replaceState({ newsStoryId: newsId }, "", nextUrl);
 }
