@@ -5,8 +5,11 @@ from hashlib import sha256
 from html import unescape
 import json
 import re
+from typing import Callable
 from urllib.parse import urlparse
+from urllib.parse import urljoin
 from urllib.parse import quote_plus
+from urllib.parse import parse_qs
 from urllib.request import Request, urlopen
 from xml.etree import ElementTree
 
@@ -32,6 +35,14 @@ class FetchedNewsItem:
     image_url: str | None
     published_at: datetime | None
     summary: str
+    provider_name: str = "rss"
+
+
+@dataclass(frozen=True)
+class ArticleEnrichment:
+    image_url: str | None = None
+    summary: str = ""
+    text_summary: str = ""
 
 
 @dataclass(frozen=True)
@@ -45,6 +56,9 @@ class NewsClassification:
     classification_summary: str
     detailed_summary: str
     status: NewsClassificationStatus
+
+
+NewsProvider = Callable[[str, NewsScope, int], list[FetchedNewsItem]]
 
 
 class NewsService:
@@ -88,9 +102,11 @@ class NewsService:
             state=normalized_state,
             district=normalized_district,
         )
-        feed_url = self._google_news_rss_url(search_query, scope=scope)
-        xml_bytes = self._fetch(feed_url)
-        fetched_items = self._parse_rss(xml_bytes)[:limit]
+        fetched_items = self._discover_items(
+            search_query,
+            scope=scope,
+            limit=limit,
+        )
         classifier = AzureOpenAINewsClassifier(self._settings)
         classifications = classifier.classify_many(
             fetched_items,
@@ -119,6 +135,29 @@ class NewsService:
             limit=limit,
         )
         return items, len(fetched_items), ingested_count
+
+    def _enrich_item(self, item: FetchedNewsItem) -> FetchedNewsItem:
+        needs_summary = _is_weak_summary(item.summary, item.title)
+        if item.image_url and not needs_summary:
+            return item
+
+        enrichment = _fetch_article_enrichment(item.url)
+        next_summary = item.summary
+        if needs_summary:
+            next_summary = enrichment.text_summary or enrichment.summary or item.summary
+        elif enrichment.text_summary and len(enrichment.text_summary) > len(item.summary):
+            next_summary = enrichment.text_summary
+
+        return FetchedNewsItem(
+            title=item.title,
+            url=item.url,
+            source_name=item.source_name,
+            source_url=item.source_url,
+            image_url=item.image_url or enrichment.image_url,
+            published_at=item.published_at,
+            summary=next_summary,
+            provider_name=item.provider_name,
+        )
 
     def _to_article(
         self,
@@ -162,8 +201,329 @@ class NewsService:
                 if item.published_at
                 else None,
                 "summary": item.summary,
+                "provider_name": item.provider_name,
             },
         )
+
+    def _discover_items(
+        self,
+        query: str,
+        *,
+        scope: NewsScope,
+        limit: int,
+    ) -> list[FetchedNewsItem]:
+        discovered: dict[str, FetchedNewsItem] = {}
+        provider_failures: list[str] = []
+
+        providers: list[tuple[str, NewsProvider]] = []
+        if self._settings.exa_api_key:
+            providers.append(("exa", self._fetch_exa_items_for_provider))
+        if self._settings.tavily_api_key:
+            providers.append(("tavily", self._fetch_tavily_items_for_provider))
+        if self._settings.brave_search_api_key:
+            providers.append(("brave", self._fetch_brave_items_for_provider))
+        if self._settings.duckduckgo_news_enabled:
+            providers.append(("duckduckgo", self._fetch_duckduckgo_items_for_provider))
+
+        for provider_name, provider in providers:
+            try:
+                provider_items = provider(query, scope, limit)
+            except NewsFetchError:
+                provider_failures.append(provider_name)
+                continue
+            for item in provider_items:
+                if not item.title or not item.url:
+                    continue
+                discovered.setdefault(_canonical_url_key(item.url), item)
+            if discovered:
+                break
+
+        if not discovered:
+            try:
+                for item in self._fetch_rss_items(query, scope=scope, limit=limit):
+                    discovered.setdefault(_canonical_url_key(item.url), item)
+            except NewsFetchError:
+                if provider_failures:
+                    raise NewsFetchError(
+                        "Latest news could not be loaded from configured providers or RSS."
+                    ) from None
+                raise
+
+        return [self._enrich_item(item) for item in list(discovered.values())[:limit]]
+
+    def _fetch_rss_items(
+        self,
+        query: str,
+        *,
+        scope: NewsScope,
+        limit: int,
+    ) -> list[FetchedNewsItem]:
+        feed_url = self._google_news_rss_url(query, scope=scope)
+        xml_bytes = self._fetch(feed_url)
+        return self._parse_rss(xml_bytes)[:limit]
+
+    def _fetch_exa_items_for_provider(
+        self,
+        query: str,
+        scope: NewsScope,
+        limit: int,
+    ) -> list[FetchedNewsItem]:
+        return self._fetch_exa_items(query, scope=scope, limit=limit)
+
+    def _fetch_tavily_items_for_provider(
+        self,
+        query: str,
+        scope: NewsScope,
+        limit: int,
+    ) -> list[FetchedNewsItem]:
+        return self._fetch_tavily_items(query, scope=scope, limit=limit)
+
+    def _fetch_brave_items_for_provider(
+        self,
+        query: str,
+        scope: NewsScope,
+        limit: int,
+    ) -> list[FetchedNewsItem]:
+        return self._fetch_brave_items(query, scope=scope, limit=limit)
+
+    def _fetch_duckduckgo_items_for_provider(
+        self,
+        query: str,
+        scope: NewsScope,
+        limit: int,
+    ) -> list[FetchedNewsItem]:
+        return self._fetch_duckduckgo_items(query, limit=limit)
+
+    def _fetch_exa_items(
+        self,
+        query: str,
+        *,
+        scope: NewsScope,
+        limit: int,
+    ) -> list[FetchedNewsItem]:
+        api_key = self._settings.exa_api_key
+        if not api_key:
+            return []
+        response = httpx.post(
+            "https://api.exa.ai/search",
+            headers={
+                "Content-Type": "application/json",
+                "x-api-key": api_key,
+            },
+            json={
+                "query": query,
+                "type": "auto",
+                "category": "news",
+                "numResults": limit,
+                "contents": {"highlights": True},
+            },
+            timeout=6,
+        )
+        try:
+            response.raise_for_status()
+            body = response.json()
+        except (httpx.HTTPError, ValueError) as error:
+            raise NewsFetchError("Exa news search failed.") from error
+
+        results = body.get("results")
+        if not isinstance(results, list):
+            return []
+        return [
+            item
+            for item in (
+                _exa_result_to_item(result, provider_name="exa")
+                for result in results[:limit]
+                if isinstance(result, dict)
+            )
+            if item is not None
+        ]
+
+    def _fetch_tavily_items(
+        self,
+        query: str,
+        *,
+        scope: NewsScope,
+        limit: int,
+    ) -> list[FetchedNewsItem]:
+        api_key = self._settings.tavily_api_key
+        if not api_key:
+            return []
+        response = httpx.post(
+            "https://api.tavily.com/search",
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {api_key}",
+            },
+            json={
+                "query": query,
+                "topic": "news",
+                "search_depth": "basic",
+                "max_results": limit,
+                "include_answer": False,
+                "include_raw_content": False,
+                "include_images": True,
+            },
+            timeout=6,
+        )
+        try:
+            response.raise_for_status()
+            body = response.json()
+        except (httpx.HTTPError, ValueError) as error:
+            raise NewsFetchError("Tavily news search failed.") from error
+
+        results = body.get("results")
+        if not isinstance(results, list):
+            return []
+        return [
+            item
+            for item in (
+                _tavily_result_to_item(result, provider_name="tavily")
+                for result in results[:limit]
+                if isinstance(result, dict)
+            )
+            if item is not None
+        ]
+
+    def _fetch_brave_items(
+        self,
+        query: str,
+        *,
+        scope: NewsScope,
+        limit: int,
+    ) -> list[FetchedNewsItem]:
+        api_key = self._settings.brave_search_api_key
+        if not api_key:
+            return []
+        response = httpx.get(
+            "https://api.search.brave.com/res/v1/news/search",
+            headers={
+                "Accept": "application/json",
+                "X-Subscription-Token": api_key,
+            },
+            params={
+                "q": query,
+                "count": min(limit, 20),
+                "country": "us" if scope == NewsScope.WORLD else "in",
+                "search_lang": "en",
+                "spellcheck": 0,
+            },
+            timeout=6,
+        )
+        try:
+            response.raise_for_status()
+            body = response.json()
+        except (httpx.HTTPError, ValueError) as error:
+            raise NewsFetchError("Brave news search failed.") from error
+
+        results = body.get("results")
+        if not isinstance(results, list):
+            return []
+        return [
+            item
+            for item in (
+                _brave_result_to_item(result, provider_name="brave")
+                for result in results[:limit]
+                if isinstance(result, dict)
+            )
+            if item is not None
+        ]
+
+    def _fetch_duckduckgo_items(
+        self,
+        query: str,
+        *,
+        limit: int,
+    ) -> list[FetchedNewsItem]:
+        headers = {
+            "User-Agent": (
+                "Mozilla/5.0 (compatible; CroxNewsMVP/0.1; "
+                "+https://try.croxz.in)"
+            )
+        }
+        results: list[FetchedNewsItem] = []
+
+        try:
+            instant = httpx.get(
+                "https://api.duckduckgo.com/",
+                params={
+                    "q": query,
+                    "format": "json",
+                    "no_html": "1",
+                    "skip_disambig": "1",
+                },
+                headers=headers,
+                follow_redirects=True,
+                timeout=6,
+            )
+            if instant.status_code == 200:
+                data = instant.json()
+                abstract = _object_str(data.get("AbstractText"))
+                abstract_url = _object_str(data.get("AbstractURL"))
+                heading = _object_str(data.get("Heading"))
+                if abstract and _is_https_url(abstract_url):
+                    item = _duckduckgo_result_to_item(
+                        {
+                            "title": heading or "DuckDuckGo summary",
+                            "url": abstract_url,
+                            "snippet": abstract,
+                        },
+                        provider_name="duckduckgo",
+                    )
+                    if item is not None:
+                        results.append(item)
+
+                for topic in data.get("RelatedTopics") or []:
+                    if len(results) >= limit:
+                        break
+                    if not isinstance(topic, dict):
+                        continue
+                    if "Topics" in topic and isinstance(topic["Topics"], list):
+                        candidates = [
+                            item for item in topic["Topics"] if isinstance(item, dict)
+                        ]
+                    else:
+                        candidates = [topic]
+
+                    for candidate in candidates:
+                        if len(results) >= limit:
+                            break
+                        text = _object_str(candidate.get("Text"))
+                        url = _object_str(candidate.get("FirstURL"))
+                        item = _duckduckgo_result_to_item(
+                            {
+                                "title": text.split(" - ", 1)[0] if text else url,
+                                "url": url,
+                                "snippet": text,
+                            },
+                            provider_name="duckduckgo",
+                        )
+                        if item is not None:
+                            results.append(item)
+        except (httpx.HTTPError, ValueError):
+            results = []
+
+        if len(results) >= limit:
+            return _dedupe_fetched_items(results)[:limit]
+
+        try:
+            html_response = httpx.post(
+                "https://html.duckduckgo.com/html/",
+                data={"q": query},
+                headers=headers,
+                follow_redirects=True,
+                timeout=6,
+            )
+            if html_response.status_code == 200:
+                results.extend(
+                    _parse_duckduckgo_html_results(
+                        html_response.text,
+                        limit=limit,
+                    )
+                )
+        except httpx.HTTPError:
+            pass
+
+        return _dedupe_fetched_items(results)[:limit]
 
     def _to_schema(self, article: NewsArticle) -> NewsItem:
         return NewsItem(
@@ -555,6 +915,344 @@ def _detailed_fallback_summary(item: FetchedNewsItem) -> str:
     if summary:
         return summary[:1400]
     return item.title
+
+
+def _exa_result_to_item(
+    result: dict[str, object],
+    *,
+    provider_name: str,
+) -> FetchedNewsItem | None:
+    title = _object_str(result.get("title"))
+    url = _object_str(result.get("url"))
+    if not title or not _is_https_url(url):
+        return None
+
+    highlights = result.get("highlights")
+    summary = ""
+    if isinstance(highlights, list):
+        summary = " ".join(
+            _strip_html(str(highlight)) for highlight in highlights if str(highlight)
+        )
+    if not summary:
+        summary = _object_str(result.get("summary")) or _object_str(result.get("text"))
+
+    return FetchedNewsItem(
+        title=_strip_html(title),
+        url=url,
+        source_name=_source_name_from_url(url),
+        source_url=_source_origin(url),
+        image_url=_first_https_value(
+            [
+                result.get("image"),
+                result.get("imageUrl"),
+                result.get("favicon"),
+            ]
+        ),
+        published_at=_parse_datetime_value(
+            result.get("publishedDate") or result.get("published_date")
+        ),
+        summary=_strip_html(summary),
+        provider_name=provider_name,
+    )
+
+
+def _tavily_result_to_item(
+    result: dict[str, object],
+    *,
+    provider_name: str,
+) -> FetchedNewsItem | None:
+    title = _object_str(result.get("title"))
+    url = _object_str(result.get("url"))
+    if not title or not _is_https_url(url):
+        return None
+
+    return FetchedNewsItem(
+        title=_strip_html(title),
+        url=url,
+        source_name=_source_name_from_url(url),
+        source_url=_source_origin(url),
+        image_url=_first_https_value([result.get("image_url"), result.get("image")]),
+        published_at=_parse_datetime_value(
+            result.get("published_date") or result.get("publishedDate")
+        ),
+        summary=_strip_html(_object_str(result.get("content"))),
+        provider_name=provider_name,
+    )
+
+
+def _brave_result_to_item(
+    result: dict[str, object],
+    *,
+    provider_name: str,
+) -> FetchedNewsItem | None:
+    title = _object_str(result.get("title"))
+    url = _object_str(result.get("url"))
+    if not title or not _is_https_url(url):
+        return None
+
+    source_name = _source_name_from_url(url)
+    meta_url = result.get("meta_url")
+    if isinstance(meta_url, dict):
+        source_name = _object_str(meta_url.get("hostname")) or source_name
+
+    image_url = None
+    thumbnail = result.get("thumbnail")
+    if isinstance(thumbnail, dict):
+        image_url = _first_https_value([thumbnail.get("src"), thumbnail.get("url")])
+
+    return FetchedNewsItem(
+        title=_strip_html(title),
+        url=url,
+        source_name=source_name,
+        source_url=_source_origin(url),
+        image_url=image_url,
+        published_at=_parse_datetime_value(
+            result.get("page_age") or result.get("published_date")
+        ),
+        summary=_strip_html(_object_str(result.get("description"))),
+        provider_name=provider_name,
+    )
+
+
+def _duckduckgo_result_to_item(
+    result: dict[str, object],
+    *,
+    provider_name: str,
+) -> FetchedNewsItem | None:
+    title = _strip_html(_object_str(result.get("title")))
+    url = _decode_duckduckgo_redirect(_object_str(result.get("url")))
+    if not title or not _is_https_url(url):
+        return None
+
+    return FetchedNewsItem(
+        title=title,
+        url=url,
+        source_name=_source_name_from_url(url),
+        source_url=_source_origin(url),
+        image_url=None,
+        published_at=None,
+        summary=_strip_html(_object_str(result.get("snippet"))),
+        provider_name=provider_name,
+    )
+
+
+def _parse_duckduckgo_html_results(
+    html_text: str,
+    *,
+    limit: int,
+) -> list[FetchedNewsItem]:
+    results: list[FetchedNewsItem] = []
+    pattern = re.compile(
+        r'<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="(?P<href>[^"]+)"[^>]*>'
+        r"(?P<title>.*?)</a>"
+        r"(?:.*?<a[^>]*class=\"[^\"]*result__snippet[^\"]*\"[^>]*>"
+        r"(?P<snippet>.*?)</a>)?",
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+
+    for match in pattern.finditer(html_text):
+        item = _duckduckgo_result_to_item(
+            {
+                "title": unescape(match.group("title") or ""),
+                "url": unescape(match.group("href") or ""),
+                "snippet": unescape(match.group("snippet") or ""),
+            },
+            provider_name="duckduckgo",
+        )
+        if item is None:
+            continue
+        results.append(item)
+        if len(results) >= limit:
+            break
+    return results
+
+
+def _decode_duckduckgo_redirect(url: str) -> str:
+    if not url:
+        return ""
+    parsed = urlparse(url)
+    if parsed.netloc.endswith("duckduckgo.com") and parsed.path.startswith("/l/"):
+        redirect_url = parse_qs(parsed.query).get("uddg", [""])[0]
+        if redirect_url:
+            return unescape(redirect_url)
+    return url
+
+
+def _dedupe_fetched_items(items: list[FetchedNewsItem]) -> list[FetchedNewsItem]:
+    deduped: dict[str, FetchedNewsItem] = {}
+    for item in items:
+        deduped.setdefault(_canonical_url_key(item.url), item)
+    return list(deduped.values())
+
+
+def _fetch_article_enrichment(url: str) -> ArticleEnrichment:
+    request = Request(
+        url,
+        headers={
+            "Accept": "text/html,application/xhtml+xml",
+            "User-Agent": (
+                "Mozilla/5.0 (compatible; CroxNewsMVP/0.1; "
+                "+https://try.croxz.in)"
+            ),
+        },
+    )
+    try:
+        with urlopen(request, timeout=5) as response:
+            html = response.read().decode("utf-8", errors="ignore")
+    except (OSError, UnicodeDecodeError, ValueError):
+        return ArticleEnrichment()
+
+    image_url = _absolute_https_url(
+        _extract_meta_content(
+            html,
+            [
+                "og:image",
+                "twitter:image",
+                "twitter:image:src",
+            ],
+        ),
+        url,
+    )
+    summary = _strip_html(
+        _extract_meta_content(
+            html,
+            [
+                "og:description",
+                "twitter:description",
+                "description",
+            ],
+        )
+    )
+    text_summary = _extract_article_text_summary(html)
+    return ArticleEnrichment(
+        image_url=image_url,
+        summary=summary[:700],
+        text_summary=text_summary[:1400],
+    )
+
+
+def _extract_meta_content(html: str, names: list[str]) -> str:
+    for name in names:
+        escaped_name = re.escape(name)
+        forward = re.search(
+            (
+                r"<meta\b(?=[^>]*(?:property|name)=['\"]"
+                + escaped_name
+                + r"['\"])[^>]*\bcontent=['\"]([^'\"]+)['\"][^>]*>"
+            ),
+            html,
+            re.IGNORECASE,
+        )
+        if forward:
+            return unescape(forward.group(1)).strip()
+
+        reverse = re.search(
+            (
+                r"<meta\b(?=[^>]*\bcontent=['\"]([^'\"]+)['\"])[^>]*"
+                r"(?:property|name)=['\"]"
+                + escaped_name
+                + r"['\"][^>]*>"
+            ),
+            html,
+            re.IGNORECASE,
+        )
+        if reverse:
+            return unescape(reverse.group(1)).strip()
+    return ""
+
+
+def _extract_article_text_summary(html: str) -> str:
+    html = re.sub(
+        r"<(script|style|noscript|svg)\b[\s\S]*?</\1>",
+        " ",
+        html,
+        flags=re.IGNORECASE,
+    )
+    paragraphs = re.findall(r"<p\b[^>]*>([\s\S]*?)</p>", html, re.IGNORECASE)
+    cleaned: list[str] = []
+    for paragraph in paragraphs:
+        text = _strip_html(paragraph)
+        if len(text) < 45:
+            continue
+        if _looks_like_boilerplate(text):
+            continue
+        cleaned.append(text)
+        if len(" ".join(cleaned)) >= 900:
+            break
+    return " ".join(cleaned)
+
+
+def _looks_like_boilerplate(value: str) -> bool:
+    normalized = value.lower()
+    boilerplate_terms = [
+        "subscribe",
+        "advertisement",
+        "cookie",
+        "sign up",
+        "all rights reserved",
+        "download our app",
+        "follow us",
+    ]
+    return any(term in normalized for term in boilerplate_terms)
+
+
+def _is_weak_summary(summary: str, title: str) -> bool:
+    normalized_summary = re.sub(r"\W+", " ", summary).strip().lower()
+    normalized_title = re.sub(r"\W+", " ", title).strip().lower()
+    if not normalized_summary:
+        return True
+    return normalized_summary == normalized_title
+
+
+def _absolute_https_url(value: str, base_url: str) -> str | None:
+    if not value:
+        return None
+    absolute_url = urljoin(base_url, value)
+    return absolute_url if _is_https_url(absolute_url) else None
+
+
+def _object_str(value: object) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _first_https_value(values: list[object]) -> str | None:
+    for value in values:
+        text = _object_str(value)
+        if _is_https_url(text):
+            return text
+    return None
+
+
+def _source_origin(url: str) -> str | None:
+    parsed = urlparse(url)
+    if not parsed.scheme or not parsed.netloc:
+        return None
+    return f"{parsed.scheme}://{parsed.netloc}"
+
+
+def _source_name_from_url(url: str) -> str:
+    parsed = urlparse(url)
+    hostname = parsed.netloc.removeprefix("www.")
+    return hostname or "News source"
+
+
+def _canonical_url_key(url: str) -> str:
+    parsed = urlparse(url)
+    path = parsed.path.rstrip("/") or "/"
+    return f"{parsed.scheme}://{parsed.netloc.lower()}{path}"
+
+
+def _parse_datetime_value(value: object) -> datetime | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip()
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return _parse_pub_date(text)
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=UTC)
+    return parsed
 
 
 def _extract_image_url(item: ElementTree.Element) -> str | None:
