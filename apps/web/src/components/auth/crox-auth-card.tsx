@@ -15,7 +15,6 @@ import {
   CheckCircle2,
   Globe2,
   KeyRound,
-  Link2,
   LockKeyhole,
   Loader2,
   Mail,
@@ -41,24 +40,6 @@ const issueSnapshots = [
   "Public funds",
   "Health access",
   "Water safety",
-];
-
-const authHighlights = [
-  {
-    icon: UsersRound,
-    title: "Open to all",
-    body: "Every account starts with ordinary access.",
-  },
-  {
-    icon: ShieldCheck,
-    title: "Built on trust",
-    body: "Special roles are reviewed separately.",
-  },
-  {
-    icon: Link2,
-    title: "Real-world impact",
-    body: "Contributions remain connected to public issues.",
-  },
 ];
 
 const publicPrinciples = ["People", "Issues", "Evidence", "Action"];
@@ -821,26 +802,6 @@ export function CroxAuthCard({ mode }: CroxAuthCardProps) {
                 </div>
               </Show>
 
-              <div className="grid gap-0 overflow-hidden rounded-2xl bg-emerald-50/85 ring-1 ring-emerald-100 sm:grid-cols-3">
-                {authHighlights.map((item) => {
-                  const Icon = item.icon;
-
-                  return (
-                    <div
-                      key={item.title}
-                      className="border-b border-emerald-100 p-4 last:border-b-0 sm:border-b-0 sm:border-r sm:last:border-r-0"
-                    >
-                      <Icon className="mb-3 size-5 text-emerald-600" aria-hidden="true" />
-                      <p className="text-xs font-extrabold text-[#2b302e]">
-                        {item.title}
-                      </p>
-                      <p className="mt-1 text-[11px] leading-4 text-[#68706c]">
-                        {item.body}
-                      </p>
-                    </div>
-                  );
-                })}
-              </div>
             </div>
           </section>
         </div>

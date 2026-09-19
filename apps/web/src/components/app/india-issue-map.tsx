@@ -16,6 +16,7 @@ import {
 
 import { issueRooms } from "@/lib/crox-data";
 import type { IssueRoom } from "@/lib/crox-data";
+import { ensureMapLibreWorkerUrl } from "@/lib/maplibre-worker";
 
 type IndiaIssueMapProps = {
   large?: boolean;
@@ -169,6 +170,8 @@ function IssueMapCanvas({
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
+
+    ensureMapLibreWorkerUrl();
 
     const map = new Map({
       container: containerRef.current,
