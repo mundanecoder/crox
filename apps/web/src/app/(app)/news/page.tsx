@@ -4,7 +4,15 @@
 
 import { useAuth } from "@clerk/nextjs";
 import { Icon } from "@iconify/react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { Button } from "@/components/ui/button";
 import { useCurrentCroxUser } from "@/hooks/current-crox-user-provider";
@@ -15,6 +23,7 @@ import {
   type NewsScope,
 } from "@/lib/crox-news";
 import { can } from "@/lib/crox-permissions";
+import { croxQueryKeys } from "@/lib/crox-query-keys";
 import { cn } from "@/lib/utils";
 
 const newsScopes = [
@@ -85,13 +94,12 @@ export default function NewsPage() {
   const topicRailRef = useRef<HTMLDivElement | null>(null);
   const [scope, setScope] = useState<NewsScope>("india");
   const [query, setQuery] = useState("");
+  const deferredQuery = useDeferredValue(query);
   const [state, setState] = useState("Assam");
   const [district, setDistrict] = useState("Guwahati");
-  const [feed, setFeed] = useState<NewsItem[]>([]);
   const [selectedNewsId, setSelectedNewsId] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
   const [isIngesting, setIsIngesting] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [actionErrorMessage, setActionErrorMessage] = useState<string | null>(null);
   const [ingestMessage, setIngestMessage] = useState<string | null>(null);
   const [scrapeProgress, setScrapeProgress] = useState<{
     current: number;
@@ -99,6 +107,7 @@ export default function NewsPage() {
     filter: string;
   } | null>(null);
   const canIngestNews = can(user, "moderation:review_issue_request");
+  const queryClient = useQueryClient();
 
   const activeLocation = useMemo(() => {
     if (scope === "world") return "World";
@@ -107,33 +116,61 @@ export default function NewsPage() {
     return [district, state].filter(Boolean).join(", ") || "Select district";
   }, [district, scope, state]);
 
-  async function loadNews() {
-    setIsLoading(true);
-    setErrorMessage(null);
-    setIngestMessage(null);
+  const newsFilters = useMemo(
+    () => ({
+      scope,
+      query: deferredQuery,
+      state: scope === "state" || scope === "district" ? state : undefined,
+      district: scope === "district" ? district : undefined,
+      limit: newsListLimit,
+    }),
+    [deferredQuery, district, scope, state],
+  );
 
-    try {
-      const nextFeed = await listNews({
-        scope,
-        query,
-        state: scope === "state" || scope === "district" ? state : undefined,
-        district: scope === "district" ? district : undefined,
-        limit: newsListLimit,
-      });
-      setFeed(nextFeed.items);
-    } catch (error) {
-      setFeed([]);
-      setErrorMessage(
-        error instanceof Error ? error.message : "Latest news could not be loaded.",
-      );
-    } finally {
-      setIsLoading(false);
-    }
+  const newsQuery = useQuery({
+    queryKey: croxQueryKeys.news.list(newsFilters),
+    queryFn: () => listNews(newsFilters),
+    placeholderData: (previousData) => previousData,
+  });
+
+  const feed = newsQuery.data?.items ?? [];
+  const isInitialLoading = newsQuery.isPending && !newsQuery.data;
+  const queryErrorMessage =
+    newsQuery.error instanceof Error
+      ? newsQuery.error.message
+      : newsQuery.error
+        ? "Latest news could not be loaded."
+        : null;
+  const errorMessage = actionErrorMessage ?? queryErrorMessage;
+
+  function clearNewsMessages() {
+    setActionErrorMessage(null);
+    setIngestMessage(null);
+  }
+
+  function updateScope(nextScope: NewsScope) {
+    clearNewsMessages();
+    setScope(nextScope);
+  }
+
+  function updateQuery(nextQuery: string) {
+    clearNewsMessages();
+    setQuery(nextQuery);
+  }
+
+  function updateState(nextState: string) {
+    clearNewsMessages();
+    setState(nextState);
+  }
+
+  function updateDistrict(nextDistrict: string) {
+    clearNewsMessages();
+    setDistrict(nextDistrict);
   }
 
   async function scrapeLatestNews() {
     setIsIngesting(true);
-    setErrorMessage(null);
+    setActionErrorMessage(null);
     setIngestMessage(null);
     setScrapeProgress(null);
 
@@ -166,27 +203,28 @@ export default function NewsPage() {
         response.items.forEach((item) => mergedItems.set(item.id, item));
       }
 
-      const refreshedFeed = await listNews({
-        scope,
-        query,
-        state: scope === "state" || scope === "district" ? state : undefined,
-        district: scope === "district" ? district : undefined,
-        limit: newsListLimit,
+      const refreshedFeed = await queryClient.fetchQuery({
+        queryKey: croxQueryKeys.news.list(newsFilters),
+        queryFn: () => listNews(newsFilters),
+        staleTime: 0,
       });
       refreshedFeed.items.forEach((item) => mergedItems.set(item.id, item));
 
-      setFeed(Array.from(mergedItems.values()).slice(0, newsListLimit));
+      queryClient.setQueryData(croxQueryKeys.news.list(newsFilters), {
+        ...refreshedFeed,
+        items: Array.from(mergedItems.values()).slice(0, newsListLimit),
+      });
+      await queryClient.invalidateQueries({ queryKey: croxQueryKeys.news.all });
       setIngestMessage(
         `Ran ${filters.length} filters; fetched ${fetchedCount}; stored ${ingestedCount} new.`,
       );
     } catch (error) {
-      setErrorMessage(
+      setActionErrorMessage(
         error instanceof Error ? error.message : "Latest news could not be ingested.",
       );
     } finally {
       setIsIngesting(false);
       setScrapeProgress(null);
-      setIsLoading(false);
     }
   }
 
@@ -211,15 +249,6 @@ export default function NewsPage() {
     setSelectedNewsId(null);
     updateStoryUrl(null, "replace");
   }
-
-  useEffect(() => {
-    const timeoutId = window.setTimeout(() => {
-      void loadNews();
-    }, 250);
-
-    return () => window.clearTimeout(timeoutId);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [district, query, scope, state]);
 
   useEffect(() => {
     function syncStoryFromUrl() {
@@ -259,17 +288,21 @@ export default function NewsPage() {
               type="button"
               size="sm"
               variant="secondary"
-              onClick={() => void loadNews()}
-              disabled={isLoading || isIngesting}
+              onClick={() => {
+                setActionErrorMessage(null);
+                setIngestMessage(null);
+                void newsQuery.refetch();
+              }}
+              disabled={newsQuery.isFetching || isIngesting}
               className="h-8"
             >
               <Icon
                 icon={
-                  isLoading
+                  newsQuery.isFetching
                     ? "material-symbols:progress-activity"
                     : "material-symbols:refresh-rounded"
                 }
-                className={cn("size-4", isLoading && "animate-spin")}
+                className={cn("size-4", newsQuery.isFetching && "animate-spin")}
                 aria-hidden="true"
               />
               Refresh
@@ -279,7 +312,7 @@ export default function NewsPage() {
                 type="button"
                 size="sm"
                 onClick={() => void scrapeLatestNews()}
-                disabled={isLoading || isIngesting}
+                disabled={newsQuery.isFetching || isIngesting}
                 className="h-8"
               >
                 <Icon
@@ -302,7 +335,7 @@ export default function NewsPage() {
             <button
               key={item.value}
               type="button"
-              onClick={() => setScope(item.value)}
+              onClick={() => updateScope(item.value)}
               className={cn(
                 "shrink-0 rounded-lg px-3 py-2 text-[11px] font-black transition",
                 scope === item.value
@@ -331,7 +364,7 @@ export default function NewsPage() {
                 />
                 <input
                   value={query}
-                  onChange={(event) => setQuery(event.target.value)}
+                  onChange={(event) => updateQuery(event.target.value)}
                   placeholder="Search public-interest news"
                   className="h-11 w-full min-w-0 max-w-full rounded-lg bg-background pl-9 pr-3 text-sm font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
                 />
@@ -346,7 +379,7 @@ export default function NewsPage() {
                   </span>
                   <select
                     value={state}
-                    onChange={(event) => setState(event.target.value)}
+                    onChange={(event) => updateState(event.target.value)}
                     className="h-11 w-full rounded-lg bg-background px-3 text-sm font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
                   >
                     {indianStates.map((item) => (
@@ -365,7 +398,7 @@ export default function NewsPage() {
                   </span>
                   <input
                     value={district}
-                    onChange={(event) => setDistrict(event.target.value)}
+                    onChange={(event) => updateDistrict(event.target.value)}
                     placeholder="Example: Guwahati, Kamrup, Mumbai"
                     className="h-11 w-full rounded-lg bg-background px-3 text-sm font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
                   />
@@ -392,7 +425,7 @@ export default function NewsPage() {
                   <button
                     key={topic}
                     type="button"
-                    onClick={() => setQuery(topic)}
+                    onClick={() => updateQuery(topic)}
                     className={cn(
                       "min-w-fit shrink-0 rounded-full px-3 py-1.5 text-xs font-bold ring-1 transition",
                       query === topic
@@ -467,7 +500,11 @@ export default function NewsPage() {
                 type="button"
                 size="sm"
                 variant="secondary"
-                onClick={() => void loadNews()}
+                onClick={() => {
+                  setActionErrorMessage(null);
+                  void newsQuery.refetch();
+                }}
+                disabled={newsQuery.isFetching}
               >
                 Retry
               </Button>
@@ -475,7 +512,7 @@ export default function NewsPage() {
           </section>
         ) : null}
 
-        {isLoading ? (
+        {isInitialLoading ? (
           <div className="space-y-3">
             {Array.from({ length: 5 }).map((_, index) => (
               <div
@@ -486,14 +523,14 @@ export default function NewsPage() {
           </div>
         ) : null}
 
-        {!isLoading && !errorMessage && feed.length === 0 ? (
+        {!isInitialLoading && !errorMessage && feed.length === 0 ? (
           <section className="rounded-xl bg-muted/18 p-5 text-sm text-muted-foreground ring-1 ring-border/20 dark:ring-white/8">
             No stored headlines found for this filter. Moderators can scrape
             latest news for this location and topic.
           </section>
         ) : null}
 
-        {!isLoading && feed.length > 0 ? (
+        {!isInitialLoading && feed.length > 0 ? (
           <div className="space-y-3">
             {feed.map((item) => (
               <NewsCard

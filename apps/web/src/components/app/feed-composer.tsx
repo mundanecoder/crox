@@ -27,6 +27,7 @@ import {
   type IssueRequestAttachmentUploadProgress,
 } from "@/lib/crox-issue-requests";
 import {
+  can,
   isCroxAccountRestricted,
   type CroxUser,
 } from "@/lib/crox-permissions";
@@ -66,9 +67,12 @@ type IssueCoordinates = {
 export function FeedComposer() {
   const { getToken, isSignedIn } = useAuth();
   const { user } = useUser();
-  const { user: croxUser } = useCurrentCroxUser();
+  const { user: croxUser, isLoading: isCroxUserLoading } = useCurrentCroxUser();
+  const canCreateIssueRequest = can(croxUser, "issue_request:create");
   const restrictionMessage = getRestrictionMessage(croxUser);
-  const isAccountRestricted = isCroxAccountRestricted(croxUser);
+  const requestUnavailableMessage = isCroxUserLoading
+    ? "Checking room request access."
+    : restrictionMessage;
   const [ownershipMode, setOwnershipMode] =
     useState<IssueOwnershipMode>("public_issue");
   const [roomType, setRoomType] = useState<RoomType>("issue");
@@ -148,8 +152,8 @@ export function FeedComposer() {
       return;
     }
 
-    if (isAccountRestricted) {
-      setErrorMessage(restrictionMessage);
+    if (!canCreateIssueRequest) {
+      setErrorMessage(requestUnavailableMessage);
       return;
     }
 
@@ -350,20 +354,22 @@ export function FeedComposer() {
               <button
                 type="button"
                 onClick={() => {
-                  if (isAccountRestricted) {
-                    setErrorMessage(restrictionMessage);
+                  if (!canCreateIssueRequest) {
+                    setErrorMessage(requestUnavailableMessage);
                     return;
                   }
                   setIsExpanded(true);
                 }}
                 className={cn(
                   "min-h-10 min-w-0 flex-1 rounded-lg bg-background/70 px-3 text-left text-xs font-semibold text-muted-foreground ring-1 ring-border/20 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand",
-                  isAccountRestricted
+                  !canCreateIssueRequest
                     ? "cursor-not-allowed opacity-70"
                     : "hover:bg-background hover:text-foreground",
                 )}
               >
-                Request a room for moderator review
+                {canCreateIssueRequest
+                  ? "Request a room for moderator review"
+                  : requestUnavailableMessage}
               </button>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
@@ -372,23 +378,31 @@ export function FeedComposer() {
                 size="sm"
                 className={cn(
                   "h-8 rounded-lg px-2.5 text-[11px] font-black",
-                  isAccountRestricted
+                  !canCreateIssueRequest
                     ? "bg-muted text-muted-foreground hover:bg-muted"
                     : "bg-brand text-primary-foreground hover:bg-brand/90",
                 )}
-                aria-disabled={isAccountRestricted}
+                aria-disabled={!canCreateIssueRequest}
                 onClick={() => {
-                  if (isAccountRestricted) {
-                    setErrorMessage(restrictionMessage);
+                  if (!canCreateIssueRequest) {
+                    setErrorMessage(requestUnavailableMessage);
                     return;
                   }
                   setIsExpanded(true);
                 }}
               >
-                <Icon icon="material-symbols:add-rounded" className="size-3.5" aria-hidden="true" />
-                Request
+                <Icon
+                  icon={
+                    canCreateIssueRequest
+                      ? "material-symbols:add-rounded"
+                      : "material-symbols:lock-clock-rounded"
+                  }
+                  className="size-3.5"
+                  aria-hidden="true"
+                />
+                {canCreateIssueRequest ? "Request" : "Locked"}
               </Button>
-              {isAccountRestricted ? (
+              {!canCreateIssueRequest ? (
                 <Button
                   type="button"
                   size="sm"
@@ -449,7 +463,7 @@ export function FeedComposer() {
             type="submit"
             size="sm"
             className="h-9 bg-brand px-3 text-xs text-primary-foreground hover:bg-brand/90"
-            disabled={isSubmitting}
+            disabled={isSubmitting || !canCreateIssueRequest}
           >
             <Icon icon="material-symbols:send-rounded" className="size-3.5" aria-hidden="true" />
             {submissionProgress
@@ -1032,7 +1046,9 @@ function submissionProgressLabel(progress: IssueSubmissionProgress) {
 }
 
 function getRestrictionMessage(user: CroxUser | null) {
-  if (!isCroxAccountRestricted(user)) return "Your account cannot post right now.";
+  if (!isCroxAccountRestricted(user)) {
+    return "Room requests are not enabled for this account.";
+  }
   const reason = user?.restriction_reason || "Contact support for details.";
 
   if (user?.account_status === "banned") {

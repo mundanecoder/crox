@@ -145,6 +145,7 @@ class ClerkAuthMiddleware(BaseHTTPMiddleware):
         return (
             path in PUBLIC_PATHS
             or _is_public_issue_path(path, method)
+            or _is_public_media_path(path, method)
             or _is_public_profile_path(path, method)
             or path.startswith("/docs/")
             or path.startswith("/static/")
@@ -171,6 +172,12 @@ def _is_public_issue_path(path: str, method: str) -> bool:
         issue_slug = slug.removesuffix("/video-updates")
         return bool(issue_slug) and "/" not in issue_slug
     return False
+
+
+def _is_public_media_path(path: str, method: str) -> bool:
+    if method != "GET":
+        return False
+    return path.startswith("/api/v1/media/public/")
 
 
 def _is_public_profile_path(path: str, method: str) -> bool:

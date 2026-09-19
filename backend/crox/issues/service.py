@@ -670,6 +670,26 @@ class IssueService:
             user_id=actor.user_id,
         )
 
+    def get_public_evidence(self, attachment_id: str):
+        row = self._repository.get_public_evidence_with_issue(attachment_id)
+        if row is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Evidence file not found.",
+            )
+        attachment, _issue = row
+        return attachment
+
+    def get_public_primary_image(self, slug: str):
+        issue = self._get_public_issue_by_slug(slug)
+        attachment = self._repository.get_current_public_primary_image(issue)
+        if attachment is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Issue image not found.",
+            )
+        return attachment
+
     def get_engagement_for_actor(self, *, slug: str, actor: ActorContext) -> dict[str, object]:
         issue = self._get_public_issue_by_slug(slug)
         return {

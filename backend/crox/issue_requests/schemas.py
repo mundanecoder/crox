@@ -2,8 +2,13 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from crox.issue_requests.evidence_policy import EvidenceAction
 from crox.issue_requests.models import (
+    IssueRequestAttachmentVisibility,
+    IssueRequestEvidenceReasonCode,
+    IssueRequestEvidenceType,
     IssueRequestAttachmentStatus,
+    IssueRequestStorageCleanupStatus,
     DuplicateCheckStatus,
     IssueClipPolicy,
     IssueCommentPolicy,
@@ -73,9 +78,9 @@ class IssueRequestCreate(BaseModel):
     scope: str = Field(min_length=2, max_length=40)
     state: str | None = Field(default=None, max_length=80)
     district: str | None = Field(default=None, max_length=80)
-    location: str = Field(min_length=2, max_length=160)
-    latitude: float = Field(ge=-90, le=90)
-    longitude: float = Field(ge=-180, le=180)
+    location: str | None = Field(default=None, max_length=160)
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
     evidence_note: str = Field(default="", max_length=1200)
     show_creator_name: bool = False
     requested_help_types: list[str] = Field(default_factory=list, max_length=8)
@@ -154,9 +159,68 @@ class IssueRequestCreate(BaseModel):
             return None
         return value or None
 
+    @model_validator(mode="after")
+    def validate_scope_geography(self) -> "IssueRequestCreate":
+        scope_key = _scope_key(self.scope)
+        location = self.location.strip() if self.location else ""
+        location_district, location_state = _location_parts(location)
+
+        if (self.latitude is None) != (self.longitude is None):
+            raise ValueError("Latitude and longitude must be provided together.")
+
+        if scope_key == "locality":
+            if not self.state and location_state:
+                self.state = location_state
+            if not self.state:
+                raise ValueError("Locality requests require a state.")
+            if not location:
+                raise ValueError("Locality requests require a primary place name.")
+            self.location = location
+            return self
+
+        if scope_key == "district":
+            if not self.state and location_state:
+                self.state = location_state
+            if not self.district and location_district:
+                self.district = location_district
+            if not self.state:
+                raise ValueError("District requests require a state.")
+            if not self.district:
+                raise ValueError("District requests require a district.")
+            self.location = location or f"{self.district}, {self.state}"
+            return self
+
+        if scope_key == "state":
+            if not self.state and location:
+                self.state = location
+            if not self.state:
+                raise ValueError("State-wide requests require a state.")
+            self.location = location or self.state
+            return self
+
+        if scope_key == "india_wide":
+            self.location = location or "India-wide"
+            return self
+
+        if not location:
+            raise ValueError("Room requests require a primary place name.")
+        self.location = location
+        return self
+
 
 class IssueRequestUpdate(IssueRequestCreate):
     pass
+
+
+def _scope_key(value: str) -> str:
+    return value.strip().lower().replace("-", "_").replace(" ", "_")
+
+
+def _location_parts(value: str) -> tuple[str | None, str | None]:
+    parts = [part.strip() for part in value.split(",") if part.strip()]
+    if len(parts) < 2:
+        return (None, None)
+    return (parts[0], parts[-1])
 
 
 class IssueRequestResponse(BaseModel):
@@ -289,11 +353,154 @@ class IssueRequestAttachmentReview(BaseModel):
 
     @model_validator(mode="after")
     def require_final_attachment_status(self) -> "IssueRequestAttachmentReview":
-        if self.status == IssueRequestAttachmentStatus.SUBMITTED:
+        if self.status not in {
+            IssueRequestAttachmentStatus.APPROVED,
+            IssueRequestAttachmentStatus.REJECTED,
+        }:
             raise ValueError("Attachment review status must be approved or rejected.")
         if self.status == IssueRequestAttachmentStatus.REJECTED and not self.review_reason.strip():
             raise ValueError("A rejection reason is required.")
         return self
+
+
+class IssueRequestAttachmentHide(BaseModel):
+    reason_code: IssueRequestEvidenceReasonCode
+    internal_reason: str = Field(min_length=5, max_length=1200)
+    public_reason: str | None = Field(default=None, max_length=1200)
+
+    @field_validator("internal_reason", "public_reason", mode="before")
+    @classmethod
+    def strip_hide_reasons(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return value.strip()
+
+    @field_validator("internal_reason")
+    @classmethod
+    def require_internal_reason_text(cls, value: str) -> str:
+        if not value:
+            raise ValueError("An internal reason is required.")
+        return value
+
+    @field_validator("public_reason")
+    @classmethod
+    def normalize_public_reason(cls, value: str | None) -> str | None:
+        return value or None
+
+
+class IssueRequestAttachmentRemovalRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason_code: IssueRequestEvidenceReasonCode
+    public_reason: str = Field(min_length=5, max_length=1200)
+
+    @field_validator("public_reason", mode="before")
+    @classmethod
+    def strip_public_reason(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return value.strip()
+
+    @field_validator("public_reason")
+    @classmethod
+    def require_public_reason_text(cls, value: str) -> str:
+        if not value:
+            raise ValueError("A public removal reason is required.")
+        return value
+
+
+class IssueRequestAttachmentRemovalDenial(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    public_reason: str = Field(min_length=5, max_length=1200)
+
+    @field_validator("public_reason", mode="before")
+    @classmethod
+    def strip_public_reason(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return value.strip()
+
+    @field_validator("public_reason")
+    @classmethod
+    def require_public_reason_text(cls, value: str) -> str:
+        if not value:
+            raise ValueError("A public denial reason is required.")
+        return value
+
+
+class IssueRequestAttachmentRemovalApproval(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason_code: IssueRequestEvidenceReasonCode
+    public_reason: str = Field(min_length=5, max_length=1200)
+
+    @field_validator("public_reason", mode="before")
+    @classmethod
+    def strip_public_reason(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return value.strip()
+
+    @field_validator("public_reason")
+    @classmethod
+    def require_public_reason_text(cls, value: str) -> str:
+        if not value:
+            raise ValueError("A public approval reason is required.")
+        return value
+
+
+class IssueRequestAttachmentRestore(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    internal_reason: str = Field(min_length=5, max_length=1200)
+    public_reason: str | None = Field(default=None, max_length=1200)
+
+    @field_validator("internal_reason", "public_reason", mode="before")
+    @classmethod
+    def strip_reasons(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return value.strip()
+
+    @field_validator("internal_reason")
+    @classmethod
+    def require_internal_reason_text(cls, value: str) -> str:
+        if not value:
+            raise ValueError("An internal restoration reason is required.")
+        return value
+
+    @field_validator("public_reason")
+    @classmethod
+    def normalize_public_reason(cls, value: str | None) -> str | None:
+        return value or None
+
+
+class IssueRequestAttachmentForceRemove(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason_code: IssueRequestEvidenceReasonCode
+    internal_reason: str = Field(min_length=5, max_length=1200)
+    public_reason: str | None = Field(default=None, max_length=1200)
+
+    @field_validator("internal_reason", "public_reason", mode="before")
+    @classmethod
+    def strip_reasons(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return value.strip()
+
+    @field_validator("internal_reason")
+    @classmethod
+    def require_internal_reason_text(cls, value: str) -> str:
+        if not value:
+            raise ValueError("An internal force-removal reason is required.")
+        return value
+
+    @field_validator("public_reason")
+    @classmethod
+    def normalize_public_reason(cls, value: str | None) -> str | None:
+        return value or None
 
 
 class IssueRequestAssignment(BaseModel):
@@ -326,28 +533,66 @@ class IssueRequestAttachmentUploadResponse(BaseModel):
 
 class IssueRequestAttachmentCreate(BaseModel):
     attachment_type: IssueRequestAttachmentType = IssueRequestAttachmentType.OTHER
+    evidence_type: IssueRequestEvidenceType = IssueRequestEvidenceType.OTHER
     file_name: str = Field(min_length=1, max_length=255)
     content_type: str = Field(min_length=1, max_length=160)
     size_bytes: int = Field(gt=0, le=100 * 1024 * 1024)
     storage_key: str = Field(min_length=1, max_length=512)
 
 
-class IssueRequestAttachmentResponse(BaseModel):
+class IssueRequestAttachmentReplacementCreate(IssueRequestAttachmentCreate):
+    pass
+
+
+class IssueRequestAttachmentUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    evidence_type: IssueRequestEvidenceType
+
+
+class _IssueRequestAttachmentResponseBase(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: str
     issue_request_id: str
-    uploader_user_id: str
     attachment_type: IssueRequestAttachmentType
+    evidence_type: IssueRequestEvidenceType
+    replaces_evidence_id: str | None
     file_name: str
     content_type: str
     size_bytes: int
-    storage_key: str
     status: IssueRequestAttachmentStatus
-    reviewed_by_user_id: str | None
+    visibility: IssueRequestAttachmentVisibility
     review_reason: str | None
+    public_reason: str | None
     reviewed_at: datetime | None
     created_at: datetime
+    allowed_actions: list[EvidenceAction] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def require_valid_attachment_state(self) -> "_IssueRequestAttachmentResponseBase":
+        from crox.issue_requests.models import is_valid_attachment_state
+
+        if not is_valid_attachment_state(
+            status=self.status,
+            visibility=self.visibility,
+        ):
+            raise ValueError("Attachment status and visibility combination is invalid.")
+        return self
+
+
+class IssueRequestAttachmentRequesterResponse(_IssueRequestAttachmentResponseBase):
+    pass
+
+
+class IssueRequestAttachmentModeratorResponse(_IssueRequestAttachmentResponseBase):
+    uploader_user_id: str
+    reviewed_by_user_id: str | None
+    removal_reason_code: IssueRequestEvidenceReasonCode | None
+    removed_at: datetime | None
+    removed_by_user_id: str | None
+    internal_reason: str | None
+    storage_cleanup_status: IssueRequestStorageCleanupStatus
 
 
 class IssueRequestAttachmentDownloadResponse(BaseModel):
