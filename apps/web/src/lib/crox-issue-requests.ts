@@ -16,6 +16,23 @@ import type {
 
 type GetToken = () => Promise<string | null>;
 
+export class IssueRequestApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+    this.name = "IssueRequestApiError";
+  }
+}
+
+async function issueRequestApiError(response: Response, fallback: string) {
+  return new IssueRequestApiError(
+    await croxApiErrorMessage(response, fallback),
+    response.status,
+  );
+}
+
 export type IssueRequestStatus =
   | "submitted"
   | "approved"
@@ -23,7 +40,46 @@ export type IssueRequestStatus =
   | "duplicate_redirected";
 export type DuplicateCheckStatus = "not_checked" | "clear" | "possible_duplicate";
 export type AssignedToFilter = "all" | "me" | "unassigned";
-export type IssueRequestAttachmentStatus = "submitted" | "approved" | "rejected";
+export type IssueRequestAttachmentStatus =
+  | "pending_review"
+  | "approved"
+  | "rejected"
+  | "hidden"
+  | "removal_requested"
+  | "removed"
+  | "cancelled";
+export type EvidenceAction =
+  | "evidence.view"
+  | "evidence.add"
+  | "evidence.edit_unapproved"
+  | "evidence.delete_unapproved"
+  | "evidence.review"
+  | "evidence.approve"
+  | "evidence.reject"
+  | "evidence.hide"
+  | "evidence.request_removal"
+  | "evidence.approve_removal"
+  | "evidence.deny_removal"
+  | "evidence.restore"
+  | "evidence.emergency_remove";
+export type IssueRequestEvidenceReasonCode =
+  | "privacy_risk"
+  | "personal_information"
+  | "wrong_document"
+  | "duplicate_evidence"
+  | "misleading_context"
+  | "copyright_complaint"
+  | "illegal_content"
+  | "abusive_content"
+  | "irrelevant_evidence"
+  | "fabricated_or_unverifiable"
+  | "safety_risk"
+  | "user_requested_removal";
+export type IssueRequestStorageCleanupStatus =
+  | "pending"
+  | "scheduled"
+  | "completed"
+  | "failed";
 
 export type IssueRequest = {
   id: string;
@@ -144,21 +200,46 @@ export type IssueRequestAttachmentType =
   | "audio"
   | "document"
   | "other";
+export type IssueRequestEvidenceType =
+  | "official_document"
+  | "government_link"
+  | "news_article"
+  | "photo"
+  | "video"
+  | "user_statement"
+  | "complaint_reference"
+  | "court_order"
+  | "notice"
+  | "receipt"
+  | "other";
+export type IssueRequestAttachmentVisibility = "private" | "public" | "hidden";
 
 export type IssueRequestAttachment = {
   id: string;
   issue_request_id: string;
-  uploader_user_id: string;
   attachment_type: IssueRequestAttachmentType;
+  evidence_type: IssueRequestEvidenceType;
+  replaces_evidence_id: string | null;
   file_name: string;
   content_type: string;
   size_bytes: number;
-  storage_key: string;
   status: IssueRequestAttachmentStatus;
-  reviewed_by_user_id: string | null;
+  visibility: IssueRequestAttachmentVisibility;
   review_reason: string | null;
+  public_reason: string | null;
   reviewed_at: string | null;
   created_at: string;
+  allowed_actions: EvidenceAction[];
+};
+
+export type IssueRequestAttachmentModerator = IssueRequestAttachment & {
+  uploader_user_id: string;
+  reviewed_by_user_id: string | null;
+  removal_reason_code: IssueRequestEvidenceReasonCode | null;
+  removed_at: string | null;
+  removed_by_user_id: string | null;
+  internal_reason: string | null;
+  storage_cleanup_status: IssueRequestStorageCleanupStatus;
 };
 
 export type IssueRequestAttachmentUpload = {
@@ -180,6 +261,7 @@ export type IssueRequestAttachmentUploadProgress = {
 };
 
 type IssueRequestAttachmentUploadOptions = {
+  evidenceType?: IssueRequestEvidenceType;
   fileIndex?: number;
   fileCount?: number;
   onProgress?: (progress: IssueRequestAttachmentUploadProgress) => void;
@@ -214,9 +296,9 @@ export type IssueRequestCreatePayload = {
   scope: string;
   state?: string | null;
   district?: string | null;
-  location: string;
-  latitude: number;
-  longitude: number;
+  location?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
   evidence_note: string;
   show_creator_name: boolean;
   requested_help_types: string[];
@@ -377,6 +459,67 @@ export async function uploadIssueRequestAttachment(
       content_type: contentType,
       size_bytes: file.size,
       attachment_type: attachmentTypeForFile(file),
+      evidence_type: options.evidenceType ?? "other",
+      storage_key: upload.storage_key,
+    },
+    getToken,
+  );
+}
+
+export async function uploadIssueRequestAttachmentReplacement(
+  issueRequestId: string,
+  attachmentId: string,
+  file: File,
+  evidenceType: IssueRequestEvidenceType,
+  getToken: GetToken,
+  options: IssueRequestAttachmentUploadOptions = {},
+) {
+  const contentType = file.type || "application/octet-stream";
+  const upload = await createIssueRequestAttachmentUploadUrl(
+    issueRequestId,
+    {
+      file_name: file.name,
+      content_type: contentType,
+      size_bytes: file.size,
+      attachment_type: attachmentTypeForFile(file),
+    },
+    getToken,
+  );
+
+  const uploadResponse = await uploadFileWithProgress({
+    url: upload.upload_url,
+    method: upload.method,
+    headers: upload.headers,
+    body: file,
+    onProgress: (loadedBytes, totalBytes) => {
+      options.onProgress?.({
+        fileName: file.name,
+        fileIndex: options.fileIndex ?? 1,
+        fileCount: options.fileCount ?? 1,
+        phase: "uploading",
+        loadedBytes,
+        totalBytes,
+        percent:
+          totalBytes > 0
+            ? Math.min(100, Math.round((loadedBytes / totalBytes) * 100))
+            : 0,
+      });
+    },
+  });
+
+  if (!uploadResponse.ok) {
+    throw new Error(uploadResponse.errorMessage ?? "Replacement evidence could not be uploaded.");
+  }
+
+  return createIssueRequestAttachmentReplacement(
+    issueRequestId,
+    attachmentId,
+    {
+      attachment_type: attachmentTypeForFile(file),
+      evidence_type: evidenceType,
+      file_name: file.name,
+      content_type: contentType,
+      size_bytes: file.size,
       storage_key: upload.storage_key,
     },
     getToken,
@@ -458,6 +601,7 @@ export async function createIssueRequestAttachment(
   issueRequestId: string,
   payload: {
     attachment_type: IssueRequestAttachmentType;
+    evidence_type?: IssueRequestEvidenceType;
     file_name: string;
     content_type: string;
     size_bytes: number;
@@ -478,6 +622,102 @@ export async function createIssueRequestAttachment(
     throw new Error(
       await croxApiErrorMessage(response, "Attachment could not be saved."),
     );
+  }
+
+  return (await response.json()) as IssueRequestAttachment;
+}
+
+export async function updateIssueRequestAttachment(
+  issueRequestId: string,
+  attachmentId: string,
+  payload: {
+    evidence_type: IssueRequestEvidenceType;
+  },
+  getToken: GetToken,
+) {
+  const response = await croxApiFetch(
+    `/api/v1/issue-requests/${issueRequestId}/attachments/${attachmentId}`,
+    {
+      method: "PATCH",
+      getToken,
+      body: JSON.stringify(payload),
+    },
+  );
+
+  if (!response.ok) {
+    throw await issueRequestApiError(response, "Evidence could not be updated.");
+  }
+
+  return (await response.json()) as IssueRequestAttachment;
+}
+
+export async function cancelIssueRequestAttachment(
+  issueRequestId: string,
+  attachmentId: string,
+  getToken: GetToken,
+) {
+  const response = await croxApiFetch(
+    `/api/v1/issue-requests/${issueRequestId}/attachments/${attachmentId}`,
+    {
+      method: "DELETE",
+      getToken,
+    },
+  );
+
+  if (!response.ok) {
+    throw await issueRequestApiError(response, "Evidence could not be cancelled.");
+  }
+}
+
+export async function createIssueRequestAttachmentReplacement(
+  issueRequestId: string,
+  attachmentId: string,
+  payload: {
+    attachment_type: IssueRequestAttachmentType;
+    evidence_type: IssueRequestEvidenceType;
+    file_name: string;
+    content_type: string;
+    size_bytes: number;
+    storage_key: string;
+  },
+  getToken: GetToken,
+) {
+  const response = await croxApiFetch(
+    `/api/v1/issue-requests/${issueRequestId}/attachments/${attachmentId}/replacement`,
+    {
+      method: "POST",
+      getToken,
+      body: JSON.stringify(payload),
+    },
+  );
+
+  if (!response.ok) {
+    throw await issueRequestApiError(response, "Replacement evidence could not be saved.");
+  }
+
+  return (await response.json()) as IssueRequestAttachment;
+}
+
+export async function requestIssueRequestAttachmentRemoval(
+  issueRequestId: string,
+  attachmentId: string,
+  payload: {
+    reason_code: IssueRequestEvidenceReasonCode;
+    public_reason: string;
+  },
+  getToken: GetToken,
+) {
+  const response = await croxApiFetch(
+    `/api/v1/issue-requests/${issueRequestId}/attachments/${attachmentId}/request-removal`,
+    {
+      method: "POST",
+      getToken,
+      body: JSON.stringify(payload),
+    },
+  );
+
+  if (!response.ok) {
+    throw await issueRequestApiError(response, "Evidence removal could not be requested.");
   }
 
   return (await response.json()) as IssueRequestAttachment;
@@ -611,7 +851,7 @@ export async function reviewIssueRequestAttachment(
   issueRequestId: string,
   attachmentId: string,
   payload: {
-    status: Exclude<IssueRequestAttachmentStatus, "submitted">;
+    status: Extract<IssueRequestAttachmentStatus, "approved" | "rejected">;
     review_reason: string;
   },
   getToken: GetToken,
@@ -626,12 +866,142 @@ export async function reviewIssueRequestAttachment(
   );
 
   if (!response.ok) {
-    throw new Error(
-      await croxApiErrorMessage(response, "Evidence review could not be saved."),
+    throw await issueRequestApiError(response, "Evidence review could not be saved.");
+  }
+
+  return (await response.json()) as IssueRequestAttachmentModerator;
+}
+
+export async function hideIssueRequestAttachment(
+  issueRequestId: string,
+  attachmentId: string,
+  payload: {
+    reason_code: IssueRequestEvidenceReasonCode;
+    internal_reason: string;
+    public_reason?: string;
+  },
+  getToken: GetToken,
+) {
+  const response = await croxApiFetch(
+    `/api/v1/issue-requests/${issueRequestId}/attachments/${attachmentId}/hide`,
+    {
+      method: "POST",
+      getToken,
+      body: JSON.stringify(payload),
+    },
+  );
+
+  if (!response.ok) {
+    throw await issueRequestApiError(response, "Evidence could not be hidden.");
+  }
+
+  return (await response.json()) as IssueRequestAttachmentModerator;
+}
+
+export async function denyIssueRequestAttachmentRemoval(
+  issueRequestId: string,
+  attachmentId: string,
+  payload: {
+    public_reason: string;
+  },
+  getToken: GetToken,
+) {
+  const response = await croxApiFetch(
+    `/api/v1/issue-requests/${issueRequestId}/attachments/${attachmentId}/deny-removal`,
+    {
+      method: "POST",
+      getToken,
+      body: JSON.stringify(payload),
+    },
+  );
+
+  if (!response.ok) {
+    throw await issueRequestApiError(
+      response,
+      "Evidence removal decision could not be saved.",
     );
   }
 
-  return (await response.json()) as IssueRequestAttachment;
+  return (await response.json()) as IssueRequestAttachmentModerator;
+}
+
+export async function approveIssueRequestAttachmentRemoval(
+  issueRequestId: string,
+  attachmentId: string,
+  payload: {
+    reason_code: IssueRequestEvidenceReasonCode;
+    public_reason: string;
+  },
+  getToken: GetToken,
+) {
+  const response = await croxApiFetch(
+    `/api/v1/issue-requests/${issueRequestId}/attachments/${attachmentId}/approve-removal`,
+    {
+      method: "POST",
+      getToken,
+      body: JSON.stringify(payload),
+    },
+  );
+
+  if (!response.ok) {
+    throw await issueRequestApiError(
+      response,
+      "Evidence removal decision could not be saved.",
+    );
+  }
+
+  return (await response.json()) as IssueRequestAttachmentModerator;
+}
+
+export async function restoreIssueRequestAttachment(
+  issueRequestId: string,
+  attachmentId: string,
+  payload: {
+    internal_reason: string;
+    public_reason?: string;
+  },
+  getToken: GetToken,
+) {
+  const response = await croxApiFetch(
+    `/api/v1/issue-requests/${issueRequestId}/attachments/${attachmentId}/restore`,
+    {
+      method: "POST",
+      getToken,
+      body: JSON.stringify(payload),
+    },
+  );
+
+  if (!response.ok) {
+    throw await issueRequestApiError(response, "Evidence could not be restored.");
+  }
+
+  return (await response.json()) as IssueRequestAttachmentModerator;
+}
+
+export async function forceRemoveIssueRequestAttachment(
+  issueRequestId: string,
+  attachmentId: string,
+  payload: {
+    reason_code: IssueRequestEvidenceReasonCode;
+    internal_reason: string;
+    public_reason?: string;
+  },
+  getToken: GetToken,
+) {
+  const response = await croxApiFetch(
+    `/api/v1/issue-requests/${issueRequestId}/attachments/${attachmentId}/force-remove`,
+    {
+      method: "POST",
+      getToken,
+      body: JSON.stringify(payload),
+    },
+  );
+
+  if (!response.ok) {
+    throw await issueRequestApiError(response, "Evidence could not be force removed.");
+  }
+
+  return (await response.json()) as IssueRequestAttachmentModerator;
 }
 
 export async function listIssueRequestReviewQueue(

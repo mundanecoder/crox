@@ -1,15 +1,29 @@
-from datetime import datetime
+from datetime import UTC, datetime
 
-from sqlalchemy import and_, delete, desc, func, or_, select, update
+from sqlalchemy import and_, desc, func, or_, select, update
 from sqlalchemy.orm import Session
 
+from crox.issue_requests.evidence_transitions import (
+    EvidenceLifecycleEventDraft,
+    EvidenceTransitionCommand,
+    EvidenceTransitionContext,
+    EvidenceTransitionError,
+    apply_evidence_transition,
+)
 from crox.issue_requests.models import (
     DuplicateCheckStatus,
     IssueRequestAttachment,
+    IssueRequestAttachmentEvent,
+    IssueRequestAttachmentEventType,
+    IssueRequestEvidenceType,
     IssueRequestAttachmentStatus,
     IssueRequestAttachmentType,
+    IssueRequestAttachmentVisibility,
+    visibility_for_attachment_status,
     IssueRequest,
+    IssueRequestRetentionStatus,
     IssueRequestStatus,
+    IssueRequestTombstoneReason,
 )
 
 
@@ -54,8 +68,8 @@ class IssueRequestRepository:
         state: str | None,
         district: str | None,
         location: str,
-        latitude: float,
-        longitude: float,
+        latitude: float | None,
+        longitude: float | None,
         evidence_note: str,
         show_creator_name: bool,
         requested_help_types: list[str],
@@ -115,6 +129,9 @@ class IssueRequestRepository:
             self._db.scalars(
                 select(IssueRequest)
                 .where(IssueRequest.creator_user_id == creator_user_id)
+                .where(
+                    IssueRequest.retention_status == IssueRequestRetentionStatus.ACTIVE
+                )
                 .order_by(desc(IssueRequest.created_at))
             )
         )
@@ -124,6 +141,9 @@ class IssueRequestRepository:
             self._db.scalars(
                 select(IssueRequest)
                 .where(IssueRequest.status == IssueRequestStatus.SUBMITTED)
+                .where(
+                    IssueRequest.retention_status == IssueRequestRetentionStatus.ACTIVE
+                )
                 .order_by(desc(IssueRequest.created_at))
             )
         )
@@ -143,6 +163,7 @@ class IssueRequestRepository:
         review_scope_filters: list[dict[str, object]] | None = None,
     ) -> tuple[list[IssueRequest], int]:
         query = select(IssueRequest).where(
+            IssueRequest.retention_status == IssueRequestRetentionStatus.ACTIVE,
             or_(
                 IssueRequest.status == IssueRequestStatus.SUBMITTED,
                 IssueRequest.pending_update_created_at.is_not(None),
@@ -152,6 +173,7 @@ class IssueRequestRepository:
             select(func.count())
             .select_from(IssueRequest)
             .where(
+                IssueRequest.retention_status == IssueRequestRetentionStatus.ACTIVE,
                 or_(
                     IssueRequest.status == IssueRequestStatus.SUBMITTED,
                     IssueRequest.pending_update_created_at.is_not(None),
@@ -248,6 +270,7 @@ class IssueRequestRepository:
             .where(IssueRequest.topic == topic)
             .where(IssueRequest.scope == scope)
             .where(IssueRequest.duplicate_filter_bits.is_not(None))
+            .where(IssueRequest.retention_status == IssueRequestRetentionStatus.ACTIVE)
             .where(
                 IssueRequest.status.in_(
                     [IssueRequestStatus.SUBMITTED, IssueRequestStatus.APPROVED]
@@ -261,6 +284,14 @@ class IssueRequestRepository:
 
     def get_by_id(self, issue_request_id: str) -> IssueRequest | None:
         return self._db.get(IssueRequest, issue_request_id)
+
+    def get_active_by_id(self, issue_request_id: str) -> IssueRequest | None:
+        return self._db.scalar(
+            select(IssueRequest).where(
+                IssueRequest.id == issue_request_id,
+                IssueRequest.retention_status == IssueRequestRetentionStatus.ACTIVE,
+            )
+        )
 
     def has_linked_public_issue(self, issue_request_id: str) -> bool:
         from crox.issues.models import Issue
@@ -292,26 +323,102 @@ class IssueRequestRepository:
         content_type: str,
         size_bytes: int,
         storage_key: str,
+        evidence_type: IssueRequestEvidenceType = IssueRequestEvidenceType.OTHER,
+        actor_role: str | None = None,
+        replaces_evidence_id: str | None = None,
+        event_type: IssueRequestAttachmentEventType = (
+            IssueRequestAttachmentEventType.EVIDENCE_UPLOADED
+        ),
+        event_metadata: dict | None = None,
     ) -> IssueRequestAttachment:
         attachment = IssueRequestAttachment(
             issue_request_id=issue_request_id,
             uploader_user_id=uploader_user_id,
             attachment_type=attachment_type,
+            evidence_type=evidence_type,
+            replaces_evidence_id=replaces_evidence_id,
             file_name=file_name,
             content_type=content_type,
             size_bytes=size_bytes,
             storage_key=storage_key,
+            visibility=visibility_for_attachment_status(
+                IssueRequestAttachmentStatus.PENDING_REVIEW
+            ),
         )
         self._db.add(attachment)
         self._db.flush()
+        self.record_attachment_event(
+            EvidenceLifecycleEventDraft(
+                event_type=event_type,
+                request_id=issue_request_id,
+                room_id=None,
+                evidence_id=attachment.id,
+                actor_id=uploader_user_id,
+                actor_role=actor_role,
+                from_status=None,
+                to_status=IssueRequestAttachmentStatus.PENDING_REVIEW,
+                from_visibility=None,
+                to_visibility=IssueRequestAttachmentVisibility.PRIVATE,
+                reason_code=None,
+                internal_reason=None,
+                public_reason=None,
+                metadata=event_metadata or {},
+                created_at=attachment.created_at,
+            )
+        )
         self._db.refresh(attachment)
         return attachment
+
+    def record_attachment_event(
+        self,
+        event: EvidenceLifecycleEventDraft,
+    ) -> IssueRequestAttachmentEvent:
+        attachment_event = IssueRequestAttachmentEvent(
+            event_type=event.event_type,
+            request_id=event.request_id,
+            room_id=event.room_id,
+            evidence_id=event.evidence_id,
+            actor_id=event.actor_id,
+            actor_role=event.actor_role,
+            from_status=event.from_status,
+            to_status=event.to_status,
+            from_visibility=event.from_visibility,
+            to_visibility=event.to_visibility,
+            reason_code=event.reason_code,
+            internal_reason=event.internal_reason,
+            public_reason=event.public_reason,
+            metadata_json=event.metadata,
+            created_at=event.created_at,
+        )
+        self._db.add(attachment_event)
+        self._db.flush()
+        return attachment_event
+
+    def list_attachment_events(
+        self,
+        *,
+        attachment_id: str,
+    ) -> list[IssueRequestAttachmentEvent]:
+        return list(
+            self._db.scalars(
+                select(IssueRequestAttachmentEvent)
+                .where(IssueRequestAttachmentEvent.evidence_id == attachment_id)
+                .order_by(
+                    IssueRequestAttachmentEvent.created_at,
+                    IssueRequestAttachmentEvent.event_id,
+                )
+            )
+        )
 
     def list_attachments(self, issue_request_id: str) -> list[IssueRequestAttachment]:
         return list(
             self._db.scalars(
                 select(IssueRequestAttachment)
                 .where(IssueRequestAttachment.issue_request_id == issue_request_id)
+                .where(
+                    IssueRequestAttachment.status
+                    != IssueRequestAttachmentStatus.CANCELLED
+                )
                 .order_by(desc(IssueRequestAttachment.created_at))
             )
         )
@@ -322,23 +429,46 @@ class IssueRequestRepository:
         issue_request_id: str,
         status: IssueRequestAttachmentStatus,
         reviewer_user_id: str,
+        reviewer_actor_role: str | None = None,
         reviewed_at: datetime,
         review_reason: str | None = None,
     ) -> list[IssueRequestAttachment]:
+        if status == IssueRequestAttachmentStatus.APPROVED:
+            command = EvidenceTransitionCommand.APPROVE
+        elif status == IssueRequestAttachmentStatus.REJECTED:
+            command = EvidenceTransitionCommand.REJECT
+        else:
+            raise EvidenceTransitionError(
+                command=EvidenceTransitionCommand.APPROVE,
+                current_status=IssueRequestAttachmentStatus.PENDING_REVIEW,
+                message=(
+                    "bulk attachment review status must be approved or rejected; "
+                    f"received {status.value}."
+                ),
+            )
         attachments = list(
             self._db.scalars(
-                select(IssueRequestAttachment).where(
+                select(IssueRequestAttachment)
+                .where(
                     IssueRequestAttachment.issue_request_id == issue_request_id,
                     IssueRequestAttachment.status
-                    == IssueRequestAttachmentStatus.SUBMITTED,
+                    == IssueRequestAttachmentStatus.PENDING_REVIEW,
                 )
+                .with_for_update()
             )
         )
         for attachment in attachments:
-            attachment.status = status
-            attachment.reviewed_by_user_id = reviewer_user_id
-            attachment.review_reason = review_reason
-            attachment.reviewed_at = reviewed_at
+            apply_evidence_transition(
+                attachment=attachment,
+                command=command,
+                context=EvidenceTransitionContext(
+                    actor_id=reviewer_user_id,
+                    actor_role=reviewer_actor_role,
+                    review_reason=review_reason,
+                    now=reviewed_at,
+                ),
+                record_event=self.record_attachment_event,
+            )
             self._db.add(attachment)
         self._db.flush()
         return attachments
@@ -348,13 +478,101 @@ class IssueRequestRepository:
     ) -> IssueRequestAttachment | None:
         return self._db.get(IssueRequestAttachment, attachment_id)
 
+    def get_attachment_by_id_for_update(
+        self,
+        attachment_id: str,
+    ) -> IssueRequestAttachment | None:
+        return self._db.scalars(
+            select(IssueRequestAttachment)
+            .where(IssueRequestAttachment.id == attachment_id)
+            .with_for_update()
+        ).first()
+
+    def update_pending_attachment_evidence_type(
+        self,
+        *,
+        attachment: IssueRequestAttachment,
+        evidence_type: IssueRequestEvidenceType,
+        actor_user_id: str,
+        actor_role: str | None,
+        updated_at: datetime | None = None,
+    ) -> IssueRequestAttachment:
+        updated_at = updated_at or datetime.now(UTC)
+        old_evidence_type = IssueRequestEvidenceType(attachment.evidence_type)
+        attachment.evidence_type = evidence_type
+        self._db.add(attachment)
+        self.record_attachment_event(
+            EvidenceLifecycleEventDraft(
+                event_type=IssueRequestAttachmentEventType.EVIDENCE_TYPE_UPDATED,
+                request_id=attachment.issue_request_id,
+                room_id=None,
+                evidence_id=attachment.id,
+                actor_id=actor_user_id,
+                actor_role=actor_role,
+                from_status=IssueRequestAttachmentStatus(attachment.status),
+                to_status=IssueRequestAttachmentStatus(attachment.status),
+                from_visibility=IssueRequestAttachmentVisibility(attachment.visibility),
+                to_visibility=IssueRequestAttachmentVisibility(attachment.visibility),
+                reason_code=None,
+                internal_reason=None,
+                public_reason=None,
+                metadata={
+                    "old_evidence_type": old_evidence_type.value,
+                    "new_evidence_type": evidence_type.value,
+                },
+                created_at=updated_at,
+            )
+        )
+        self._db.flush()
+        self._db.refresh(attachment)
+        return attachment
+
+    def cancel_pending_attachment(
+        self,
+        *,
+        attachment: IssueRequestAttachment,
+        actor_user_id: str,
+        actor_role: str | None,
+        cancelled_at: datetime | None = None,
+    ) -> IssueRequestAttachment:
+        cancelled_at = cancelled_at or datetime.now(UTC)
+        from_status = IssueRequestAttachmentStatus(attachment.status)
+        from_visibility = IssueRequestAttachmentVisibility(attachment.visibility)
+        attachment.status = IssueRequestAttachmentStatus.CANCELLED
+        attachment.visibility = IssueRequestAttachmentVisibility.HIDDEN
+        self._db.add(attachment)
+        self.record_attachment_event(
+            EvidenceLifecycleEventDraft(
+                event_type=(
+                    IssueRequestAttachmentEventType.EVIDENCE_DELETED_BEFORE_REVIEW
+                ),
+                request_id=attachment.issue_request_id,
+                room_id=None,
+                evidence_id=attachment.id,
+                actor_id=actor_user_id,
+                actor_role=actor_role,
+                from_status=from_status,
+                to_status=IssueRequestAttachmentStatus.CANCELLED,
+                from_visibility=from_visibility,
+                to_visibility=IssueRequestAttachmentVisibility.HIDDEN,
+                reason_code=None,
+                internal_reason=None,
+                public_reason=None,
+                metadata={},
+                created_at=cancelled_at,
+            )
+        )
+        self._db.flush()
+        self._db.refresh(attachment)
+        return attachment
+
     def has_submitted_attachments(self, issue_request_id: str) -> bool:
         return (
             self._db.scalar(
                 select(IssueRequestAttachment.id).where(
                     IssueRequestAttachment.issue_request_id == issue_request_id,
                     IssueRequestAttachment.status
-                    == IssueRequestAttachmentStatus.SUBMITTED,
+                    == IssueRequestAttachmentStatus.PENDING_REVIEW,
                 )
             )
             is not None
@@ -371,7 +589,7 @@ class IssueRequestRepository:
                     == IssueRequestAttachmentType.IMAGE,
                     IssueRequestAttachment.status.in_(
                         [
-                            IssueRequestAttachmentStatus.SUBMITTED,
+                            IssueRequestAttachmentStatus.PENDING_REVIEW,
                             IssueRequestAttachmentStatus.APPROVED,
                         ]
                     ),
@@ -395,7 +613,15 @@ class IssueRequestRepository:
         self._db.refresh(issue_request)
         return issue_request
 
-    def delete_request(self, issue_request: IssueRequest) -> None:
+    def tombstone_request(
+        self,
+        *,
+        issue_request: IssueRequest,
+        actor_user_id: str,
+        actor_role: str,
+        reason: IssueRequestTombstoneReason,
+        tombstoned_at: datetime,
+    ) -> None:
         self._db.execute(
             update(IssueRequest)
             .where(IssueRequest.possible_duplicate_issue_request_id == issue_request.id)
@@ -415,12 +641,12 @@ class IssueRequestRepository:
                 pending_duplicate_check_status=DuplicateCheckStatus.NOT_CHECKED.value,
             )
         )
-        self._db.execute(
-            delete(IssueRequestAttachment).where(
-                IssueRequestAttachment.issue_request_id == issue_request.id
-            )
-        )
-        self._db.delete(issue_request)
+        issue_request.retention_status = IssueRequestRetentionStatus.TOMBSTONED
+        issue_request.tombstoned_at = tombstoned_at
+        issue_request.tombstoned_by_user_id = actor_user_id
+        issue_request.tombstone_actor_role = actor_role
+        issue_request.tombstone_reason = reason
+        self._db.add(issue_request)
         self._db.flush()
 
 
