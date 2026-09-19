@@ -21,9 +21,32 @@ const newsreader = Newsreader({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL(
+    process.env.NEXT_PUBLIC_CROX_APP_URL ?? "https://try.croxz.in",
+  ),
   title: "Croxz | Public issues. Public accountability.",
   description:
     "Croxz turns public issues into rooms for evidence, expert help, discussion, and accountable action.",
+  openGraph: {
+    title: "Croxz | Public issues. Public accountability.",
+    description:
+      "Croxz turns public issues into rooms for evidence, expert help, discussion, and accountable action.",
+    images: [
+      {
+        url: "/croxz_og.png",
+        width: 1365,
+        height: 768,
+        alt: "Croxz public accountability platform",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Croxz | Public issues. Public accountability.",
+    description:
+      "Croxz turns public issues into rooms for evidence, expert help, discussion, and accountable action.",
+    images: ["/croxz_og.png"],
+  },
   icons: {
     icon: "/croxz-logo.svg",
     shortcut: "/croxz-logo.svg",

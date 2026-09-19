@@ -138,6 +138,13 @@ export default function RequestIssuePage() {
   const selectedRoomIntentOption = roomIntentOptions.find(
     (option) => option.value === roomIntent,
   );
+  const scopeRequirements = getScopeRequirements(selectedScope);
+  const locationLabel = getScopeLocationLabel({
+    district,
+    location,
+    scope: selectedScope,
+    state,
+  });
   const needsActionDetails =
     roomIntent === "action_needed" || roomTypeNeedsIssueFrame(roomType);
   const imageEvidenceCount = attachments.filter((attachment) =>
@@ -270,17 +277,22 @@ export default function RequestIssuePage() {
       return;
     }
 
-    if (state.trim().length < 2) {
+    if (scopeRequirements.state && state.trim().length < 2) {
       setErrorMessage("Add the state for this room.");
       return;
     }
 
-    if (location.trim().length < 2) {
+    if (scopeRequirements.district && district.trim().length < 2) {
+      setErrorMessage("Add the district for this room.");
+      return;
+    }
+
+    if (scopeRequirements.place && location.trim().length < 2) {
       setErrorMessage("Add the primary place name.");
       return;
     }
 
-    if (!coordinates) {
+    if (scopeRequirements.coordinates && !coordinates) {
       setErrorMessage("Choose the room location on the map.");
       return;
     }
@@ -336,11 +348,11 @@ export default function RequestIssuePage() {
           first_public_action: firstPublicAction.trim(),
           supporting_links: splitTextareaList(supportingLinks),
           scope: selectedScope,
-          state: state.trim(),
-          district: district.trim() || null,
-          location: location.trim(),
-          latitude: Number(coordinates.latitude.toFixed(6)),
-          longitude: Number(coordinates.longitude.toFixed(6)),
+          state: scopeRequirements.state ? state.trim() : null,
+          district: scopeRequirements.district ? district.trim() : null,
+          location: locationLabel,
+          latitude: coordinates ? Number(coordinates.latitude.toFixed(6)) : null,
+          longitude: coordinates ? Number(coordinates.longitude.toFixed(6)) : null,
           evidence_note: evidenceNote.trim(),
           show_creator_name: showCreatorName,
           requested_help_types: selectedHelpTypes,
@@ -1011,58 +1023,69 @@ export default function RequestIssuePage() {
         <section className="grid gap-4">
           <Panel title="Location" ref={locationSectionRef}>
             <div className="space-y-3">
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className="block space-y-1.5">
-                  <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
-                    State
-                  </span>
-                  <select
-                    value={state}
-                    onChange={(event) => setState(event.target.value)}
-                    className="h-10 w-full cursor-pointer rounded-lg bg-background px-3 text-xs font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
-                  >
-                    <option value="">Select state</option>
-                    {state &&
-                    !indianStateOptions.includes(
-                      state as (typeof indianStateOptions)[number],
-                    ) ? (
-                      <option value={state}>{state}</option>
-                    ) : null}
-                    {indianStateOptions.map((stateOption) => (
-                      <option key={stateOption} value={stateOption}>
-                        {stateOption}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="block space-y-1.5">
-                  <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
-                    District
+              <p className="rounded-lg bg-background/70 px-3 py-2 text-xs font-semibold leading-5 text-muted-foreground ring-1 ring-border/20 dark:ring-white/8">
+                {scopeRequirements.copy}
+              </p>
+              {scopeRequirements.state ? (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="block space-y-1.5">
+                    <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                      State
+                    </span>
+                    <select
+                      value={state}
+                      onChange={(event) => setState(event.target.value)}
+                      className="h-10 w-full cursor-pointer rounded-lg bg-background px-3 text-xs font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+                    >
+                      <option value="">Select state</option>
+                      {state &&
+                      !indianStateOptions.includes(
+                        state as (typeof indianStateOptions)[number],
+                      ) ? (
+                        <option value={state}>{state}</option>
+                      ) : null}
+                      {indianStateOptions.map((stateOption) => (
+                        <option key={stateOption} value={stateOption}>
+                          {stateOption}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {scopeRequirements.district ? (
+                    <label className="block space-y-1.5">
+                      <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                        District
+                      </span>
+                      <input
+                        value={district}
+                        onChange={(event) => setDistrict(event.target.value)}
+                        placeholder="Barpeta"
+                        className="h-10 w-full rounded-lg bg-background px-3 text-xs font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+                      />
+                    </label>
+                  ) : null}
+                </div>
+              ) : null}
+              {scopeRequirements.place ? (
+                <label className="block space-y-2">
+                  <span className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                    <Icon icon="material-symbols:location-on-rounded" className="size-3.5 text-brand" aria-hidden="true" />
+                    Place name
                   </span>
                   <input
-                    value={district}
-                    onChange={(event) => setDistrict(event.target.value)}
-                    placeholder="Barpeta"
-                    className="h-10 w-full rounded-lg bg-background px-3 text-xs font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+                    value={location}
+                    onChange={(event) => setLocation(event.target.value)}
+                    placeholder="Neighbourhood, town, district"
+                    className="h-12 w-full rounded-lg bg-background px-4 text-sm font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
                   />
                 </label>
-              </div>
-              <label className="block space-y-2">
-                <span className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
-                  <Icon icon="material-symbols:location-on-rounded" className="size-3.5 text-brand" aria-hidden="true" />
-                  Place name
-                </span>
-                <input
-                  value={location}
-                  onChange={(event) => setLocation(event.target.value)}
-                  placeholder="Neighbourhood, town, district"
-                  className="h-12 w-full rounded-lg bg-background px-4 text-sm font-semibold outline-none ring-1 ring-border/30 focus-visible:ring-2 focus-visible:ring-brand"
+              ) : null}
+              {scopeRequirements.coordinates ? (
+                <IssueLocationPicker
+                  value={coordinates}
+                  onChange={setCoordinates}
                 />
-              </label>
-              <IssueLocationPicker
-                value={coordinates}
-                onChange={setCoordinates}
-              />
+              ) : null}
             </div>
           </Panel>
 
@@ -1285,7 +1308,7 @@ export default function RequestIssuePage() {
           creatorName: user?.fullName ?? user?.firstName ?? "Croxz user",
           description,
           issueTypeLabel: issueTypeLabel(issueType),
-          location,
+          location: locationLabel,
           roomIntentLabel: roomIntentLabel(roomIntent),
           roomTypeLabel: roomTypeLabel(roomType),
           scope: selectedScope,
@@ -1325,6 +1348,78 @@ function getInitialCustomTopic() {
   if (!topic) return "";
 
   return getInitialTopic() === "other" ? topic : "";
+}
+
+function getScopeRequirements(scope: string) {
+  const key = scopeKey(scope);
+
+  if (key === "india_wide") {
+    return {
+      coordinates: false,
+      copy: "National rooms do not need a state, place name, or map pin.",
+      district: false,
+      place: false,
+      state: false,
+    };
+  }
+
+  if (key === "state") {
+    return {
+      coordinates: false,
+      copy: "State-wide rooms need only the affected state. Exact place and map pin are optional later.",
+      district: false,
+      place: false,
+      state: true,
+    };
+  }
+
+  if (key === "district") {
+    return {
+      coordinates: false,
+      copy: "District rooms need the affected state and district. Exact place and map pin are optional later.",
+      district: true,
+      place: false,
+      state: true,
+    };
+  }
+
+  return {
+    coordinates: true,
+    copy: "Locality rooms need a specific place and map pin so moderators can verify the affected area.",
+    district: false,
+    place: true,
+    state: true,
+  };
+}
+
+function getScopeLocationLabel({
+  district,
+  location,
+  scope,
+  state,
+}: {
+  district: string;
+  location: string;
+  scope: string;
+  state: string;
+}) {
+  const trimmedLocation = location.trim();
+  if (trimmedLocation) return trimmedLocation;
+
+  const key = scopeKey(scope);
+  const trimmedState = state.trim();
+  const trimmedDistrict = district.trim();
+
+  if (key === "india_wide") return "India-wide";
+  if (key === "district" && trimmedDistrict && trimmedState) {
+    return `${trimmedDistrict}, ${trimmedState}`;
+  }
+  if (key === "state" && trimmedState) return trimmedState;
+  return "";
+}
+
+function scopeKey(scope: string) {
+  return scope.trim().toLowerCase().replace(/[-\s]+/g, "_");
 }
 
 const Panel = ({

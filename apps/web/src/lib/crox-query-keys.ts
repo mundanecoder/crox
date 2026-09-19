@@ -1,4 +1,5 @@
 import type { ReviewQueueParams } from "@/lib/crox-issue-requests";
+import type { NewsFilters } from "@/lib/crox-news";
 
 export const croxQueryKeys = {
   all: ["crox"] as const,
@@ -14,8 +15,28 @@ export const croxQueryKeys = {
     attachments: (issueRequestId: string) =>
       ["crox", "issue-requests", "attachments", issueRequestId] as const,
     reviewQueue: (params: ReviewQueueParams) =>
-      ["crox", "issue-requests", "review-queue", normalizeReviewQueueParams(params)] as const,
+      [
+        "crox",
+        "issue-requests",
+        "review-queue",
+        normalizeReviewQueueParams(params),
+      ] as const,
     reviewers: () => ["crox", "issue-requests", "reviewers"] as const,
+  },
+  news: {
+    all: ["news"] as const,
+    list: (filters: NewsFilters) =>
+      [
+        "news",
+        "list",
+        {
+          district: normalizeKeyPart(filters.district),
+          limit: filters.limit ?? null,
+          query: normalizeKeyPart(filters.query),
+          scope: filters.scope,
+          state: normalizeKeyPart(filters.state),
+        },
+      ] as const,
   },
   participation: {
     me: () => ["crox", "participation", "me"] as const,
@@ -33,4 +54,9 @@ function normalizeReviewQueueParams(params: ReviewQueueParams) {
     scope: params.scope?.trim() ?? "",
     topic: params.topic?.trim() ?? "",
   };
+}
+
+function normalizeKeyPart(value: string | undefined) {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : null;
 }

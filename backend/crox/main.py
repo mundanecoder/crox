@@ -13,6 +13,7 @@ from crox.core.rate_limit import RateLimiter, create_rate_limiter
 from crox.email import EmailSender, create_email_sender
 from crox.issue_requests.router import router as issue_requests_router
 from crox.issues.router import router as issues_router
+from crox.media.router import router as media_router
 from crox.moderation.router import router as moderation_router
 from crox.moderators.router import router as moderator_invitations_router
 from crox.news.router import router as news_router
@@ -77,6 +78,7 @@ def create_app(
 
     app.include_router(users_router, prefix="/api/v1")
     app.include_router(issues_router, prefix="/api/v1")
+    app.include_router(media_router, prefix="/api/v1")
     app.include_router(issue_requests_router, prefix="/api/v1")
     app.include_router(moderation_router, prefix="/api/v1")
     app.include_router(moderator_invitations_router, prefix="/api/v1")

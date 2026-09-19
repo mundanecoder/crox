@@ -3,10 +3,11 @@ import unittest
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 from fastapi import Request
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from svix.webhooks import Webhook
 
 from crox.audit_logs.models import AuditLog
@@ -25,9 +26,16 @@ from crox.issue_requests.models import (
     IssueOwnershipMode,
     IssueRequest,
     IssueRequestAttachment,
+    IssueRequestAttachmentEvent,
+    IssueRequestAttachmentEventType,
     IssueRequestAttachmentStatus,
     IssueRequestAttachmentType,
+    IssueRequestAttachmentVisibility,
+    IssueRequestStorageCleanupStatus,
+    IssueRequestEvidenceReasonCode,
+    IssueRequestRetentionStatus,
     IssueRequestStatus,
+    IssueRequestTombstoneReason,
 )
 from crox.moderators.models import (
     ModeratorAction,
@@ -47,6 +55,7 @@ from crox.issues.models import (
     IssueVideoUpdateReportReason,
     IssueVideoUpdateStatus,
 )
+from crox.issues.repository import IssueRepository
 from crox.main import create_app
 from crox.notifications.models import Notification, NotificationType
 from crox.participation.models import (
@@ -3275,6 +3284,73 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(mine_response.json()), 1)
         self.assertEqual(mine_response.json()[0]["id"], created["id"])
 
+    async def test_india_wide_issue_request_does_not_require_location_fields(self) -> None:
+        create_response = await self.client.post(
+            "/api/v1/issue-requests",
+            json={
+                "title": "UPI MDR policy discussion",
+                "description": (
+                    "Citizens need a national room to understand who pays UPI MDR "
+                    "costs and how the policy affects merchants and consumers."
+                ),
+                "topic": "governance",
+                "room_type": "policy",
+                "room_intent": "policy_understanding",
+                "short_summary": "A national discussion on UPI MDR policy impact.",
+                "urgency_level": "medium",
+                "why_now": "The payment policy debate is active and needs source-led public context.",
+                "public_interest_reason": (
+                    "The policy can affect small merchants, customers, banks, "
+                    "and digital payment adoption across India."
+                ),
+                "scope": "India-wide",
+                "evidence_note": "Official circulars can be attached during review.",
+            },
+            headers={"Authorization": "Bearer bootstrap-admin"},
+        )
+
+        self.assertEqual(create_response.status_code, 201)
+        body = create_response.json()
+        self.assertEqual(body["scope"], "India-wide")
+        self.assertIsNone(body["state"])
+        self.assertIsNone(body["district"])
+        self.assertEqual(body["location"], "India-wide")
+        self.assertIsNone(body["latitude"])
+        self.assertIsNone(body["longitude"])
+
+    async def test_district_issue_request_requires_state_and_district(self) -> None:
+        create_response = await self.client.post(
+            "/api/v1/issue-requests",
+            json={
+                "title": "District scholarship delay",
+                "description": "Students need a district room for delayed scholarship payments.",
+                "topic": "education",
+                "scope": "District",
+                "location": "Scholarship office",
+                "evidence_note": "College notices are available.",
+            },
+            headers={"Authorization": "Bearer bootstrap-admin"},
+        )
+
+        self.assertEqual(create_response.status_code, 422)
+
+    async def test_locality_issue_request_requires_place_name(self) -> None:
+        create_response = await self.client.post(
+            "/api/v1/issue-requests",
+            json={
+                "title": "Broken drain near school",
+                "description": "Students need a locality room because the drain blocks school access.",
+                "topic": "water",
+                "scope": "Locality",
+                "state": "Assam",
+                "district": "Barpeta",
+                "evidence_note": "Photos can be added.",
+            },
+            headers={"Authorization": "Bearer bootstrap-admin"},
+        )
+
+        self.assertEqual(create_response.status_code, 422)
+
     async def test_issue_request_duplicate_prescreen_marks_possible_duplicate(self) -> None:
         first_response = await self.client.post(
             "/api/v1/issue-requests",
@@ -3534,6 +3610,8 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 description="Moderators should inspect submitted queue details.",
                 topic="health",
                 scope="District",
+                state="Assam",
+                district="Barpeta",
                 location="Barpeta, Assam",
                 latitude=26.3219,
                 longitude=91.0052,
@@ -3542,6 +3620,10 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
             db.add(issue_request)
             db.commit()
             request_id = issue_request.id
+            moderator_id = moderator.id
+            admin_id = admin.id
+
+        self._assign_moderator_scope(moderator_id, admin_id, state="Assam")
 
         response = await self.client.get(
             f"/api/v1/issue-requests/{request_id}",
@@ -3552,6 +3634,59 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         body = response.json()
         self.assertEqual(body["id"], request_id)
         self.assertEqual(body["title"], "Moderator visible request")
+
+    async def test_moderator_cannot_fetch_issue_request_detail_outside_scope(
+        self,
+    ) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            moderator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.SUPER_MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Out of scope request detail",
+                description="Direct request detail must respect review scope.",
+                topic="health",
+                scope="District",
+                state="Meghalaya",
+                district="Shillong",
+                location="Shillong, Meghalaya",
+                evidence_note="Sensitive evidence metadata lives behind this request.",
+            )
+            db.add(issue_request)
+            db.commit()
+            request_id = issue_request.id
+            moderator_id = moderator.id
+            admin_id = admin.id
+
+        self._assign_moderator_scope(moderator_id, admin_id, state="Assam")
+
+        response = await self.client.get(
+            f"/api/v1/issue-requests/{request_id}",
+            headers={"Authorization": "Bearer moderator"},
+        )
+        admin_response = await self.client.get(
+            f"/api/v1/issue-requests/{request_id}",
+            headers={"Authorization": "Bearer admin"},
+        )
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(admin_response.status_code, 200)
 
     async def test_creator_can_upload_and_list_issue_request_attachment(self) -> None:
         session_factory = self.app.state.db_session_factory
@@ -3609,10 +3744,33 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(create_response.status_code, 201)
         self.assertEqual(list_response.status_code, 200)
+        self.assertEqual(
+            create_response.json()["allowed_actions"],
+            [
+                "evidence.view",
+                "evidence.edit_unapproved",
+                "evidence.delete_unapproved",
+            ],
+        )
         attachments = list_response.json()
         self.assertEqual(len(attachments), 1)
         self.assertEqual(attachments[0]["file_name"], "water-report.pdf")
         self.assertEqual(attachments[0]["attachment_type"], "document")
+        self.assertEqual(attachments[0]["evidence_type"], "other")
+        self.assertEqual(attachments[0]["status"], "pending_review")
+        self.assertEqual(attachments[0]["visibility"], "private")
+        self.assertEqual(
+            attachments[0]["allowed_actions"],
+            [
+                "evidence.view",
+                "evidence.edit_unapproved",
+                "evidence.delete_unapproved",
+            ],
+        )
+        self.assertNotIn("storage_key", create_response.json())
+        self.assertNotIn("storage_key", attachments[0])
+        self.assertNotIn("internal_reason", attachments[0])
+        self.assertNotIn("reviewed_by_user_id", attachments[0])
 
     async def test_direct_video_upload_metadata_is_classified_from_content_type(self) -> None:
         session_factory = self.app.state.db_session_factory
@@ -3736,10 +3894,17 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body["file_name"], "field-photo.jpg")
         self.assertEqual(body["attachment_type"], "image")
         self.assertEqual(body["size_bytes"], len(b"fake-image-bytes"))
-        self.assertEqual(
-            self.app.state.storage_signer.uploaded_objects[body["storage_key"]],
-            b"fake-image-bytes",
-        )
+        self.assertNotIn("storage_key", body)
+        self.assertNotIn("internal_reason", body)
+        self.assertNotIn("reviewed_by_user_id", body)
+
+        with session_factory() as db:
+            attachment = db.get(IssueRequestAttachment, body["id"])
+            assert attachment is not None
+            self.assertEqual(
+                self.app.state.storage_signer.uploaded_objects[attachment.storage_key],
+                b"fake-image-bytes",
+            )
 
     async def test_other_normal_user_cannot_attach_to_issue_request(self) -> None:
         session_factory = self.app.state.db_session_factory
@@ -3806,12 +3971,23 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 description="Moderators should inspect evidence attachments.",
                 topic="health",
                 scope="District",
+                state="Karnataka",
+                district="Bengaluru",
                 location="Bengaluru, Karnataka",
                 evidence_note="",
             )
             db.add(issue_request)
             db.commit()
             request_id = issue_request.id
+            moderator_id = moderator.id
+            admin_id = admin.id
+
+        self._assign_moderator_scope(
+            moderator_id,
+            admin_id,
+            state="Karnataka",
+            district="Bengaluru",
+        )
 
         upload_response = await self.client.post(
             f"/api/v1/issue-requests/{request_id}/attachments/upload-url",
@@ -3843,6 +4019,266 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(download_response.status_code, 200)
         self.assertTrue(download_response.json()["download_url"].startswith("https://download.test/"))
+
+    async def test_scoped_reviewer_attachment_list_requires_request_scope(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            moderator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.SUPER_MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            requests = [
+                IssueRequest(
+                    creator_user_id=normal_user.id,
+                    title="Scoped evidence list",
+                    description="This request is inside the moderator assignment.",
+                    topic="roads",
+                    scope="District",
+                    state="Assam",
+                    district="Barpeta",
+                    location="Barpeta, Assam",
+                    evidence_note="",
+                ),
+                IssueRequest(
+                    creator_user_id=normal_user.id,
+                    title="Wrong state evidence list",
+                    description="This request is outside the moderator state.",
+                    topic="roads",
+                    scope="District",
+                    state="Meghalaya",
+                    district="Barpeta",
+                    location="Barpeta, Meghalaya",
+                    evidence_note="",
+                ),
+                IssueRequest(
+                    creator_user_id=normal_user.id,
+                    title="Wrong district evidence list",
+                    description="This request is outside the moderator district.",
+                    topic="roads",
+                    scope="District",
+                    state="Assam",
+                    district="Guwahati",
+                    location="Guwahati, Assam",
+                    evidence_note="",
+                ),
+                IssueRequest(
+                    creator_user_id=normal_user.id,
+                    title="Wrong topic evidence list",
+                    description="This request is outside the moderator topic.",
+                    topic="water",
+                    scope="District",
+                    state="Assam",
+                    district="Barpeta",
+                    location="Barpeta, Assam",
+                    evidence_note="",
+                ),
+            ]
+            db.add_all(requests)
+            db.flush()
+            for issue_request in requests:
+                db.add(
+                    IssueRequestAttachment(
+                        issue_request_id=issue_request.id,
+                        uploader_user_id=normal_user.id,
+                        attachment_type=IssueRequestAttachmentType.IMAGE,
+                        file_name=f"{issue_request.id}.jpg",
+                        content_type="image/jpeg",
+                        size_bytes=1024,
+                        storage_key=f"issue-requests/{issue_request.id}/evidence.jpg",
+                    )
+                )
+            db.commit()
+            in_scope_request_id = requests[0].id
+            wrong_scope_request_ids = [request.id for request in requests[1:]]
+            moderator_id = moderator.id
+            admin_id = admin.id
+
+        self._assign_moderator_scope(
+            moderator_id,
+            admin_id,
+            state="Assam",
+            district="Barpeta",
+            topics=["roads"],
+        )
+
+        allowed_response = await self.client.get(
+            f"/api/v1/issue-requests/{in_scope_request_id}/attachments",
+            headers={"Authorization": "Bearer moderator"},
+        )
+        denied_responses = [
+            await self.client.get(
+                f"/api/v1/issue-requests/{request_id}/attachments",
+                headers={"Authorization": "Bearer moderator"},
+            )
+            for request_id in wrong_scope_request_ids
+        ]
+        admin_response = await self.client.get(
+            f"/api/v1/issue-requests/{wrong_scope_request_ids[0]}/attachments",
+            headers={"Authorization": "Bearer admin"},
+        )
+
+        self.assertEqual(allowed_response.status_code, 200)
+        self.assertEqual(len(allowed_response.json()), 1)
+        self.assertEqual(
+            allowed_response.json()[0]["allowed_actions"],
+            [
+                "evidence.view",
+                "evidence.review",
+                "evidence.approve",
+                "evidence.reject",
+                "evidence.hide",
+            ],
+        )
+        self.assertEqual([response.status_code for response in denied_responses], [403, 403, 403])
+        self.assertEqual(admin_response.status_code, 200)
+
+    async def test_scoped_super_moderator_approved_evidence_actions_do_not_offer_removal_request(
+        self,
+    ) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            moderator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.SUPER_MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Approved evidence actions",
+                description="Moderator should not get requester-only removal actions.",
+                topic="roads",
+                scope="District",
+                state="Assam",
+                district="Barpeta",
+                location="Barpeta, Assam",
+                evidence_note="",
+            )
+            db.add(issue_request)
+            db.flush()
+            db.add(
+                IssueRequestAttachment(
+                    issue_request_id=issue_request.id,
+                    uploader_user_id=normal_user.id,
+                    attachment_type=IssueRequestAttachmentType.IMAGE,
+                    file_name="approved.jpg",
+                    content_type="image/jpeg",
+                    size_bytes=1024,
+                    storage_key=f"issue-requests/{issue_request.id}/approved.jpg",
+                    status=IssueRequestAttachmentStatus.APPROVED,
+                    visibility=IssueRequestAttachmentVisibility.PUBLIC,
+                )
+            )
+            db.commit()
+            request_id = issue_request.id
+            moderator_id = moderator.id
+            admin_id = admin.id
+
+        self._assign_moderator_scope(
+            moderator_id,
+            admin_id,
+            state="Assam",
+            district="Barpeta",
+            topics=["roads"],
+        )
+
+        response = await self.client.get(
+            f"/api/v1/issue-requests/{request_id}/attachments",
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json()[0]["allowed_actions"],
+            [
+                "evidence.view",
+                "evidence.hide",
+            ],
+        )
+
+    async def test_plain_moderator_cannot_list_attachment_metadata_via_scope_only(
+        self,
+    ) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            moderator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Super moderator scoped evidence list",
+                description="Super moderators still need assignment scope.",
+                topic="roads",
+                scope="District",
+                state="Meghalaya",
+                district="Shillong",
+                location="Shillong, Meghalaya",
+                evidence_note="",
+            )
+            db.add(issue_request)
+            db.flush()
+            db.add(
+                IssueRequestAttachment(
+                    issue_request_id=issue_request.id,
+                    uploader_user_id=normal_user.id,
+                    attachment_type=IssueRequestAttachmentType.IMAGE,
+                    file_name="super-scope.jpg",
+                    content_type="image/jpeg",
+                    size_bytes=1024,
+                    storage_key=f"issue-requests/{issue_request.id}/super-scope.jpg",
+                )
+            )
+            db.commit()
+            request_id = issue_request.id
+            moderator_id = moderator.id
+            admin_id = admin.id
+
+        self._assign_moderator_scope(moderator_id, admin_id, state="Meghalaya")
+
+        response = await self.client.get(
+            f"/api/v1/issue-requests/{request_id}/attachments",
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(response.status_code, 403)
 
     async def test_other_normal_user_cannot_fetch_issue_request_detail(self) -> None:
         session_factory = self.app.state.db_session_factory
@@ -4491,7 +4927,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body["review_reason"], "Duplicate of an existing issue room.")
         self.assertIsNotNone(body["reviewed_at"])
 
-    async def test_owner_can_delete_unapproved_issue_request(self) -> None:
+    async def test_owner_can_tombstone_unapproved_issue_request(self) -> None:
         session_factory = self.app.state.db_session_factory
         with session_factory() as db:
             normal_user = UserRepository(db).create_clerk_user(
@@ -4510,19 +4946,20 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
             )
             db.add(issue_request)
             db.flush()
-            db.add(
-                IssueRequestAttachment(
-                    issue_request_id=issue_request.id,
-                    uploader_user_id=normal_user.id,
-                    attachment_type=IssueRequestAttachmentType.IMAGE,
-                    file_name="delete-me.jpg",
-                    content_type="image/jpeg",
-                    size_bytes=2048,
-                    storage_key=f"issue-requests/{issue_request.id}/delete-me.jpg",
-                )
+            attachment = IssueRequestAttachment(
+                issue_request_id=issue_request.id,
+                uploader_user_id=normal_user.id,
+                attachment_type=IssueRequestAttachmentType.IMAGE,
+                file_name="delete-me.jpg",
+                content_type="image/jpeg",
+                size_bytes=2048,
+                storage_key=f"issue-requests/{issue_request.id}/delete-me.jpg",
             )
+            db.add(attachment)
             db.commit()
             request_id = issue_request.id
+            attachment_id = attachment.id
+            normal_user_id = normal_user.id
 
         delete_response = await self.client.delete(
             f"/api/v1/issue-requests/{request_id}",
@@ -4536,6 +4973,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(delete_response.status_code, 204)
         self.assertEqual(get_response.status_code, 404)
         with session_factory() as db:
+            issue_request_after = db.get(IssueRequest, request_id)
             attachments = list(
                 db.scalars(
                     select(IssueRequestAttachment).where(
@@ -4543,7 +4981,36 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                     )
                 )
             )
-            self.assertEqual(attachments, [])
+            audit_events = list(
+                db.scalars(
+                    select(AuditLog).where(
+                        AuditLog.event_type == "issue_request.tombstoned"
+                    )
+                )
+            )
+            audit_events = [
+                event
+                for event in audit_events
+                if event.metadata_json.get("issue_request_id") == request_id
+            ]
+            self.assertIsNotNone(issue_request_after)
+            assert issue_request_after is not None
+            self.assertEqual(
+                issue_request_after.retention_status,
+                IssueRequestRetentionStatus.TOMBSTONED,
+            )
+            self.assertIsNotNone(issue_request_after.tombstoned_at)
+            self.assertEqual(issue_request_after.tombstoned_by_user_id, normal_user_id)
+            self.assertEqual(
+                issue_request_after.tombstone_reason,
+                IssueRequestTombstoneReason.REQUESTER_DELETED,
+            )
+            self.assertEqual([attachment.id for attachment in attachments], [attachment_id])
+            self.assertEqual(len(audit_events), 1)
+            self.assertEqual(
+                audit_events[0].metadata_json["tombstone_reason"],
+                "requester_deleted",
+            )
 
     async def test_other_user_cannot_delete_issue_request(self) -> None:
         session_factory = self.app.state.db_session_factory
@@ -4573,7 +5040,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(response.status_code, 403)
 
-    async def test_admin_can_delete_another_users_unapproved_issue_request(self) -> None:
+    async def test_admin_can_tombstone_another_users_unapproved_issue_request(self) -> None:
         session_factory = self.app.state.db_session_factory
         with session_factory() as db:
             normal_user = UserRepository(db).create_clerk_user(
@@ -4607,7 +5074,396 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(response.status_code, 204)
         with session_factory() as db:
-            self.assertIsNone(db.get(IssueRequest, request_id))
+            issue_request_after = db.get(IssueRequest, request_id)
+            assert issue_request_after is not None
+            self.assertEqual(
+                issue_request_after.retention_status,
+                IssueRequestRetentionStatus.TOMBSTONED,
+            )
+            self.assertEqual(
+                issue_request_after.tombstone_reason,
+                IssueRequestTombstoneReason.ADMIN_REMOVED,
+            )
+
+    async def test_rejected_and_duplicate_redirected_requests_can_be_tombstoned(
+        self,
+    ) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            rejected_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Rejected request tombstone",
+                description="Rejected requests can be removed from normal views.",
+                topic="water",
+                scope="Locality",
+                location="Hatigaon, Assam",
+                evidence_note="",
+                status=IssueRequestStatus.REJECTED,
+            )
+            duplicate_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Duplicate request tombstone",
+                description="Duplicate redirected requests can be removed from normal views.",
+                topic="roads",
+                scope="District",
+                location="Barpeta, Assam",
+                evidence_note="",
+                status=IssueRequestStatus.DUPLICATE_REDIRECTED,
+            )
+            db.add_all([rejected_request, duplicate_request])
+            db.commit()
+            request_ids = [rejected_request.id, duplicate_request.id]
+
+        for request_id in request_ids:
+            response = await self.client.delete(
+                f"/api/v1/issue-requests/{request_id}",
+                headers={"Authorization": "Bearer valid-user"},
+            )
+            self.assertEqual(response.status_code, 204)
+
+        with session_factory() as db:
+            tombstoned = [
+                db.get(IssueRequest, request_id).retention_status
+                for request_id in request_ids
+            ]
+        self.assertEqual(
+            tombstoned,
+            [
+                IssueRequestRetentionStatus.TOMBSTONED,
+                IssueRequestRetentionStatus.TOMBSTONED,
+            ],
+        )
+
+    async def test_tombstoned_request_blocks_normal_request_and_attachment_operations(
+        self,
+    ) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            moderator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.SUPER_MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Tombstoned request blocks operations",
+                description="Normal request-owned operations should no longer work.",
+                topic="roads",
+                scope="District",
+                state="Assam",
+                district="Barpeta",
+                location="Barpeta, Assam",
+                evidence_note="",
+            )
+            db.add(issue_request)
+            db.flush()
+            pending_attachment = IssueRequestAttachment(
+                issue_request_id=issue_request.id,
+                uploader_user_id=normal_user.id,
+                attachment_type=IssueRequestAttachmentType.IMAGE,
+                file_name="pending.jpg",
+                content_type="image/jpeg",
+                size_bytes=2048,
+                storage_key=f"issue-requests/{issue_request.id}/pending.jpg",
+            )
+            rejected_attachment = IssueRequestAttachment(
+                issue_request_id=issue_request.id,
+                uploader_user_id=normal_user.id,
+                attachment_type=IssueRequestAttachmentType.DOCUMENT,
+                file_name="rejected.pdf",
+                content_type="application/pdf",
+                size_bytes=2048,
+                storage_key=f"issue-requests/{issue_request.id}/rejected.pdf",
+                status=IssueRequestAttachmentStatus.REJECTED,
+                visibility=IssueRequestAttachmentVisibility.PRIVATE,
+            )
+            approved_attachment = IssueRequestAttachment(
+                issue_request_id=issue_request.id,
+                uploader_user_id=normal_user.id,
+                attachment_type=IssueRequestAttachmentType.IMAGE,
+                file_name="approved.jpg",
+                content_type="image/jpeg",
+                size_bytes=2048,
+                storage_key=f"issue-requests/{issue_request.id}/approved.jpg",
+                status=IssueRequestAttachmentStatus.APPROVED,
+                visibility=IssueRequestAttachmentVisibility.PUBLIC,
+            )
+            db.add_all([pending_attachment, rejected_attachment, approved_attachment])
+            db.commit()
+            request_id = issue_request.id
+            pending_attachment_id = pending_attachment.id
+            rejected_attachment_id = rejected_attachment.id
+            approved_attachment_id = approved_attachment.id
+            moderator_id = moderator.id
+            admin_id = admin.id
+
+        self._assign_moderator_scope(
+            moderator_id,
+            admin_id,
+            state="Assam",
+            district="Barpeta",
+        )
+        delete_response = await self.client.delete(
+            f"/api/v1/issue-requests/{request_id}",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        self.assertEqual(delete_response.status_code, 204)
+
+        cases = [
+            self.client.get(
+                f"/api/v1/issue-requests/{request_id}",
+                headers={"Authorization": "Bearer valid-user"},
+            ),
+            self.client.patch(
+                f"/api/v1/issue-requests/{request_id}",
+                json={
+                    "title": "Updated tombstoned request",
+                    "description": "This must not update.",
+                    "topic": "roads",
+                    "room_type": "issue",
+                    "room_intent": "action_needed",
+                    "scope": "District",
+                    "state": "Assam",
+                    "district": "Barpeta",
+                    "location": "Barpeta, Assam",
+                    "evidence_note": "",
+                },
+                headers={"Authorization": "Bearer valid-user"},
+            ),
+            self.client.get(
+                f"/api/v1/issue-requests/{request_id}/attachments",
+                headers={"Authorization": "Bearer valid-user"},
+            ),
+            self.client.post(
+                f"/api/v1/issue-requests/{request_id}/attachments/upload-url",
+                json={
+                    "file_name": "blocked.jpg",
+                    "content_type": "image/jpeg",
+                    "size_bytes": 1024,
+                },
+                headers={"Authorization": "Bearer valid-user"},
+            ),
+            self.client.post(
+                f"/api/v1/issue-requests/{request_id}/attachments",
+                json={
+                    "file_name": "blocked.jpg",
+                    "content_type": "image/jpeg",
+                    "size_bytes": 1024,
+                    "storage_key": f"issue-requests/{request_id}/blocked.jpg",
+                },
+                headers={"Authorization": "Bearer valid-user"},
+            ),
+            self.client.patch(
+                (
+                    f"/api/v1/issue-requests/{request_id}/attachments/"
+                    f"{pending_attachment_id}"
+                ),
+                json={"evidence_type": "photo"},
+                headers={"Authorization": "Bearer valid-user"},
+            ),
+            self.client.delete(
+                (
+                    f"/api/v1/issue-requests/{request_id}/attachments/"
+                    f"{pending_attachment_id}"
+                ),
+                headers={"Authorization": "Bearer valid-user"},
+            ),
+            self.client.post(
+                (
+                    f"/api/v1/issue-requests/{request_id}/attachments/"
+                    f"{rejected_attachment_id}/replacement"
+                ),
+                json={
+                    "file_name": "replacement.pdf",
+                    "content_type": "application/pdf",
+                    "size_bytes": 1024,
+                    "storage_key": f"issue-requests/{request_id}/replacement.pdf",
+                },
+                headers={"Authorization": "Bearer valid-user"},
+            ),
+            self.client.post(
+                (
+                    f"/api/v1/issue-requests/{request_id}/attachments/"
+                    f"{approved_attachment_id}/request-removal"
+                ),
+                json={
+                    "reason_code": "user_requested_removal",
+                    "public_reason": "I uploaded the wrong file.",
+                },
+                headers={"Authorization": "Bearer valid-user"},
+            ),
+            self.client.patch(
+                (
+                    f"/api/v1/issue-requests/{request_id}/attachments/"
+                    f"{pending_attachment_id}/review"
+                ),
+                json={"status": "approved"},
+                headers={"Authorization": "Bearer moderator"},
+            ),
+            self.client.post(
+                (
+                    f"/api/v1/issue-requests/{request_id}/attachments/"
+                    f"{approved_attachment_id}/download-url"
+                ),
+                headers={"Authorization": "Bearer valid-user"},
+            ),
+            self.client.patch(
+                f"/api/v1/issue-requests/{request_id}/assignment",
+                json={"assigned_reviewer_user_id": moderator_id},
+                headers={"Authorization": "Bearer moderator"},
+            ),
+            self.client.patch(
+                f"/api/v1/issue-requests/{request_id}/review",
+                json={"status": "approved", "review_reason": "Ready."},
+                headers={"Authorization": "Bearer moderator"},
+            ),
+        ]
+
+        responses = [await case for case in cases]
+
+        self.assertTrue(
+            all(response.status_code in {404, 409} for response in responses)
+        )
+
+    async def test_tombstoned_request_is_excluded_from_request_lists(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            moderator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.SUPER_MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Hidden tombstoned request",
+                description="Tombstoned requests should disappear from active lists.",
+                topic="roads",
+                scope="State",
+                state="Assam",
+                location="Assam",
+                evidence_note="",
+            )
+            db.add(issue_request)
+            db.commit()
+            request_id = issue_request.id
+            moderator_id = moderator.id
+            admin_id = admin.id
+
+        self._assign_moderator_scope(moderator_id, admin_id, state="Assam")
+        delete_response = await self.client.delete(
+            f"/api/v1/issue-requests/{request_id}",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        requester_list_response = await self.client.get(
+            "/api/v1/issue-requests/mine",
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        queue_response = await self.client.get(
+            "/api/v1/issue-requests/review-queue",
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(delete_response.status_code, 204)
+        self.assertNotIn(
+            request_id,
+            {item["id"] for item in requester_list_response.json()},
+        )
+        self.assertNotIn(
+            request_id,
+            {item["id"] for item in queue_response.json()["items"]},
+        )
+
+    async def test_tombstone_rolls_back_if_audit_event_fails(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Rollback tombstone request",
+                description="Tombstone and audit event should commit together.",
+                topic="roads",
+                scope="State",
+                state="Assam",
+                location="Assam",
+                evidence_note="",
+            )
+            db.add(issue_request)
+            db.flush()
+            attachment = IssueRequestAttachment(
+                issue_request_id=issue_request.id,
+                uploader_user_id=normal_user.id,
+                attachment_type=IssueRequestAttachmentType.IMAGE,
+                file_name="rollback.jpg",
+                content_type="image/jpeg",
+                size_bytes=2048,
+                storage_key=f"issue-requests/{issue_request.id}/rollback.jpg",
+            )
+            db.add(attachment)
+            db.commit()
+            request_id = issue_request.id
+            attachment_id = attachment.id
+
+        with patch(
+            "crox.issue_requests.service.AuditLogRepository.record",
+            side_effect=RuntimeError("audit write failed"),
+        ):
+            with self.assertRaises(RuntimeError):
+                await self.client.delete(
+                    f"/api/v1/issue-requests/{request_id}",
+                    headers={"Authorization": "Bearer valid-user"},
+                )
+
+        with session_factory() as db:
+            issue_request_after = db.get(IssueRequest, request_id)
+            attachment_after = db.get(IssueRequestAttachment, attachment_id)
+            audit_events = list(
+                db.scalars(
+                    select(AuditLog).where(
+                        AuditLog.event_type == "issue_request.tombstoned"
+                    )
+                )
+            )
+
+        assert issue_request_after is not None
+        self.assertEqual(
+            issue_request_after.retention_status,
+            IssueRequestRetentionStatus.ACTIVE,
+        )
+        self.assertIsNotNone(attachment_after)
+        self.assertEqual(audit_events, [])
 
     async def test_approved_public_issue_request_cannot_be_deleted_from_request_flow(self) -> None:
         session_factory = self.app.state.db_session_factory
@@ -5201,7 +6057,8 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         feed_response = await self.client.get("/api/v1/issues")
 
         self.assertEqual(upload_response.status_code, 201)
-        self.assertEqual(upload_response.json()["status"], "submitted")
+        self.assertEqual(upload_response.json()["status"], "pending_review")
+        self.assertEqual(upload_response.json()["visibility"], "private")
         self.assertEqual(approval_response.status_code, 200)
         self.assertEqual(feed_response.status_code, 200)
         issue = feed_response.json()[0]
@@ -5213,6 +6070,9 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(issue["evidence_files"][0]["file_name"], "roof.jpg")
         self.assertEqual(issue["evidence_files"][0]["attachment_type"], "image")
         self.assertTrue(issue["evidence_files"][0]["url"].startswith("https://download.test/"))
+        self.assertNotIn("storage_key", issue["evidence_files"][0])
+        self.assertNotIn("internal_reason", issue["evidence_files"][0])
+        self.assertNotIn("reviewed_by_user_id", issue["evidence_files"][0])
 
     async def test_approved_issue_attachment_edit_is_hidden_until_approved(self) -> None:
         session_factory = self.app.state.db_session_factory
@@ -5291,7 +6151,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(public_before_upload.json()["evidence_count"], 2)
         self.assertEqual(upload_response.status_code, 201)
-        self.assertEqual(upload_response.json()["status"], "submitted")
+        self.assertEqual(upload_response.json()["status"], "pending_review")
         self.assertEqual(public_while_pending.status_code, 200)
         self.assertEqual(
             public_while_pending.json()["primary_image_url"],
@@ -5313,6 +6173,286 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
             published_issue["evidence_files"][0]["file_name"],
             "waterlogged-road.jpg",
         )
+
+    async def test_public_issue_media_routes_redirect_to_storage(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            moderator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.SUPER_MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Public media issue",
+                description="The school needs a visible photo and public evidence.",
+                topic="education",
+                scope="District",
+                state="Assam",
+                district="Barpeta",
+                location="Barpeta, Assam",
+                evidence_note="Photo from the affected classroom.",
+            )
+            db.add(issue_request)
+            db.commit()
+            request_id = issue_request.id
+            creator_id = normal_user.id
+            moderator_id = moderator.id
+            admin_id = admin.id
+
+        self._assign_moderator_scope(moderator_id, admin_id, state="Assam")
+        self._add_image_evidence(request_id, uploader_user_id=creator_id)
+        approval_response = await self.client.patch(
+            f"/api/v1/issue-requests/{request_id}/review",
+            json={"status": "approved", "review_reason": "Image evidence is valid."},
+            headers={"Authorization": "Bearer moderator"},
+        )
+        public_issue = await self.client.get("/api/v1/issues/public-media-issue")
+        evidence_id = public_issue.json()["evidence_files"][0]["id"]
+
+        image_response = await self.client.get(
+            "/api/v1/media/public/issues/public-media-issue/primary-image",
+            follow_redirects=False,
+        )
+        evidence_response = await self.client.get(
+            f"/api/v1/media/public/evidence/{evidence_id}",
+            follow_redirects=False,
+        )
+
+        self.assertEqual(approval_response.status_code, 200)
+        self.assertEqual(image_response.status_code, 307)
+        self.assertTrue(
+            image_response.headers["location"].startswith("https://download.test/")
+        )
+        self.assertEqual(evidence_response.status_code, 307)
+        self.assertTrue(
+            evidence_response.headers["location"].startswith("https://download.test/")
+        )
+
+    async def test_public_media_routes_reject_unknown_objects(self) -> None:
+        image_response = await self.client.get(
+            "/api/v1/media/public/issues/missing-room/primary-image",
+            follow_redirects=False,
+        )
+        evidence_response = await self.client.get(
+            "/api/v1/media/public/evidence/missing-attachment",
+            follow_redirects=False,
+        )
+
+        self.assertEqual(image_response.status_code, 404)
+        self.assertEqual(evidence_response.status_code, 404)
+
+    async def test_public_evidence_requires_public_visibility_contract(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        created_at = datetime(2026, 9, 18, 10, 0, tzinfo=UTC)
+        with session_factory() as db:
+            creator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            issue_request = IssueRequest(
+                creator_user_id=creator.id,
+                title="Evidence visibility issue",
+                description="Public evidence should follow status and visibility.",
+                topic="roads",
+                scope="Locality",
+                state="Assam",
+                district="Guwahati",
+                location="Hatigaon, Assam",
+                evidence_note="Visibility contract coverage.",
+                status=IssueRequestStatus.APPROVED,
+            )
+            db.add(issue_request)
+            db.flush()
+            issue = Issue(
+                source_issue_request_id=issue_request.id,
+                creator_user_id=creator.id,
+                slug="evidence-visibility-issue",
+                title="Evidence visibility issue",
+                description="Public evidence should follow status and visibility.",
+                topic="roads",
+                scope="Locality",
+                state="Assam",
+                district="Guwahati",
+                location="Hatigaon, Assam",
+                evidence_note="Visibility contract coverage.",
+            )
+            db.add(issue)
+
+            def attachment(
+                *,
+                file_name: str,
+                status: IssueRequestAttachmentStatus,
+                visibility: IssueRequestAttachmentVisibility,
+                minutes: int,
+            ) -> IssueRequestAttachment:
+                return IssueRequestAttachment(
+                    issue_request_id=issue_request.id,
+                    uploader_user_id=creator.id,
+                    attachment_type=IssueRequestAttachmentType.IMAGE,
+                    file_name=file_name,
+                    content_type="image/jpeg",
+                    size_bytes=2048,
+                    storage_key=f"issue-requests/{issue_request.id}/{file_name}",
+                    status=status,
+                    visibility=visibility,
+                    created_at=created_at + timedelta(minutes=minutes),
+                )
+
+            approved_public = attachment(
+                file_name="approved-public.jpg",
+                status=IssueRequestAttachmentStatus.APPROVED,
+                visibility=IssueRequestAttachmentVisibility.PUBLIC,
+                minutes=1,
+            )
+            removal_requested_public = attachment(
+                file_name="removal-requested-public.jpg",
+                status=IssueRequestAttachmentStatus.REMOVAL_REQUESTED,
+                visibility=IssueRequestAttachmentVisibility.PUBLIC,
+                minutes=2,
+            )
+            hidden = attachment(
+                file_name="hidden.jpg",
+                status=IssueRequestAttachmentStatus.HIDDEN,
+                visibility=IssueRequestAttachmentVisibility.HIDDEN,
+                minutes=3,
+            )
+            pending = attachment(
+                file_name="pending.jpg",
+                status=IssueRequestAttachmentStatus.PENDING_REVIEW,
+                visibility=IssueRequestAttachmentVisibility.PRIVATE,
+                minutes=4,
+            )
+            rejected = attachment(
+                file_name="rejected.jpg",
+                status=IssueRequestAttachmentStatus.REJECTED,
+                visibility=IssueRequestAttachmentVisibility.PRIVATE,
+                minutes=5,
+            )
+            removed = attachment(
+                file_name="removed.jpg",
+                status=IssueRequestAttachmentStatus.REMOVED,
+                visibility=IssueRequestAttachmentVisibility.HIDDEN,
+                minutes=6,
+            )
+            db.add_all(
+                [
+                    approved_public,
+                    removal_requested_public,
+                    hidden,
+                    pending,
+                    rejected,
+                    removed,
+                ]
+            )
+            db.flush()
+            IssueRepository(db).update_from_issue_request(issue_request=issue_request)
+            db.commit()
+            approved_public_id = approved_public.id
+            removal_requested_public_id = removal_requested_public.id
+            hidden_id = hidden.id
+            pending_id = pending.id
+            rejected_id = rejected.id
+            removed_id = removed.id
+
+        public_response = await self.client.get("/api/v1/issues/evidence-visibility-issue")
+        approved_media_response = await self.client.get(
+            f"/api/v1/media/public/evidence/{approved_public_id}",
+            follow_redirects=False,
+        )
+        removal_requested_media_response = await self.client.get(
+            f"/api/v1/media/public/evidence/{removal_requested_public_id}",
+            follow_redirects=False,
+        )
+        primary_image_response = await self.client.get(
+            "/api/v1/media/public/issues/evidence-visibility-issue/primary-image",
+            follow_redirects=False,
+        )
+        hidden_media_response = await self.client.get(
+            f"/api/v1/media/public/evidence/{hidden_id}",
+            follow_redirects=False,
+        )
+        pending_media_response = await self.client.get(
+            f"/api/v1/media/public/evidence/{pending_id}",
+            follow_redirects=False,
+        )
+        rejected_media_response = await self.client.get(
+            f"/api/v1/media/public/evidence/{rejected_id}",
+            follow_redirects=False,
+        )
+        removed_media_response = await self.client.get(
+            f"/api/v1/media/public/evidence/{removed_id}",
+            follow_redirects=False,
+        )
+
+        self.assertEqual(public_response.status_code, 200)
+        body = public_response.json()
+        self.assertEqual(body["primary_image_file_name"], "removal-requested-public.jpg")
+        self.assertEqual(
+            [item["file_name"] for item in body["evidence_files"]],
+            ["removal-requested-public.jpg", "approved-public.jpg"],
+        )
+        self.assertEqual(body["evidence_count"], 2)
+        self.assertEqual(approved_media_response.status_code, 307)
+        self.assertEqual(removal_requested_media_response.status_code, 307)
+        self.assertEqual(primary_image_response.status_code, 307)
+        self.assertEqual(hidden_media_response.status_code, 404)
+        self.assertEqual(pending_media_response.status_code, 404)
+        self.assertEqual(rejected_media_response.status_code, 404)
+        self.assertEqual(removed_media_response.status_code, 404)
+
+        with session_factory() as db:
+            stale_primary = db.get(IssueRequestAttachment, removal_requested_public_id)
+            assert stale_primary is not None
+            stale_primary.status = IssueRequestAttachmentStatus.HIDDEN
+            stale_primary.visibility = IssueRequestAttachmentVisibility.HIDDEN
+            db.add(stale_primary)
+            db.commit()
+
+        stale_primary_response = await self.client.get(
+            "/api/v1/media/public/issues/evidence-visibility-issue/primary-image",
+            follow_redirects=False,
+        )
+        stale_detail_response = await self.client.get(
+            "/api/v1/issues/evidence-visibility-issue"
+        )
+
+        self.assertEqual(stale_primary_response.status_code, 404)
+        self.assertEqual(stale_detail_response.status_code, 200)
+        self.assertIsNone(stale_detail_response.json()["primary_image_url"])
+
+        with session_factory() as db:
+            issue = db.scalar(
+                select(Issue).where(Issue.slug == "evidence-visibility-issue")
+            )
+            assert issue is not None
+            removed_attachment = db.get(IssueRequestAttachment, removed_id)
+            assert removed_attachment is not None
+            issue.primary_image_storage_key = removed_attachment.storage_key
+            issue.primary_image_file_name = removed_attachment.file_name
+            issue.primary_image_content_type = removed_attachment.content_type
+            db.add(issue)
+            db.commit()
+
+        removed_primary_response = await self.client.get(
+            "/api/v1/media/public/issues/evidence-visibility-issue/primary-image",
+            follow_redirects=False,
+        )
+
+        self.assertEqual(removed_primary_response.status_code, 404)
 
     async def test_moderator_can_approve_single_attachment_for_public_issue(self) -> None:
         session_factory = self.app.state.db_session_factory
@@ -5388,10 +6528,1867 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(normal_user_review_response.status_code, 403)
         self.assertEqual(moderator_review_response.status_code, 200)
         self.assertEqual(moderator_review_response.json()["status"], "approved")
+        self.assertEqual(moderator_review_response.json()["visibility"], "public")
+        self.assertEqual(
+            moderator_review_response.json()["reviewed_by_user_id"],
+            moderator_id,
+        )
+        self.assertEqual(
+            moderator_review_response.json()["review_reason"],
+            "Verified image.",
+        )
+        self.assertNotIn("storage_key", moderator_review_response.json())
         self.assertEqual(public_response.status_code, 200)
         self.assertEqual(public_response.json()["primary_image_file_name"], "drain.jpg")
         self.assertEqual(public_response.json()["evidence_count"], 3)
         self.assertIsNone(request_response.json()["pending_update_created_at"])
+
+    async def test_attachment_review_rejects_already_reviewed_evidence(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            moderator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.SUPER_MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Attachment re-review issue",
+                description="Reviewed evidence should not be reviewed again.",
+                topic="sanitation",
+                scope="Locality",
+                state="Assam",
+                district="Guwahati",
+                location="Hatigaon, Assam",
+                evidence_note="Two photos need review.",
+            )
+            db.add(issue_request)
+            db.flush()
+            approved_attachment = IssueRequestAttachment(
+                issue_request_id=issue_request.id,
+                uploader_user_id=normal_user.id,
+                attachment_type=IssueRequestAttachmentType.IMAGE,
+                file_name="approve-once.jpg",
+                content_type="image/jpeg",
+                size_bytes=2048,
+                storage_key=f"issue-requests/{issue_request.id}/approve-once.jpg",
+            )
+            rejected_attachment = IssueRequestAttachment(
+                issue_request_id=issue_request.id,
+                uploader_user_id=normal_user.id,
+                attachment_type=IssueRequestAttachmentType.IMAGE,
+                file_name="reject-once.jpg",
+                content_type="image/jpeg",
+                size_bytes=2048,
+                storage_key=f"issue-requests/{issue_request.id}/reject-once.jpg",
+            )
+            db.add_all([approved_attachment, rejected_attachment])
+            db.commit()
+            request_id = issue_request.id
+            approved_attachment_id = approved_attachment.id
+            rejected_attachment_id = rejected_attachment.id
+            moderator_id = moderator.id
+            admin_id = admin.id
+
+        self._assign_moderator_scope(moderator_id, admin_id, state="Assam")
+
+        approve_response = await self.client.patch(
+            f"/api/v1/issue-requests/{request_id}/attachments/{approved_attachment_id}/review",
+            json={"status": "approved", "review_reason": "Verified."},
+            headers={"Authorization": "Bearer moderator"},
+        )
+        reject_response = await self.client.patch(
+            f"/api/v1/issue-requests/{request_id}/attachments/{rejected_attachment_id}/review",
+            json={"status": "rejected", "review_reason": "Not relevant."},
+            headers={"Authorization": "Bearer moderator"},
+        )
+        approve_again_response = await self.client.patch(
+            f"/api/v1/issue-requests/{request_id}/attachments/{approved_attachment_id}/review",
+            json={"status": "approved", "review_reason": "Reviewed twice."},
+            headers={"Authorization": "Bearer moderator"},
+        )
+        rejected_to_approved_response = await self.client.patch(
+            f"/api/v1/issue-requests/{request_id}/attachments/{rejected_attachment_id}/review",
+            json={"status": "approved", "review_reason": "Changed mind."},
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(approve_response.status_code, 200)
+        self.assertEqual(approve_response.json()["reviewed_by_user_id"], moderator_id)
+        self.assertEqual(approve_response.json()["review_reason"], "Verified.")
+        self.assertIsNone(approve_response.json()["public_reason"])
+        self.assertEqual(reject_response.status_code, 200)
+        self.assertEqual(reject_response.json()["reviewed_by_user_id"], moderator_id)
+        self.assertEqual(reject_response.json()["review_reason"], "Not relevant.")
+        self.assertIsNone(reject_response.json()["public_reason"])
+        self.assertEqual(approve_again_response.status_code, 409)
+        self.assertEqual(rejected_to_approved_response.status_code, 409)
+
+    async def test_moderator_can_hide_pending_evidence_in_scope(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            moderator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.SUPER_MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Pending evidence hide issue",
+                description="Pending evidence may need moderation quarantine.",
+                topic="sanitation",
+                scope="Locality",
+                state="Assam",
+                district="Guwahati",
+                location="Hatigaon, Assam",
+                evidence_note="Pending photo needs review.",
+            )
+            db.add(issue_request)
+            db.flush()
+            attachment = IssueRequestAttachment(
+                issue_request_id=issue_request.id,
+                uploader_user_id=normal_user.id,
+                attachment_type=IssueRequestAttachmentType.IMAGE,
+                file_name="pending-hide.jpg",
+                content_type="image/jpeg",
+                size_bytes=2048,
+                storage_key=f"issue-requests/{issue_request.id}/pending-hide.jpg",
+            )
+            db.add(attachment)
+            db.commit()
+            request_id = issue_request.id
+            attachment_id = attachment.id
+            moderator_id = moderator.id
+            admin_id = admin.id
+
+        self._assign_moderator_scope(moderator_id, admin_id, state="Assam")
+
+        response = await self.client.post(
+            f"/api/v1/issue-requests/{request_id}/attachments/{attachment_id}/hide",
+            json={
+                "reason_code": "privacy_risk",
+                "internal_reason": "Contains private phone numbers in the image.",
+                "public_reason": "Hidden while evidence is reviewed.",
+            },
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["status"], "hidden")
+        self.assertEqual(body["visibility"], "hidden")
+        self.assertEqual(body["reviewed_by_user_id"], moderator_id)
+        self.assertEqual(body["removal_reason_code"], "privacy_risk")
+        self.assertEqual(
+            body["internal_reason"],
+            "Contains private phone numbers in the image.",
+        )
+        self.assertEqual(body["public_reason"], "Hidden while evidence is reviewed.")
+        with session_factory() as db:
+            event = db.scalar(
+                select(IssueRequestAttachmentEvent).where(
+                    IssueRequestAttachmentEvent.evidence_id == attachment_id,
+                    IssueRequestAttachmentEvent.event_type
+                    == IssueRequestAttachmentEventType.EVIDENCE_HIDDEN,
+                )
+            )
+
+        self.assertIsNotNone(event)
+        self.assertEqual(event.actor_id, moderator_id)
+        self.assertEqual(
+            event.reason_code,
+            IssueRequestEvidenceReasonCode.PRIVACY_RISK,
+        )
+        self.assertEqual(
+            event.metadata_json,
+            {"hide_context": "moderation_quarantine"},
+        )
+
+    async def test_moderator_hide_uses_public_suppression_context_for_approved_evidence(
+        self,
+    ) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            moderator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.SUPER_MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Approved evidence hide issue",
+                description="Approved evidence may need temporary suppression.",
+                topic="sanitation",
+                scope="Locality",
+                state="Assam",
+                district="Guwahati",
+                location="Hatigaon, Assam",
+                evidence_note="Approved photo needs review.",
+            )
+            db.add(issue_request)
+            db.flush()
+            attachment = IssueRequestAttachment(
+                issue_request_id=issue_request.id,
+                uploader_user_id=normal_user.id,
+                attachment_type=IssueRequestAttachmentType.IMAGE,
+                file_name="approved-hide.jpg",
+                content_type="image/jpeg",
+                size_bytes=2048,
+                storage_key=f"issue-requests/{issue_request.id}/approved-hide.jpg",
+                status=IssueRequestAttachmentStatus.APPROVED,
+                visibility=IssueRequestAttachmentVisibility.PUBLIC,
+            )
+            db.add(attachment)
+            db.commit()
+            request_id = issue_request.id
+            attachment_id = attachment.id
+            moderator_id = moderator.id
+            admin_id = admin.id
+
+        self._assign_moderator_scope(moderator_id, admin_id, state="Assam")
+
+        response = await self.client.post(
+            f"/api/v1/issue-requests/{request_id}/attachments/{attachment_id}/hide",
+            json={
+                "reason_code": "misleading_context",
+                "internal_reason": "Approved image is missing location context.",
+            },
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "hidden")
+        self.assertEqual(response.json()["visibility"], "hidden")
+        with session_factory() as db:
+            event = db.scalar(
+                select(IssueRequestAttachmentEvent).where(
+                    IssueRequestAttachmentEvent.evidence_id == attachment_id,
+                    IssueRequestAttachmentEvent.event_type
+                    == IssueRequestAttachmentEventType.EVIDENCE_HIDDEN,
+                )
+            )
+
+        self.assertIsNotNone(event)
+        self.assertEqual(
+            event.metadata_json,
+            {"hide_context": "public_visibility_suppression"},
+        )
+
+    async def test_moderator_hide_removal_requested_evidence_is_emergency_event(
+        self,
+    ) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            moderator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.SUPER_MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Removal review hide issue",
+                description="Removal-requested evidence can require urgent hiding.",
+                topic="sanitation",
+                scope="Locality",
+                state="Assam",
+                district="Guwahati",
+                location="Hatigaon, Assam",
+                evidence_note="Removal requested photo needs urgent handling.",
+            )
+            db.add(issue_request)
+            db.flush()
+            attachment = IssueRequestAttachment(
+                issue_request_id=issue_request.id,
+                uploader_user_id=normal_user.id,
+                attachment_type=IssueRequestAttachmentType.IMAGE,
+                file_name="removal-requested-hide.jpg",
+                content_type="image/jpeg",
+                size_bytes=2048,
+                storage_key=(
+                    f"issue-requests/{issue_request.id}/"
+                    "removal-requested-hide.jpg"
+                ),
+                status=IssueRequestAttachmentStatus.REMOVAL_REQUESTED,
+                visibility=IssueRequestAttachmentVisibility.PUBLIC,
+            )
+            db.add(attachment)
+            db.commit()
+            request_id = issue_request.id
+            attachment_id = attachment.id
+            moderator_id = moderator.id
+            admin_id = admin.id
+
+        self._assign_moderator_scope(moderator_id, admin_id, state="Assam")
+
+        response = await self.client.post(
+            f"/api/v1/issue-requests/{request_id}/attachments/{attachment_id}/hide",
+            json={
+                "reason_code": "safety_risk",
+                "internal_reason": "Removal-requested evidence exposes a witness.",
+                "public_reason": "Hidden while the removal request is reviewed.",
+            },
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "hidden")
+        self.assertEqual(response.json()["visibility"], "hidden")
+        with session_factory() as db:
+            event = db.scalar(
+                select(IssueRequestAttachmentEvent).where(
+                    IssueRequestAttachmentEvent.evidence_id == attachment_id,
+                    IssueRequestAttachmentEvent.event_type
+                    == IssueRequestAttachmentEventType.EVIDENCE_EMERGENCY_HIDDEN,
+                )
+            )
+
+        self.assertIsNotNone(event)
+        self.assertEqual(
+            event.metadata_json,
+            {"hide_context": "urgent_removal_review_hide"},
+        )
+
+    async def test_moderator_hide_requires_scope_and_valid_lifecycle(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            moderator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.SUPER_MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Scoped evidence hide issue",
+                description="Out-of-scope moderators cannot hide evidence.",
+                topic="sanitation",
+                scope="Locality",
+                state="Assam",
+                district="Guwahati",
+                location="Hatigaon, Assam",
+                evidence_note="Rejected evidence is not hideable.",
+            )
+            db.add(issue_request)
+            db.flush()
+            rejected_attachment = IssueRequestAttachment(
+                issue_request_id=issue_request.id,
+                uploader_user_id=normal_user.id,
+                attachment_type=IssueRequestAttachmentType.IMAGE,
+                file_name="rejected-hide.jpg",
+                content_type="image/jpeg",
+                size_bytes=2048,
+                storage_key=f"issue-requests/{issue_request.id}/rejected-hide.jpg",
+                status=IssueRequestAttachmentStatus.REJECTED,
+                visibility=IssueRequestAttachmentVisibility.PRIVATE,
+            )
+            pending_attachment = IssueRequestAttachment(
+                issue_request_id=issue_request.id,
+                uploader_user_id=normal_user.id,
+                attachment_type=IssueRequestAttachmentType.IMAGE,
+                file_name="pending-out-of-scope-hide.jpg",
+                content_type="image/jpeg",
+                size_bytes=2048,
+                storage_key=(
+                    f"issue-requests/{issue_request.id}/"
+                    "pending-out-of-scope-hide.jpg"
+                ),
+            )
+            db.add_all([rejected_attachment, pending_attachment])
+            db.commit()
+            request_id = issue_request.id
+            rejected_attachment_id = rejected_attachment.id
+            pending_attachment_id = pending_attachment.id
+            moderator_id = moderator.id
+            admin_id = admin.id
+
+        self._assign_moderator_scope(moderator_id, admin_id, state="Karnataka")
+
+        out_of_scope_response = await self.client.post(
+            f"/api/v1/issue-requests/{request_id}/attachments/{pending_attachment_id}/hide",
+            json={
+                "reason_code": "privacy_risk",
+                "internal_reason": "This should fail before lifecycle mutation.",
+            },
+            headers={"Authorization": "Bearer moderator"},
+        )
+        requester_response = await self.client.post(
+            f"/api/v1/issue-requests/{request_id}/attachments/{pending_attachment_id}/hide",
+            json={
+                "reason_code": "privacy_risk",
+                "internal_reason": "Requester cannot hide through moderation action.",
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(out_of_scope_response.status_code, 403)
+        self.assertEqual(requester_response.status_code, 403)
+
+        self._assign_moderator_scope(moderator_id, admin_id, state="Assam")
+        invalid_state_response = await self.client.post(
+            f"/api/v1/issue-requests/{request_id}/attachments/{rejected_attachment_id}/hide",
+            json={
+                "reason_code": "privacy_risk",
+                "internal_reason": "Rejected evidence cannot be hidden.",
+            },
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(invalid_state_response.status_code, 409)
+        with session_factory() as db:
+            events = list(
+                db.scalars(
+                    select(IssueRequestAttachmentEvent).where(
+                        IssueRequestAttachmentEvent.evidence_id.in_(
+                            [pending_attachment_id, rejected_attachment_id]
+                        ),
+                        IssueRequestAttachmentEvent.event_type.in_(
+                            [
+                                IssueRequestAttachmentEventType.EVIDENCE_HIDDEN,
+                                IssueRequestAttachmentEventType.EVIDENCE_EMERGENCY_HIDDEN,
+                            ]
+                        ),
+                    )
+                )
+            )
+
+        self.assertEqual(events, [])
+
+    async def test_requester_removal_request_rejects_internal_reason(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Requester removal issue",
+                description="Requester cannot submit internal moderation notes.",
+                topic="sanitation",
+                scope="Locality",
+                state="Assam",
+                district="Guwahati",
+                location="Hatigaon, Assam",
+                evidence_note="Approved photo can be requested for removal.",
+            )
+            db.add(issue_request)
+            db.flush()
+            attachment = IssueRequestAttachment(
+                issue_request_id=issue_request.id,
+                uploader_user_id=normal_user.id,
+                attachment_type=IssueRequestAttachmentType.IMAGE,
+                file_name="request-removal.jpg",
+                content_type="image/jpeg",
+                size_bytes=2048,
+                storage_key=f"issue-requests/{issue_request.id}/request-removal.jpg",
+                status=IssueRequestAttachmentStatus.APPROVED,
+                visibility=IssueRequestAttachmentVisibility.PUBLIC,
+            )
+            db.add(attachment)
+            db.commit()
+            request_id = issue_request.id
+            attachment_id = attachment.id
+
+        response = await self.client.post(
+            (
+                f"/api/v1/issue-requests/{request_id}/attachments/"
+                f"{attachment_id}/request-removal"
+            ),
+            json={
+                "reason_code": "user_requested_removal",
+                "public_reason": "Please review this removal request.",
+                "internal_reason": "Requester should not control internal notes.",
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(response.status_code, 422)
+        with session_factory() as db:
+            attachment_after = db.get(IssueRequestAttachment, attachment_id)
+            events = list(
+                db.scalars(
+                    select(IssueRequestAttachmentEvent).where(
+                        IssueRequestAttachmentEvent.evidence_id == attachment_id,
+                        IssueRequestAttachmentEvent.event_type
+                        == IssueRequestAttachmentEventType.EVIDENCE_REMOVAL_REQUESTED,
+                    )
+                )
+            )
+
+        assert attachment_after is not None
+        self.assertEqual(attachment_after.status, IssueRequestAttachmentStatus.APPROVED)
+        self.assertEqual(
+            attachment_after.visibility,
+            IssueRequestAttachmentVisibility.PUBLIC,
+        )
+        self.assertEqual(events, [])
+
+    async def test_requester_removal_request_keeps_public_evidence_visible(
+        self,
+    ) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Removal requested public issue",
+                description="Removal requested evidence should stay public by default.",
+                topic="sanitation",
+                scope="Locality",
+                state="Assam",
+                district="Guwahati",
+                location="Hatigaon, Assam",
+                evidence_note="Approved photo can be requested for removal.",
+                status=IssueRequestStatus.APPROVED,
+            )
+            db.add(issue_request)
+            db.flush()
+            attachment = IssueRequestAttachment(
+                issue_request_id=issue_request.id,
+                uploader_user_id=normal_user.id,
+                attachment_type=IssueRequestAttachmentType.IMAGE,
+                file_name="removal-requested-still-public.jpg",
+                content_type="image/jpeg",
+                size_bytes=2048,
+                storage_key=(
+                    f"issue-requests/{issue_request.id}/"
+                    "removal-requested-still-public.jpg"
+                ),
+                status=IssueRequestAttachmentStatus.APPROVED,
+                visibility=IssueRequestAttachmentVisibility.PUBLIC,
+            )
+            db.add(attachment)
+            db.flush()
+            issue = IssueRepository(db).create_from_issue_request(
+                issue_request=issue_request,
+                approved_by_user_id=admin.id,
+                slug="removal-requested-public-issue",
+            )
+            db.commit()
+            request_id = issue_request.id
+            attachment_id = attachment.id
+            issue_slug = issue.slug
+
+        response = await self.client.post(
+            (
+                f"/api/v1/issue-requests/{request_id}/attachments/"
+                f"{attachment_id}/request-removal"
+            ),
+            json={
+                "reason_code": "user_requested_removal",
+                "public_reason": "Please review whether this should remain public.",
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+        public_response = await self.client.get(f"/api/v1/issues/{issue_slug}")
+        media_response = await self.client.get(
+            f"/api/v1/media/public/evidence/{attachment_id}",
+            follow_redirects=False,
+        )
+        primary_response = await self.client.get(
+            f"/api/v1/media/public/issues/{issue_slug}/primary-image",
+            follow_redirects=False,
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "removal_requested")
+        self.assertEqual(response.json()["visibility"], "public")
+        self.assertEqual(public_response.status_code, 200)
+        self.assertEqual(public_response.json()["evidence_count"], 1)
+        self.assertEqual(
+            public_response.json()["primary_image_file_name"],
+            "removal-requested-still-public.jpg",
+        )
+        self.assertEqual(media_response.status_code, 307)
+        self.assertEqual(primary_response.status_code, 307)
+        with session_factory() as db:
+            event_count = db.scalar(
+                select(func.count())
+                .select_from(IssueRequestAttachmentEvent)
+                .where(
+                    IssueRequestAttachmentEvent.evidence_id == attachment_id,
+                    IssueRequestAttachmentEvent.event_type
+                    == IssueRequestAttachmentEventType.EVIDENCE_REMOVAL_REQUESTED,
+                )
+            )
+        self.assertEqual(event_count, 1)
+
+    async def test_super_moderator_can_deny_evidence_removal_request(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            super_moderator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.SUPER_MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Deny removal issue",
+                description="Super moderator can deny an evidence removal request.",
+                topic="sanitation",
+                scope="Locality",
+                state="Assam",
+                district="Guwahati",
+                location="Hatigaon, Assam",
+                evidence_note="Removal request needs decision.",
+            )
+            db.add(issue_request)
+            db.flush()
+            attachment = IssueRequestAttachment(
+                issue_request_id=issue_request.id,
+                uploader_user_id=normal_user.id,
+                attachment_type=IssueRequestAttachmentType.IMAGE,
+                file_name="deny-removal.jpg",
+                content_type="image/jpeg",
+                size_bytes=2048,
+                storage_key=f"issue-requests/{issue_request.id}/deny-removal.jpg",
+                status=IssueRequestAttachmentStatus.REMOVAL_REQUESTED,
+                visibility=IssueRequestAttachmentVisibility.PUBLIC,
+                public_reason="Requester wants this removed.",
+            )
+            db.add(attachment)
+            db.commit()
+            request_id = issue_request.id
+            attachment_id = attachment.id
+            super_moderator_id = super_moderator.id
+            admin_id = admin.id
+
+        self._assign_moderator_scope(super_moderator_id, admin_id, state="Assam")
+
+        response = await self.client.post(
+            (
+                f"/api/v1/issue-requests/{request_id}/attachments/"
+                f"{attachment_id}/deny-removal"
+            ),
+            json={"public_reason": "This evidence remains part of the record."},
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "approved")
+        self.assertEqual(response.json()["visibility"], "public")
+        self.assertEqual(
+            response.json()["public_reason"],
+            "This evidence remains part of the record.",
+        )
+        self.assertIsNone(response.json()["internal_reason"])
+        with session_factory() as db:
+            event = db.scalar(
+                select(IssueRequestAttachmentEvent).where(
+                    IssueRequestAttachmentEvent.evidence_id == attachment_id,
+                    IssueRequestAttachmentEvent.event_type
+                    == IssueRequestAttachmentEventType.EVIDENCE_REMOVAL_DENIED,
+                )
+            )
+
+        self.assertIsNotNone(event)
+        self.assertEqual(event.actor_id, super_moderator_id)
+        self.assertEqual(event.from_status, IssueRequestAttachmentStatus.REMOVAL_REQUESTED)
+        self.assertEqual(event.to_status, IssueRequestAttachmentStatus.APPROVED)
+        self.assertEqual(
+            event.public_reason,
+            "This evidence remains part of the record.",
+        )
+        self.assertIsNone(event.internal_reason)
+
+    async def test_super_moderator_can_approve_evidence_removal_request(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            super_moderator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.SUPER_MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Approve removal issue",
+                description="Super moderator can approve an evidence removal request.",
+                topic="sanitation",
+                scope="Locality",
+                state="Assam",
+                district="Guwahati",
+                location="Hatigaon, Assam",
+                evidence_note="Removal request needs approval.",
+            )
+            db.add(issue_request)
+            db.flush()
+            attachment = IssueRequestAttachment(
+                issue_request_id=issue_request.id,
+                uploader_user_id=normal_user.id,
+                attachment_type=IssueRequestAttachmentType.IMAGE,
+                file_name="approve-removal.jpg",
+                content_type="image/jpeg",
+                size_bytes=2048,
+                storage_key=f"issue-requests/{issue_request.id}/approve-removal.jpg",
+                status=IssueRequestAttachmentStatus.REMOVAL_REQUESTED,
+                visibility=IssueRequestAttachmentVisibility.PUBLIC,
+                public_reason="Requester wants this removed.",
+                removal_reason_code=IssueRequestEvidenceReasonCode.USER_REQUESTED_REMOVAL,
+            )
+            db.add(attachment)
+            db.commit()
+            request_id = issue_request.id
+            attachment_id = attachment.id
+            super_moderator_id = super_moderator.id
+            admin_id = admin.id
+
+        self._assign_moderator_scope(super_moderator_id, admin_id, state="Assam")
+
+        response = await self.client.post(
+            (
+                f"/api/v1/issue-requests/{request_id}/attachments/"
+                f"{attachment_id}/approve-removal"
+            ),
+            json={
+                "reason_code": "user_requested_removal",
+                "public_reason": "The removal request was approved.",
+            },
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "removed")
+        self.assertEqual(response.json()["visibility"], "hidden")
+        self.assertEqual(response.json()["removed_by_user_id"], super_moderator_id)
+        self.assertIsNotNone(response.json()["removed_at"])
+        self.assertNotEqual(response.json()["storage_cleanup_status"], "completed")
+        self.assertEqual(
+            response.json()["public_reason"],
+            "The removal request was approved.",
+        )
+        self.assertIsNone(response.json()["internal_reason"])
+        with session_factory() as db:
+            attachment_after = db.get(IssueRequestAttachment, attachment_id)
+            event = db.scalar(
+                select(IssueRequestAttachmentEvent).where(
+                    IssueRequestAttachmentEvent.evidence_id == attachment_id,
+                    IssueRequestAttachmentEvent.event_type
+                    == IssueRequestAttachmentEventType.EVIDENCE_REMOVED,
+                )
+            )
+
+        assert attachment_after is not None
+        self.assertEqual(attachment_after.status, IssueRequestAttachmentStatus.REMOVED)
+        self.assertEqual(
+            attachment_after.visibility,
+            IssueRequestAttachmentVisibility.HIDDEN,
+        )
+        self.assertIsNotNone(attachment_after.removed_at)
+        self.assertEqual(attachment_after.removed_by_user_id, super_moderator_id)
+        self.assertNotEqual(
+            attachment_after.storage_cleanup_status,
+            IssueRequestStorageCleanupStatus.COMPLETED,
+        )
+        self.assertIsNotNone(event)
+        self.assertEqual(event.actor_id, super_moderator_id)
+        self.assertEqual(event.from_status, IssueRequestAttachmentStatus.REMOVAL_REQUESTED)
+        self.assertEqual(event.to_status, IssueRequestAttachmentStatus.REMOVED)
+        self.assertEqual(
+            event.from_visibility,
+            IssueRequestAttachmentVisibility.PUBLIC,
+        )
+        self.assertEqual(event.to_visibility, IssueRequestAttachmentVisibility.HIDDEN)
+        self.assertEqual(
+            event.reason_code,
+            IssueRequestEvidenceReasonCode.USER_REQUESTED_REMOVAL,
+        )
+        self.assertEqual(event.public_reason, "The removal request was approved.")
+        self.assertIsNone(event.internal_reason)
+        assert event.metadata_json is not None
+        self.assertEqual(event.metadata_json["removed_by_user_id"], super_moderator_id)
+        self.assertNotEqual(event.metadata_json["storage_cleanup_status"], "completed")
+
+    async def test_approve_removal_rejects_internal_and_lifecycle_fields(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            super_moderator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.SUPER_MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Approve removal payload issue",
+                description="Payload must not accept lifecycle fields.",
+                topic="sanitation",
+                scope="Locality",
+                state="Assam",
+                district="Guwahati",
+                location="Hatigaon, Assam",
+                evidence_note="Removal request needs approval.",
+            )
+            db.add(issue_request)
+            db.flush()
+            attachment = IssueRequestAttachment(
+                issue_request_id=issue_request.id,
+                uploader_user_id=normal_user.id,
+                attachment_type=IssueRequestAttachmentType.IMAGE,
+                file_name="approve-removal-payload.jpg",
+                content_type="image/jpeg",
+                size_bytes=2048,
+                storage_key=(
+                    f"issue-requests/{issue_request.id}/approve-removal-payload.jpg"
+                ),
+                status=IssueRequestAttachmentStatus.REMOVAL_REQUESTED,
+                visibility=IssueRequestAttachmentVisibility.PUBLIC,
+            )
+            db.add(attachment)
+            db.commit()
+            request_id = issue_request.id
+            attachment_id = attachment.id
+            super_moderator_id = super_moderator.id
+            admin_id = admin.id
+
+        self._assign_moderator_scope(super_moderator_id, admin_id, state="Assam")
+
+        response = await self.client.post(
+            (
+                f"/api/v1/issue-requests/{request_id}/attachments/"
+                f"{attachment_id}/approve-removal"
+            ),
+            json={
+                "reason_code": "user_requested_removal",
+                "public_reason": "The removal request was approved.",
+                "internal_reason": "This endpoint must not accept internal notes.",
+                "status": "removed",
+                "visibility": "hidden",
+            },
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(response.status_code, 422)
+        with session_factory() as db:
+            attachment_after = db.get(IssueRequestAttachment, attachment_id)
+            events = list(
+                db.scalars(
+                    select(IssueRequestAttachmentEvent).where(
+                        IssueRequestAttachmentEvent.evidence_id == attachment_id,
+                        IssueRequestAttachmentEvent.event_type
+                        == IssueRequestAttachmentEventType.EVIDENCE_REMOVED,
+                    )
+                )
+            )
+
+        assert attachment_after is not None
+        self.assertEqual(
+            attachment_after.status,
+            IssueRequestAttachmentStatus.REMOVAL_REQUESTED,
+        )
+        self.assertEqual(
+            attachment_after.visibility,
+            IssueRequestAttachmentVisibility.PUBLIC,
+        )
+        self.assertEqual(events, [])
+
+    async def test_approved_removal_is_not_publicly_served(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            super_moderator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.SUPER_MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Approved removal public issue",
+                description="Removed evidence must disappear from public routes.",
+                topic="sanitation",
+                scope="Locality",
+                state="Assam",
+                district="Guwahati",
+                location="Hatigaon, Assam",
+                evidence_note="Removal should update public evidence.",
+                status=IssueRequestStatus.APPROVED,
+            )
+            db.add(issue_request)
+            db.flush()
+            attachment = IssueRequestAttachment(
+                issue_request_id=issue_request.id,
+                uploader_user_id=normal_user.id,
+                attachment_type=IssueRequestAttachmentType.IMAGE,
+                file_name="removed-public.jpg",
+                content_type="image/jpeg",
+                size_bytes=2048,
+                storage_key=f"issue-requests/{issue_request.id}/removed-public.jpg",
+                status=IssueRequestAttachmentStatus.REMOVAL_REQUESTED,
+                visibility=IssueRequestAttachmentVisibility.PUBLIC,
+                removal_reason_code=IssueRequestEvidenceReasonCode.USER_REQUESTED_REMOVAL,
+            )
+            db.add(attachment)
+            db.flush()
+            issue = IssueRepository(db).create_from_issue_request(
+                issue_request=issue_request,
+                approved_by_user_id=super_moderator.id,
+                slug="approved-removal-public-issue",
+            )
+            db.commit()
+            request_id = issue_request.id
+            attachment_id = attachment.id
+            super_moderator_id = super_moderator.id
+            admin_id = admin.id
+            issue_slug = issue.slug
+
+        before_response = await self.client.get(f"/api/v1/issues/{issue_slug}")
+        before_media_response = await self.client.get(
+            f"/api/v1/media/public/evidence/{attachment_id}",
+            follow_redirects=False,
+        )
+        before_primary_response = await self.client.get(
+            f"/api/v1/media/public/issues/{issue_slug}/primary-image",
+            follow_redirects=False,
+        )
+
+        self.assertEqual(before_response.status_code, 200)
+        self.assertEqual(
+            before_response.json()["primary_image_file_name"],
+            "removed-public.jpg",
+        )
+        self.assertEqual(before_response.json()["evidence_count"], 1)
+        self.assertEqual(before_media_response.status_code, 307)
+        self.assertEqual(before_primary_response.status_code, 307)
+
+        self._assign_moderator_scope(super_moderator_id, admin_id, state="Assam")
+        approval_response = await self.client.post(
+            (
+                f"/api/v1/issue-requests/{request_id}/attachments/"
+                f"{attachment_id}/approve-removal"
+            ),
+            json={
+                "reason_code": "user_requested_removal",
+                "public_reason": "The removal request was approved.",
+            },
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(approval_response.status_code, 200)
+
+        after_response = await self.client.get(f"/api/v1/issues/{issue_slug}")
+        after_media_response = await self.client.get(
+            f"/api/v1/media/public/evidence/{attachment_id}",
+            follow_redirects=False,
+        )
+        after_primary_response = await self.client.get(
+            f"/api/v1/media/public/issues/{issue_slug}/primary-image",
+            follow_redirects=False,
+        )
+        download_response = await self.client.post(
+            (
+                f"/api/v1/issue-requests/{request_id}/attachments/"
+                f"{attachment_id}/download-url"
+            ),
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(after_response.status_code, 200)
+        self.assertIsNone(after_response.json()["primary_image_file_name"])
+        self.assertEqual(after_response.json()["evidence_count"], 0)
+        self.assertEqual(after_media_response.status_code, 404)
+        self.assertEqual(after_primary_response.status_code, 404)
+        self.assertEqual(download_response.status_code, 404)
+
+    async def test_super_moderator_can_restore_hidden_public_evidence(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            super_moderator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.SUPER_MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Restore hidden evidence issue",
+                description="Super moderator can restore eligible hidden evidence.",
+                topic="sanitation",
+                scope="Locality",
+                state="Assam",
+                district="Guwahati",
+                location="Hatigaon, Assam",
+                evidence_note="Approved evidence is temporarily hidden.",
+            )
+            db.add(issue_request)
+            db.flush()
+            attachment = IssueRequestAttachment(
+                issue_request_id=issue_request.id,
+                uploader_user_id=normal_user.id,
+                attachment_type=IssueRequestAttachmentType.IMAGE,
+                file_name="restore-hidden.jpg",
+                content_type="image/jpeg",
+                size_bytes=2048,
+                storage_key=f"issue-requests/{issue_request.id}/restore-hidden.jpg",
+                status=IssueRequestAttachmentStatus.APPROVED,
+                visibility=IssueRequestAttachmentVisibility.PUBLIC,
+            )
+            db.add(attachment)
+            db.commit()
+            request_id = issue_request.id
+            attachment_id = attachment.id
+            super_moderator_id = super_moderator.id
+            admin_id = admin.id
+
+        self._assign_moderator_scope(super_moderator_id, admin_id, state="Assam")
+        hide_response = await self.client.post(
+            f"/api/v1/issue-requests/{request_id}/attachments/{attachment_id}/hide",
+            json={
+                "reason_code": "misleading_context",
+                "internal_reason": "Approved evidence needs context review.",
+            },
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(hide_response.status_code, 200)
+
+        response = await self.client.post(
+            f"/api/v1/issue-requests/{request_id}/attachments/{attachment_id}/restore",
+            json={
+                "internal_reason": "Context review cleared the evidence.",
+                "public_reason": "Evidence restored after review.",
+            },
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "approved")
+        self.assertEqual(response.json()["visibility"], "public")
+        self.assertEqual(
+            response.json()["internal_reason"],
+            "Context review cleared the evidence.",
+        )
+        self.assertEqual(response.json()["public_reason"], "Evidence restored after review.")
+        with session_factory() as db:
+            event = db.scalar(
+                select(IssueRequestAttachmentEvent).where(
+                    IssueRequestAttachmentEvent.evidence_id == attachment_id,
+                    IssueRequestAttachmentEvent.event_type
+                    == IssueRequestAttachmentEventType.EVIDENCE_RESTORED,
+                )
+            )
+
+        self.assertIsNotNone(event)
+        self.assertEqual(event.actor_id, super_moderator_id)
+        self.assertEqual(event.from_status, IssueRequestAttachmentStatus.HIDDEN)
+        self.assertEqual(event.to_status, IssueRequestAttachmentStatus.APPROVED)
+        self.assertEqual(event.from_visibility, IssueRequestAttachmentVisibility.HIDDEN)
+        self.assertEqual(event.to_visibility, IssueRequestAttachmentVisibility.PUBLIC)
+        self.assertEqual(event.internal_reason, "Context review cleared the evidence.")
+        self.assertEqual(event.public_reason, "Evidence restored after review.")
+
+    async def test_restore_rejects_lifecycle_and_reason_code_fields(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            super_moderator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.SUPER_MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Restore payload issue",
+                description="Restore payload must not accept lifecycle fields.",
+                topic="sanitation",
+                scope="Locality",
+                state="Assam",
+                district="Guwahati",
+                location="Hatigaon, Assam",
+                evidence_note="Approved evidence is temporarily hidden.",
+            )
+            db.add(issue_request)
+            db.flush()
+            attachment = IssueRequestAttachment(
+                issue_request_id=issue_request.id,
+                uploader_user_id=normal_user.id,
+                attachment_type=IssueRequestAttachmentType.IMAGE,
+                file_name="restore-payload.jpg",
+                content_type="image/jpeg",
+                size_bytes=2048,
+                storage_key=f"issue-requests/{issue_request.id}/restore-payload.jpg",
+                status=IssueRequestAttachmentStatus.APPROVED,
+                visibility=IssueRequestAttachmentVisibility.PUBLIC,
+            )
+            db.add(attachment)
+            db.commit()
+            request_id = issue_request.id
+            attachment_id = attachment.id
+            super_moderator_id = super_moderator.id
+            admin_id = admin.id
+
+        self._assign_moderator_scope(super_moderator_id, admin_id, state="Assam")
+        hide_response = await self.client.post(
+            f"/api/v1/issue-requests/{request_id}/attachments/{attachment_id}/hide",
+            json={
+                "reason_code": "misleading_context",
+                "internal_reason": "Approved evidence needs context review.",
+            },
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(hide_response.status_code, 200)
+
+        response = await self.client.post(
+            f"/api/v1/issue-requests/{request_id}/attachments/{attachment_id}/restore",
+            json={
+                "internal_reason": "Context review cleared the evidence.",
+                "public_reason": "Evidence restored after review.",
+                "reason_code": "misleading_context",
+                "status": "approved",
+                "visibility": "public",
+            },
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(response.status_code, 422)
+        with session_factory() as db:
+            attachment_after = db.get(IssueRequestAttachment, attachment_id)
+            restored_events = list(
+                db.scalars(
+                    select(IssueRequestAttachmentEvent).where(
+                        IssueRequestAttachmentEvent.evidence_id == attachment_id,
+                        IssueRequestAttachmentEvent.event_type
+                        == IssueRequestAttachmentEventType.EVIDENCE_RESTORED,
+                    )
+                )
+            )
+
+        assert attachment_after is not None
+        self.assertEqual(attachment_after.status, IssueRequestAttachmentStatus.HIDDEN)
+        self.assertEqual(
+            attachment_after.visibility,
+            IssueRequestAttachmentVisibility.HIDDEN,
+        )
+        self.assertEqual(restored_events, [])
+
+    async def test_restored_evidence_is_publicly_served_again(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            super_moderator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.SUPER_MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Restored public issue",
+                description="Restored evidence should be public again.",
+                topic="sanitation",
+                scope="Locality",
+                state="Assam",
+                district="Guwahati",
+                location="Hatigaon, Assam",
+                evidence_note="Approved evidence can be restored.",
+                status=IssueRequestStatus.APPROVED,
+            )
+            db.add(issue_request)
+            db.flush()
+            attachment = IssueRequestAttachment(
+                issue_request_id=issue_request.id,
+                uploader_user_id=normal_user.id,
+                attachment_type=IssueRequestAttachmentType.IMAGE,
+                file_name="restored-public.jpg",
+                content_type="image/jpeg",
+                size_bytes=2048,
+                storage_key=f"issue-requests/{issue_request.id}/restored-public.jpg",
+                status=IssueRequestAttachmentStatus.APPROVED,
+                visibility=IssueRequestAttachmentVisibility.PUBLIC,
+            )
+            db.add(attachment)
+            db.flush()
+            issue = IssueRepository(db).create_from_issue_request(
+                issue_request=issue_request,
+                approved_by_user_id=super_moderator.id,
+                slug="restored-public-issue",
+            )
+            db.commit()
+            request_id = issue_request.id
+            attachment_id = attachment.id
+            super_moderator_id = super_moderator.id
+            admin_id = admin.id
+            issue_slug = issue.slug
+
+        self._assign_moderator_scope(super_moderator_id, admin_id, state="Assam")
+        hide_response = await self.client.post(
+            f"/api/v1/issue-requests/{request_id}/attachments/{attachment_id}/hide",
+            json={
+                "reason_code": "misleading_context",
+                "internal_reason": "Approved evidence needs context review.",
+            },
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(hide_response.status_code, 200)
+
+        hidden_response = await self.client.get(f"/api/v1/issues/{issue_slug}")
+        hidden_media_response = await self.client.get(
+            f"/api/v1/media/public/evidence/{attachment_id}",
+            follow_redirects=False,
+        )
+        hidden_primary_response = await self.client.get(
+            f"/api/v1/media/public/issues/{issue_slug}/primary-image",
+            follow_redirects=False,
+        )
+
+        self.assertEqual(hidden_response.status_code, 200)
+        self.assertEqual(hidden_response.json()["evidence_count"], 0)
+        self.assertEqual(hidden_media_response.status_code, 404)
+        self.assertEqual(hidden_primary_response.status_code, 404)
+
+        restore_response = await self.client.post(
+            f"/api/v1/issue-requests/{request_id}/attachments/{attachment_id}/restore",
+            json={"internal_reason": "Context review cleared the evidence."},
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(restore_response.status_code, 200)
+
+        public_response = await self.client.get(f"/api/v1/issues/{issue_slug}")
+        public_media_response = await self.client.get(
+            f"/api/v1/media/public/evidence/{attachment_id}",
+            follow_redirects=False,
+        )
+        public_primary_response = await self.client.get(
+            f"/api/v1/media/public/issues/{issue_slug}/primary-image",
+            follow_redirects=False,
+        )
+
+        self.assertEqual(public_response.status_code, 200)
+        self.assertEqual(public_response.json()["primary_image_file_name"], "restored-public.jpg")
+        self.assertEqual(public_response.json()["evidence_count"], 1)
+        self.assertEqual(public_media_response.status_code, 307)
+        self.assertEqual(public_primary_response.status_code, 307)
+
+    async def test_admin_can_force_remove_evidence(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Force remove issue",
+                description="Admin can force remove evidence.",
+                topic="sanitation",
+                scope="Locality",
+                state="Assam",
+                district="Guwahati",
+                location="Hatigaon, Assam",
+                evidence_note="Evidence requires emergency final removal.",
+            )
+            db.add(issue_request)
+            db.flush()
+            attachment = IssueRequestAttachment(
+                issue_request_id=issue_request.id,
+                uploader_user_id=normal_user.id,
+                attachment_type=IssueRequestAttachmentType.IMAGE,
+                file_name="force-remove.jpg",
+                content_type="image/jpeg",
+                size_bytes=2048,
+                storage_key=f"issue-requests/{issue_request.id}/force-remove.jpg",
+                status=IssueRequestAttachmentStatus.APPROVED,
+                visibility=IssueRequestAttachmentVisibility.PUBLIC,
+            )
+            db.add(attachment)
+            db.commit()
+            request_id = issue_request.id
+            attachment_id = attachment.id
+            admin_id = admin.id
+
+        response = await self.client.post(
+            (
+                f"/api/v1/issue-requests/{request_id}/attachments/"
+                f"{attachment_id}/force-remove"
+            ),
+            json={
+                "reason_code": "illegal_content",
+                "internal_reason": "Evidence contains illegal material.",
+                "public_reason": "Evidence removed for policy reasons.",
+            },
+            headers={"Authorization": "Bearer admin"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "removed")
+        self.assertEqual(response.json()["visibility"], "hidden")
+        self.assertEqual(response.json()["removed_by_user_id"], admin_id)
+        self.assertIsNotNone(response.json()["removed_at"])
+        self.assertEqual(response.json()["removal_reason_code"], "illegal_content")
+        self.assertEqual(
+            response.json()["internal_reason"],
+            "Evidence contains illegal material.",
+        )
+        self.assertEqual(
+            response.json()["public_reason"],
+            "Evidence removed for policy reasons.",
+        )
+        self.assertNotEqual(response.json()["storage_cleanup_status"], "completed")
+        with session_factory() as db:
+            event = db.scalar(
+                select(IssueRequestAttachmentEvent).where(
+                    IssueRequestAttachmentEvent.evidence_id == attachment_id,
+                    IssueRequestAttachmentEvent.event_type
+                    == IssueRequestAttachmentEventType.EVIDENCE_FORCE_REMOVED,
+                )
+            )
+
+        self.assertIsNotNone(event)
+        self.assertEqual(event.actor_id, admin_id)
+        self.assertEqual(event.from_status, IssueRequestAttachmentStatus.APPROVED)
+        self.assertEqual(event.to_status, IssueRequestAttachmentStatus.REMOVED)
+        self.assertEqual(event.from_visibility, IssueRequestAttachmentVisibility.PUBLIC)
+        self.assertEqual(event.to_visibility, IssueRequestAttachmentVisibility.HIDDEN)
+        self.assertEqual(event.reason_code, IssueRequestEvidenceReasonCode.ILLEGAL_CONTENT)
+        self.assertEqual(event.internal_reason, "Evidence contains illegal material.")
+        self.assertEqual(event.public_reason, "Evidence removed for policy reasons.")
+        assert event.metadata_json is not None
+        self.assertEqual(event.metadata_json["removed_by_user_id"], admin_id)
+        self.assertNotEqual(event.metadata_json["storage_cleanup_status"], "completed")
+
+    async def test_force_remove_denies_super_moderator(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            super_moderator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.SUPER_MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Force remove denied issue",
+                description="Super moderator cannot force remove evidence.",
+                topic="sanitation",
+                scope="Locality",
+                state="Assam",
+                district="Guwahati",
+                location="Hatigaon, Assam",
+                evidence_note="Evidence requires admin force removal.",
+            )
+            db.add(issue_request)
+            db.flush()
+            attachment = IssueRequestAttachment(
+                issue_request_id=issue_request.id,
+                uploader_user_id=normal_user.id,
+                attachment_type=IssueRequestAttachmentType.IMAGE,
+                file_name="force-remove-denied.jpg",
+                content_type="image/jpeg",
+                size_bytes=2048,
+                storage_key=f"issue-requests/{issue_request.id}/force-remove-denied.jpg",
+                status=IssueRequestAttachmentStatus.APPROVED,
+                visibility=IssueRequestAttachmentVisibility.PUBLIC,
+            )
+            db.add(attachment)
+            db.commit()
+            request_id = issue_request.id
+            attachment_id = attachment.id
+            super_moderator_id = super_moderator.id
+            admin_id = admin.id
+
+        self._assign_moderator_scope(super_moderator_id, admin_id, state="Assam")
+
+        response = await self.client.post(
+            (
+                f"/api/v1/issue-requests/{request_id}/attachments/"
+                f"{attachment_id}/force-remove"
+            ),
+            json={
+                "reason_code": "illegal_content",
+                "internal_reason": "Evidence contains illegal material.",
+            },
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(response.status_code, 403)
+        with session_factory() as db:
+            attachment_after = db.get(IssueRequestAttachment, attachment_id)
+            events = list(
+                db.scalars(
+                    select(IssueRequestAttachmentEvent).where(
+                        IssueRequestAttachmentEvent.evidence_id == attachment_id,
+                        IssueRequestAttachmentEvent.event_type
+                        == IssueRequestAttachmentEventType.EVIDENCE_FORCE_REMOVED,
+                    )
+                )
+            )
+
+        assert attachment_after is not None
+        self.assertEqual(attachment_after.status, IssueRequestAttachmentStatus.APPROVED)
+        self.assertEqual(
+            attachment_after.visibility,
+            IssueRequestAttachmentVisibility.PUBLIC,
+        )
+        self.assertEqual(events, [])
+
+    async def test_force_remove_rejects_lifecycle_and_cleanup_fields(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Force remove payload issue",
+                description="Payload must not accept lifecycle fields.",
+                topic="sanitation",
+                scope="Locality",
+                state="Assam",
+                district="Guwahati",
+                location="Hatigaon, Assam",
+                evidence_note="Evidence requires emergency final removal.",
+            )
+            db.add(issue_request)
+            db.flush()
+            attachment = IssueRequestAttachment(
+                issue_request_id=issue_request.id,
+                uploader_user_id=normal_user.id,
+                attachment_type=IssueRequestAttachmentType.IMAGE,
+                file_name="force-remove-payload.jpg",
+                content_type="image/jpeg",
+                size_bytes=2048,
+                storage_key=f"issue-requests/{issue_request.id}/force-remove-payload.jpg",
+                status=IssueRequestAttachmentStatus.APPROVED,
+                visibility=IssueRequestAttachmentVisibility.PUBLIC,
+            )
+            db.add(attachment)
+            db.commit()
+            request_id = issue_request.id
+            attachment_id = attachment.id
+            _ = admin.id
+
+        response = await self.client.post(
+            (
+                f"/api/v1/issue-requests/{request_id}/attachments/"
+                f"{attachment_id}/force-remove"
+            ),
+            json={
+                "reason_code": "illegal_content",
+                "internal_reason": "Evidence contains illegal material.",
+                "status": "removed",
+                "visibility": "hidden",
+                "storage_cleanup_status": "completed",
+            },
+            headers={"Authorization": "Bearer admin"},
+        )
+
+        self.assertEqual(response.status_code, 422)
+        with session_factory() as db:
+            attachment_after = db.get(IssueRequestAttachment, attachment_id)
+            events = list(
+                db.scalars(
+                    select(IssueRequestAttachmentEvent).where(
+                        IssueRequestAttachmentEvent.evidence_id == attachment_id,
+                        IssueRequestAttachmentEvent.event_type
+                        == IssueRequestAttachmentEventType.EVIDENCE_FORCE_REMOVED,
+                    )
+                )
+            )
+
+        assert attachment_after is not None
+        self.assertEqual(attachment_after.status, IssueRequestAttachmentStatus.APPROVED)
+        self.assertEqual(
+            attachment_after.visibility,
+            IssueRequestAttachmentVisibility.PUBLIC,
+        )
+        self.assertEqual(events, [])
+
+    async def test_force_removed_evidence_is_not_publicly_served(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Force removed public issue",
+                description="Force-removed evidence must disappear from public routes.",
+                topic="sanitation",
+                scope="Locality",
+                state="Assam",
+                district="Guwahati",
+                location="Hatigaon, Assam",
+                evidence_note="Force removal should update public evidence.",
+                status=IssueRequestStatus.APPROVED,
+            )
+            db.add(issue_request)
+            db.flush()
+            attachment = IssueRequestAttachment(
+                issue_request_id=issue_request.id,
+                uploader_user_id=normal_user.id,
+                attachment_type=IssueRequestAttachmentType.IMAGE,
+                file_name="force-removed-public.jpg",
+                content_type="image/jpeg",
+                size_bytes=2048,
+                storage_key=f"issue-requests/{issue_request.id}/force-removed-public.jpg",
+                status=IssueRequestAttachmentStatus.APPROVED,
+                visibility=IssueRequestAttachmentVisibility.PUBLIC,
+            )
+            db.add(attachment)
+            db.flush()
+            issue = IssueRepository(db).create_from_issue_request(
+                issue_request=issue_request,
+                approved_by_user_id=admin.id,
+                slug="force-removed-public-issue",
+            )
+            db.commit()
+            request_id = issue_request.id
+            attachment_id = attachment.id
+            issue_slug = issue.slug
+
+        before_response = await self.client.get(f"/api/v1/issues/{issue_slug}")
+        before_media_response = await self.client.get(
+            f"/api/v1/media/public/evidence/{attachment_id}",
+            follow_redirects=False,
+        )
+        before_primary_response = await self.client.get(
+            f"/api/v1/media/public/issues/{issue_slug}/primary-image",
+            follow_redirects=False,
+        )
+
+        self.assertEqual(before_response.status_code, 200)
+        self.assertEqual(
+            before_response.json()["primary_image_file_name"],
+            "force-removed-public.jpg",
+        )
+        self.assertEqual(before_response.json()["evidence_count"], 1)
+        self.assertEqual(before_media_response.status_code, 307)
+        self.assertEqual(before_primary_response.status_code, 307)
+
+        force_remove_response = await self.client.post(
+            (
+                f"/api/v1/issue-requests/{request_id}/attachments/"
+                f"{attachment_id}/force-remove"
+            ),
+            json={
+                "reason_code": "illegal_content",
+                "internal_reason": "Evidence contains illegal material.",
+            },
+            headers={"Authorization": "Bearer admin"},
+        )
+
+        self.assertEqual(force_remove_response.status_code, 200)
+
+        after_response = await self.client.get(f"/api/v1/issues/{issue_slug}")
+        after_media_response = await self.client.get(
+            f"/api/v1/media/public/evidence/{attachment_id}",
+            follow_redirects=False,
+        )
+        after_primary_response = await self.client.get(
+            f"/api/v1/media/public/issues/{issue_slug}/primary-image",
+            follow_redirects=False,
+        )
+        download_response = await self.client.post(
+            (
+                f"/api/v1/issue-requests/{request_id}/attachments/"
+                f"{attachment_id}/download-url"
+            ),
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(after_response.status_code, 200)
+        self.assertIsNone(after_response.json()["primary_image_file_name"])
+        self.assertEqual(after_response.json()["evidence_count"], 0)
+        self.assertEqual(after_media_response.status_code, 404)
+        self.assertEqual(after_primary_response.status_code, 404)
+        self.assertEqual(download_response.status_code, 404)
+
+    async def test_issue_request_review_only_bulk_reviews_pending_evidence(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            normal_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_123",
+                email="citizen@example.com",
+                display_name="Crox Citizen",
+            )
+            moderator = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_mod",
+                email="mod@example.com",
+                display_name="Crox Moderator",
+                platform_role=PlatformRole.SUPER_MODERATOR,
+            )
+            admin = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_admin",
+                email="admin@example.com",
+                display_name="Crox Admin",
+                platform_role=PlatformRole.ADMIN,
+            )
+            original_reviewed_at = datetime(2026, 9, 18, 9, 0, tzinfo=UTC)
+            issue_request = IssueRequest(
+                creator_user_id=normal_user.id,
+                title="Bulk evidence review issue",
+                description="Whole request review should only mutate pending evidence.",
+                topic="sanitation",
+                scope="Locality",
+                state="Assam",
+                district="Guwahati",
+                location="Hatigaon, Assam",
+                evidence_note="Mixed review states exist.",
+            )
+            db.add(issue_request)
+            db.flush()
+            already_approved = IssueRequestAttachment(
+                issue_request_id=issue_request.id,
+                uploader_user_id=normal_user.id,
+                attachment_type=IssueRequestAttachmentType.IMAGE,
+                file_name="already-approved.jpg",
+                content_type="image/jpeg",
+                size_bytes=2048,
+                storage_key=f"issue-requests/{issue_request.id}/already-approved.jpg",
+                status=IssueRequestAttachmentStatus.APPROVED,
+                visibility=IssueRequestAttachmentVisibility.PUBLIC,
+                reviewed_by_user_id=admin.id,
+                review_reason="Previously approved.",
+                reviewed_at=original_reviewed_at,
+            )
+            already_rejected = IssueRequestAttachment(
+                issue_request_id=issue_request.id,
+                uploader_user_id=normal_user.id,
+                attachment_type=IssueRequestAttachmentType.DOCUMENT,
+                file_name="already-rejected.pdf",
+                content_type="application/pdf",
+                size_bytes=2048,
+                storage_key=f"issue-requests/{issue_request.id}/already-rejected.pdf",
+                status=IssueRequestAttachmentStatus.REJECTED,
+                visibility=IssueRequestAttachmentVisibility.PRIVATE,
+                reviewed_by_user_id=admin.id,
+                review_reason="Previously rejected.",
+                reviewed_at=original_reviewed_at,
+            )
+            pending_attachment = IssueRequestAttachment(
+                issue_request_id=issue_request.id,
+                uploader_user_id=normal_user.id,
+                attachment_type=IssueRequestAttachmentType.IMAGE,
+                file_name="pending.jpg",
+                content_type="image/jpeg",
+                size_bytes=2048,
+                storage_key=f"issue-requests/{issue_request.id}/pending.jpg",
+            )
+            db.add_all([already_approved, already_rejected, pending_attachment])
+            db.commit()
+            request_id = issue_request.id
+            already_approved_id = already_approved.id
+            already_rejected_id = already_rejected.id
+            pending_attachment_id = pending_attachment.id
+            moderator_id = moderator.id
+            admin_id = admin.id
+
+        self._assign_moderator_scope(moderator_id, admin_id, state="Assam")
+
+        review_response = await self.client.patch(
+            f"/api/v1/issue-requests/{request_id}/review",
+            json={"status": "approved", "review_reason": "Request is ready."},
+            headers={"Authorization": "Bearer moderator"},
+        )
+
+        self.assertEqual(review_response.status_code, 200)
+        with session_factory() as db:
+            approved = db.get(IssueRequestAttachment, already_approved_id)
+            rejected = db.get(IssueRequestAttachment, already_rejected_id)
+            pending = db.get(IssueRequestAttachment, pending_attachment_id)
+
+            assert approved is not None
+            assert rejected is not None
+            assert pending is not None
+            self.assertEqual(approved.status, IssueRequestAttachmentStatus.APPROVED)
+            self.assertEqual(approved.visibility, IssueRequestAttachmentVisibility.PUBLIC)
+            self.assertEqual(approved.reviewed_by_user_id, admin_id)
+            self.assertEqual(approved.review_reason, "Previously approved.")
+            assert approved.reviewed_at is not None
+            self.assertEqual(approved.reviewed_at.replace(tzinfo=UTC), original_reviewed_at)
+            self.assertEqual(rejected.status, IssueRequestAttachmentStatus.REJECTED)
+            self.assertEqual(rejected.visibility, IssueRequestAttachmentVisibility.PRIVATE)
+            self.assertEqual(rejected.reviewed_by_user_id, admin_id)
+            self.assertEqual(rejected.review_reason, "Previously rejected.")
+            assert rejected.reviewed_at is not None
+            self.assertEqual(rejected.reviewed_at.replace(tzinfo=UTC), original_reviewed_at)
+            self.assertEqual(pending.status, IssueRequestAttachmentStatus.APPROVED)
+            self.assertEqual(pending.visibility, IssueRequestAttachmentVisibility.PUBLIC)
+            self.assertEqual(pending.reviewed_by_user_id, moderator_id)
+            self.assertEqual(pending.review_reason, "Request is ready.")
 
     async def test_approving_issue_request_is_idempotent_for_published_issue(self) -> None:
         session_factory = self.app.state.db_session_factory
@@ -7656,6 +10653,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                     "reviewed-before-main-approval.jpg"
                 ),
                 status=IssueRequestAttachmentStatus.APPROVED,
+                visibility=IssueRequestAttachmentVisibility.PUBLIC,
             )
             db.add(attachment)
             db.commit()
@@ -8669,6 +11667,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                         size_bytes=2048,
                         storage_key="issue-requests/verified-photo.jpg",
                         status=IssueRequestAttachmentStatus.APPROVED,
+                        visibility=IssueRequestAttachmentVisibility.PUBLIC,
                         reviewed_by_user_id=reviewer.id,
                         reviewed_at=created_at + timedelta(minutes=10),
                         created_at=created_at + timedelta(minutes=5),
@@ -8681,7 +11680,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                         content_type="image/jpeg",
                         size_bytes=2048,
                         storage_key="issue-requests/pending-photo.jpg",
-                        status=IssueRequestAttachmentStatus.SUBMITTED,
+                        status=IssueRequestAttachmentStatus.PENDING_REVIEW,
                         created_at=created_at + timedelta(minutes=20),
                     ),
                     IssueComment(
@@ -8938,6 +11937,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 size_bytes=2048,
                 storage_key="issue-requests/approved-road.jpg",
                 status=IssueRequestAttachmentStatus.APPROVED,
+                visibility=IssueRequestAttachmentVisibility.PUBLIC,
             )
             pending_attachment = IssueRequestAttachment(
                 issue_request_id=issue_request.id,
@@ -8947,7 +11947,7 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
                 content_type="image/jpeg",
                 size_bytes=2048,
                 storage_key="issue-requests/pending-road.jpg",
-                status=IssueRequestAttachmentStatus.SUBMITTED,
+                status=IssueRequestAttachmentStatus.PENDING_REVIEW,
             )
             db.add_all([issue, approved_attachment, pending_attachment])
             db.commit()

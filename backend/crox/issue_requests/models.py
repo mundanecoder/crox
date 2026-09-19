@@ -2,7 +2,18 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from uuid import uuid4
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, JSON, String, Text
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    JSON,
+    String,
+    Text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from crox.core.database import Base
@@ -13,6 +24,16 @@ class IssueRequestStatus(StrEnum):
     APPROVED = "approved"
     REJECTED = "rejected"
     DUPLICATE_REDIRECTED = "duplicate_redirected"
+
+
+class IssueRequestRetentionStatus(StrEnum):
+    ACTIVE = "active"
+    TOMBSTONED = "tombstoned"
+
+
+class IssueRequestTombstoneReason(StrEnum):
+    REQUESTER_DELETED = "requester_deleted"
+    ADMIN_REMOVED = "admin_removed"
 
 
 class DuplicateCheckStatus(StrEnum):
@@ -104,14 +125,129 @@ class IssueRequestAttachmentType(StrEnum):
     OTHER = "other"
 
 
+class IssueRequestEvidenceType(StrEnum):
+    OFFICIAL_DOCUMENT = "official_document"
+    GOVERNMENT_LINK = "government_link"
+    NEWS_ARTICLE = "news_article"
+    PHOTO = "photo"
+    VIDEO = "video"
+    USER_STATEMENT = "user_statement"
+    COMPLAINT_REFERENCE = "complaint_reference"
+    COURT_ORDER = "court_order"
+    NOTICE = "notice"
+    RECEIPT = "receipt"
+    OTHER = "other"
+
+
 class IssueRequestAttachmentStatus(StrEnum):
-    SUBMITTED = "submitted"
+    PENDING_REVIEW = "pending_review"
     APPROVED = "approved"
     REJECTED = "rejected"
+    HIDDEN = "hidden"
+    REMOVAL_REQUESTED = "removal_requested"
+    REMOVED = "removed"
+    CANCELLED = "cancelled"
+
+
+class IssueRequestAttachmentVisibility(StrEnum):
+    PRIVATE = "private"
+    PUBLIC = "public"
+    HIDDEN = "hidden"
+
+
+class IssueRequestEvidenceReasonCode(StrEnum):
+    PRIVACY_RISK = "privacy_risk"
+    PERSONAL_INFORMATION = "personal_information"
+    WRONG_DOCUMENT = "wrong_document"
+    DUPLICATE_EVIDENCE = "duplicate_evidence"
+    MISLEADING_CONTEXT = "misleading_context"
+    COPYRIGHT_COMPLAINT = "copyright_complaint"
+    ILLEGAL_CONTENT = "illegal_content"
+    ABUSIVE_CONTENT = "abusive_content"
+    IRRELEVANT_EVIDENCE = "irrelevant_evidence"
+    FABRICATED_OR_UNVERIFIABLE = "fabricated_or_unverifiable"
+    SAFETY_RISK = "safety_risk"
+    USER_REQUESTED_REMOVAL = "user_requested_removal"
+
+
+class IssueRequestStorageCleanupStatus(StrEnum):
+    PENDING = "pending"
+    SCHEDULED = "scheduled"
+    COMPLETED = "completed"
+    FAILED = "failed"
+
+
+class IssueRequestAttachmentEventType(StrEnum):
+    EVIDENCE_UPLOADED = "evidence_uploaded"
+    EVIDENCE_TYPE_UPDATED = "evidence_type_updated"
+    EVIDENCE_DELETED_BEFORE_REVIEW = "evidence_deleted_before_review"
+    EVIDENCE_REPLACEMENT_CREATED = "evidence_replacement_created"
+    EVIDENCE_APPROVED = "evidence_approved"
+    EVIDENCE_REJECTED = "evidence_rejected"
+    EVIDENCE_HIDDEN = "evidence_hidden"
+    EVIDENCE_REMOVAL_REQUESTED = "evidence_removal_requested"
+    EVIDENCE_REMOVAL_DENIED = "evidence_removal_denied"
+    EVIDENCE_RESTORED = "evidence_restored"
+    EVIDENCE_REMOVED = "evidence_removed"
+    EVIDENCE_EMERGENCY_HIDDEN = "evidence_emergency_hidden"
+    EVIDENCE_FORCE_REMOVED = "evidence_force_removed"
+
+
+def visibility_for_attachment_status(
+    status: IssueRequestAttachmentStatus,
+) -> IssueRequestAttachmentVisibility:
+    if status == IssueRequestAttachmentStatus.APPROVED:
+        return IssueRequestAttachmentVisibility.PUBLIC
+    if status in {
+        IssueRequestAttachmentStatus.HIDDEN,
+        IssueRequestAttachmentStatus.REMOVED,
+        IssueRequestAttachmentStatus.CANCELLED,
+    }:
+        return IssueRequestAttachmentVisibility.HIDDEN
+    return IssueRequestAttachmentVisibility.PRIVATE
+
+
+def is_valid_attachment_state(
+    *,
+    status: IssueRequestAttachmentStatus | str,
+    visibility: IssueRequestAttachmentVisibility | str,
+) -> bool:
+    status_value = IssueRequestAttachmentStatus(status)
+    visibility_value = IssueRequestAttachmentVisibility(visibility)
+
+    if status_value == IssueRequestAttachmentStatus.PENDING_REVIEW:
+        return visibility_value == IssueRequestAttachmentVisibility.PRIVATE
+    if status_value == IssueRequestAttachmentStatus.APPROVED:
+        return visibility_value == IssueRequestAttachmentVisibility.PUBLIC
+    if status_value == IssueRequestAttachmentStatus.REJECTED:
+        return visibility_value == IssueRequestAttachmentVisibility.PRIVATE
+    if status_value == IssueRequestAttachmentStatus.HIDDEN:
+        return visibility_value == IssueRequestAttachmentVisibility.HIDDEN
+    if status_value == IssueRequestAttachmentStatus.REMOVAL_REQUESTED:
+        return visibility_value in {
+            IssueRequestAttachmentVisibility.PUBLIC,
+            IssueRequestAttachmentVisibility.HIDDEN,
+        }
+    if status_value == IssueRequestAttachmentStatus.REMOVED:
+        return visibility_value == IssueRequestAttachmentVisibility.HIDDEN
+    if status_value == IssueRequestAttachmentStatus.CANCELLED:
+        return visibility_value == IssueRequestAttachmentVisibility.HIDDEN
+    return False
 
 
 class IssueRequest(Base):
     __tablename__ = "issue_requests"
+    __table_args__ = (
+        CheckConstraint(
+            "retention_status IN ('active', 'tombstoned')",
+            name="ck_issue_requests_retention_status",
+        ),
+        CheckConstraint(
+            "tombstone_reason IS NULL OR tombstone_reason IN "
+            "('requester_deleted', 'admin_removed')",
+            name="ck_issue_requests_tombstone_reason",
+        ),
+    )
 
     id: Mapped[str] = mapped_column(
         String, primary_key=True, default=lambda: str(uuid4())
@@ -189,6 +325,19 @@ class IssueRequest(Base):
     )
     status: Mapped[IssueRequestStatus] = mapped_column(
         String(40), default=IssueRequestStatus.SUBMITTED.value, index=True
+    )
+    retention_status: Mapped[IssueRequestRetentionStatus] = mapped_column(
+        String(40), default=IssueRequestRetentionStatus.ACTIVE.value, index=True
+    )
+    tombstoned_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    tombstoned_by_user_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("users.id"), nullable=True
+    )
+    tombstone_actor_role: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    tombstone_reason: Mapped[IssueRequestTombstoneReason | None] = mapped_column(
+        String(80), nullable=True
     )
     reviewed_by_user_id: Mapped[str | None] = mapped_column(
         String, ForeignKey("users.id"), nullable=True, index=True
@@ -300,6 +449,63 @@ class IssueRequest(Base):
 
 class IssueRequestAttachment(Base):
     __tablename__ = "issue_request_attachments"
+    __table_args__ = (
+        CheckConstraint(
+            "evidence_type IN ("
+            "'official_document', "
+            "'government_link', "
+            "'news_article', "
+            "'photo', "
+            "'video', "
+            "'user_statement', "
+            "'complaint_reference', "
+            "'court_order', "
+            "'notice', "
+            "'receipt', "
+            "'other'"
+            ")",
+            name="ck_issue_request_attachments_evidence_type",
+        ),
+        CheckConstraint(
+            "storage_cleanup_status IN ('pending', 'scheduled', 'completed', 'failed')",
+            name="ck_issue_request_attachments_storage_cleanup_status",
+        ),
+        CheckConstraint(
+            "removal_reason_code IS NULL OR removal_reason_code IN ("
+            "'privacy_risk', "
+            "'personal_information', "
+            "'wrong_document', "
+            "'duplicate_evidence', "
+            "'misleading_context', "
+            "'copyright_complaint', "
+            "'illegal_content', "
+            "'abusive_content', "
+            "'irrelevant_evidence', "
+            "'fabricated_or_unverifiable', "
+            "'safety_risk', "
+            "'user_requested_removal'"
+            ")",
+            name="ck_issue_request_attachments_removal_reason_code",
+        ),
+        CheckConstraint(
+            "("
+            "status = 'pending_review' AND visibility = 'private'"
+            ") OR ("
+            "status = 'approved' AND visibility = 'public'"
+            ") OR ("
+            "status = 'rejected' AND visibility = 'private'"
+            ") OR ("
+            "status = 'hidden' AND visibility = 'hidden'"
+            ") OR ("
+            "status = 'removal_requested' AND visibility IN ('public', 'hidden')"
+            ") OR ("
+            "status = 'removed' AND visibility = 'hidden'"
+            ") OR ("
+            "status = 'cancelled' AND visibility = 'hidden'"
+            ")",
+            name="ck_issue_request_attachments_status_visibility",
+        ),
+    )
 
     id: Mapped[str] = mapped_column(
         String, primary_key=True, default=lambda: str(uuid4())
@@ -313,9 +519,25 @@ class IssueRequestAttachment(Base):
     content_type: Mapped[str] = mapped_column(String(160))
     size_bytes: Mapped[int] = mapped_column(Integer)
     storage_key: Mapped[str] = mapped_column(String(512), unique=True, index=True)
+    replaces_evidence_id: Mapped[str | None] = mapped_column(
+        String, nullable=True, index=True
+    )
+    evidence_type: Mapped[IssueRequestEvidenceType] = mapped_column(
+        String(40), default=IssueRequestEvidenceType.OTHER.value, index=True
+    )
     support_count: Mapped[int] = mapped_column(Integer, default=0)
     status: Mapped[IssueRequestAttachmentStatus] = mapped_column(
-        String(40), default=IssueRequestAttachmentStatus.SUBMITTED.value, index=True
+        String(40), default=IssueRequestAttachmentStatus.PENDING_REVIEW.value, index=True
+    )
+    visibility: Mapped[IssueRequestAttachmentVisibility] = mapped_column(
+        String(40),
+        default=IssueRequestAttachmentVisibility.PRIVATE.value,
+        index=True,
+    )
+    storage_cleanup_status: Mapped[IssueRequestStorageCleanupStatus] = mapped_column(
+        String(40),
+        default=IssueRequestStorageCleanupStatus.PENDING.value,
+        index=True,
     )
     reviewed_by_user_id: Mapped[str | None] = mapped_column(
         String, ForeignKey("users.id"), nullable=True, index=True
@@ -324,6 +546,138 @@ class IssueRequestAttachment(Base):
     reviewed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    removal_reason_code: Mapped[IssueRequestEvidenceReasonCode | None] = mapped_column(
+        String(80), nullable=True, index=True
+    )
+    removed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
+    removed_by_user_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("users.id"), nullable=True, index=True
+    )
+    internal_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    public_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True
+    )
+
+
+class IssueRequestAttachmentEvent(Base):
+    __tablename__ = "issue_request_attachment_events"
+    __table_args__ = (
+        CheckConstraint(
+            "event_type IN ("
+            "'evidence_uploaded', "
+            "'evidence_type_updated', "
+            "'evidence_deleted_before_review', "
+            "'evidence_replacement_created', "
+            "'evidence_approved', "
+            "'evidence_rejected', "
+            "'evidence_hidden', "
+            "'evidence_removal_requested', "
+            "'evidence_removal_denied', "
+            "'evidence_restored', "
+            "'evidence_removed', "
+            "'evidence_emergency_hidden', "
+            "'evidence_force_removed'"
+            ")",
+            name="ck_issue_request_attachment_events_event_type",
+        ),
+        CheckConstraint(
+            "reason_code IS NULL OR reason_code IN ("
+            "'privacy_risk', "
+            "'personal_information', "
+            "'wrong_document', "
+            "'duplicate_evidence', "
+            "'misleading_context', "
+            "'copyright_complaint', "
+            "'illegal_content', "
+            "'abusive_content', "
+            "'irrelevant_evidence', "
+            "'fabricated_or_unverifiable', "
+            "'safety_risk', "
+            "'user_requested_removal'"
+            ")",
+            name="ck_issue_request_attachment_events_reason_code",
+        ),
+        CheckConstraint(
+            "from_status IS NULL OR from_status IN ("
+            "'pending_review', "
+            "'approved', "
+            "'rejected', "
+            "'hidden', "
+            "'removal_requested', "
+            "'removed', "
+            "'cancelled'"
+            ")",
+            name="ck_issue_request_attachment_events_from_status",
+        ),
+        CheckConstraint(
+            "to_status IN ("
+            "'pending_review', "
+            "'approved', "
+            "'rejected', "
+            "'hidden', "
+            "'removal_requested', "
+            "'removed', "
+            "'cancelled'"
+            ")",
+            name="ck_issue_request_attachment_events_to_status",
+        ),
+        CheckConstraint(
+            "from_visibility IS NULL OR from_visibility IN ('private', 'public', 'hidden')",
+            name="ck_issue_request_attachment_events_from_visibility",
+        ),
+        CheckConstraint(
+            "to_visibility IN ('private', 'public', 'hidden')",
+            name="ck_issue_request_attachment_events_to_visibility",
+        ),
+        Index(
+            "ix_issue_request_attachment_events_evidence_created",
+            "evidence_id",
+            "created_at",
+        ),
+        Index(
+            "ix_issue_request_attachment_events_request_created",
+            "request_id",
+            "created_at",
+        ),
+        Index(
+            "ix_issue_request_attachment_events_type_created",
+            "event_type",
+            "created_at",
+        ),
+    )
+
+    event_id: Mapped[str] = mapped_column(
+        String, primary_key=True, default=lambda: str(uuid4())
+    )
+    event_type: Mapped[IssueRequestAttachmentEventType] = mapped_column(
+        String(80), nullable=False, index=True
+    )
+    request_id: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    room_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    evidence_id: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    actor_id: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    actor_role: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    from_status: Mapped[IssueRequestAttachmentStatus | None] = mapped_column(
+        String(40), nullable=True
+    )
+    to_status: Mapped[IssueRequestAttachmentStatus] = mapped_column(
+        String(40), nullable=False
+    )
+    from_visibility: Mapped[IssueRequestAttachmentVisibility | None] = mapped_column(
+        String(40), nullable=True
+    )
+    to_visibility: Mapped[IssueRequestAttachmentVisibility] = mapped_column(
+        String(40), nullable=False
+    )
+    reason_code: Mapped[IssueRequestEvidenceReasonCode | None] = mapped_column(
+        String(80), nullable=True
+    )
+    internal_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    public_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    metadata_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True
     )
