@@ -2,8 +2,9 @@
 
 import { useAuth, useUser } from "@clerk/nextjs";
 import { Icon } from "@iconify/react";
+import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 
 import { UserAvatar } from "@/components/app/user-avatar";
 import { Button } from "@/components/ui/button";
@@ -20,6 +21,7 @@ import {
   type ParticipationSummary,
 } from "@/lib/crox-participation";
 import { croxPublicDisplayName } from "@/lib/crox-permissions";
+import { croxQueryKeys } from "@/lib/crox-query-keys";
 import { cn } from "@/lib/utils";
 
 type ProfileTab = "activity" | "credits";
@@ -50,20 +52,49 @@ const statusMeta = {
   { label: string; icon: string; className: string }
 >;
 
+const EMPTY_REQUESTS: IssueRequest[] = [];
+const EMPTY_ISSUES: Issue[] = [];
+
 export default function ProfilePage() {
   const { getToken } = useAuth();
   const { user: clerkUser, isLoaded: isClerkLoaded } = useUser();
   const { user: croxUser, isLoading: isCroxUserLoading } = useCurrentCroxUser();
-  const [issueRequests, setIssueRequests] = useState<IssueRequest[]>([]);
-  const [publishedIssues, setPublishedIssues] = useState<Issue[]>([]);
-  const [isActivityLoading, setIsActivityLoading] = useState(true);
-  const [activityError, setActivityError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<ProfileTab>("activity");
-  const [participationSummary, setParticipationSummary] =
-    useState<ParticipationSummary | null>(null);
-  const [isCreditsLoading, setIsCreditsLoading] = useState(true);
-  const [creditsError, setCreditsError] = useState<string | null>(null);
   const isLoading = !isClerkLoaded || isCroxUserLoading;
+  const requestsQuery = useQuery({
+    queryKey: croxQueryKeys.issueRequests.mine(),
+    queryFn: () => listMyIssueRequests(getToken),
+    enabled: !isLoading,
+  });
+  const issuesQuery = useQuery({
+    queryKey: croxQueryKeys.issues.list(),
+    queryFn: () => listIssues(getToken),
+    enabled: !isLoading,
+  });
+  const creditsQuery = useQuery({
+    queryKey: croxQueryKeys.participation.me(),
+    queryFn: () => getMyParticipationSummary(getToken),
+    enabled: !isLoading,
+  });
+  const issueRequests = requestsQuery.data ?? EMPTY_REQUESTS;
+  const publishedIssues = issuesQuery.data ?? EMPTY_ISSUES;
+  const participationSummary = creditsQuery.data ?? null;
+  const isActivityLoading = requestsQuery.isLoading || issuesQuery.isLoading;
+  const activityError =
+    requestsQuery.error instanceof Error
+      ? requestsQuery.error.message
+      : issuesQuery.error instanceof Error
+        ? issuesQuery.error.message
+        : requestsQuery.error || issuesQuery.error
+          ? "Could not load your profile activity."
+          : null;
+  const isCreditsLoading = creditsQuery.isLoading;
+  const creditsError =
+    creditsQuery.error instanceof Error
+      ? creditsQuery.error.message
+      : creditsQuery.error
+        ? "Your credits could not be loaded."
+        : null;
   const displayName = croxPublicDisplayName(
     croxUser,
     clerkUser?.fullName ?? clerkUser?.firstName ?? "Croxz user",
@@ -110,57 +141,6 @@ export default function ProfilePage() {
       } satisfies Record<IssueRequestStatus, number>,
     );
   }, [issueByRequestId, issueRequests]);
-
-  async function loadProfileActivity({
-    showLoading = true,
-  }: { showLoading?: boolean } = {}) {
-    if (showLoading) setIsActivityLoading(true);
-    setActivityError(null);
-
-    try {
-      const [myRequests, issues] = await Promise.all([
-        listMyIssueRequests(getToken),
-        listIssues(getToken),
-      ]);
-      setIssueRequests(myRequests);
-      setPublishedIssues(issues);
-    } catch (error) {
-      setActivityError(
-        error instanceof Error
-          ? error.message
-          : "Could not load your profile activity.",
-      );
-    } finally {
-      setIsActivityLoading(false);
-    }
-  }
-
-  async function loadCredits({ showLoading = true }: { showLoading?: boolean } = {}) {
-    if (showLoading) setIsCreditsLoading(true);
-    setCreditsError(null);
-
-    try {
-      setParticipationSummary(await getMyParticipationSummary(getToken));
-    } catch (error) {
-      setCreditsError(
-        error instanceof Error ? error.message : "Your credits could not be loaded.",
-      );
-    } finally {
-      setIsCreditsLoading(false);
-    }
-  }
-
-  useEffect(() => {
-    if (isLoading) return;
-
-    const timeoutId = window.setTimeout(() => {
-      void loadProfileActivity({ showLoading: true });
-      void loadCredits({ showLoading: true });
-    }, 0);
-
-    return () => window.clearTimeout(timeoutId);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isLoading]);
 
   if (isLoading) {
     return <ProfileSkeleton />;
@@ -357,7 +337,10 @@ export default function ProfilePage() {
                 type="button"
                 size="sm"
                 variant="secondary"
-                onClick={() => void loadProfileActivity()}
+                onClick={() => {
+                  void requestsQuery.refetch();
+                  void issuesQuery.refetch();
+                }}
               >
                 Retry
               </Button>
@@ -404,7 +387,7 @@ export default function ProfilePage() {
           summary={participationSummary}
           isLoading={isCreditsLoading}
           error={creditsError}
-          onRetry={() => void loadCredits()}
+          onRetry={() => void creditsQuery.refetch()}
         />
       )}
     </>

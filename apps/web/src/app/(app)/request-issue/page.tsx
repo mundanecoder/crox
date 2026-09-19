@@ -2,6 +2,7 @@
 
 import { useAuth, useUser } from "@clerk/nextjs";
 import { Icon } from "@iconify/react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import {
   FormEvent,
@@ -31,9 +32,9 @@ import {
   createIssueRequest,
   listMyIssueRequests,
   uploadIssueRequestAttachment,
-  type IssueRequest,
   type IssueRequestAttachmentUploadProgress,
 } from "@/lib/crox-issue-requests";
+import { croxQueryKeys } from "@/lib/crox-query-keys";
 import { indianStateOptions } from "@/lib/india-states";
 import {
   issueScopeOptions,
@@ -74,13 +75,13 @@ import { cn } from "@/lib/utils";
 
 export default function RequestIssuePage() {
   const { getToken } = useAuth();
+  const queryClient = useQueryClient();
   const { user } = useUser();
   const { user: croxUser, isLoading: isCroxUserLoading } = useCurrentCroxUser();
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const locationSectionRef = useRef<HTMLElement | null>(null);
   const evidenceSectionRef = useRef<HTMLElement | null>(null);
   const reviewSectionRef = useRef<HTMLDivElement | null>(null);
-  const [issueRequests, setIssueRequests] = useState<IssueRequest[]>([]);
   const [selectedTopic, setSelectedTopic] = useState(getInitialTopic);
   const [customTopic, setCustomTopic] = useState(getInitialCustomTopic);
   const [selectedScope, setSelectedScope] = useState("District");
@@ -143,6 +144,12 @@ export default function RequestIssuePage() {
     attachment.file.type.startsWith("image/"),
   ).length;
   const canCreateIssueRequest = can(croxUser, "issue_request:create");
+  const issueRequestsQuery = useQuery({
+    queryKey: croxQueryKeys.issueRequests.mine(),
+    queryFn: () => listMyIssueRequests(getToken),
+    enabled: Boolean(croxUser),
+  });
+  const issueRequests = issueRequestsQuery.data ?? [];
 
   function handleRoomTypeChange(nextRoomType: RoomType) {
     setRoomType(nextRoomType);
@@ -190,39 +197,6 @@ export default function RequestIssuePage() {
     });
     return () => window.cancelAnimationFrame(frameId);
   }, [croxUser]);
-
-  async function refreshMine() {
-    try {
-      setIssueRequests(await listMyIssueRequests(getToken));
-    } catch (error) {
-      setErrorMessage(
-        error instanceof Error
-          ? error.message
-          : "Could not load your room requests.",
-      );
-    }
-  }
-
-  useEffect(() => {
-    let isCancelled = false;
-
-    async function loadMine() {
-      try {
-        const mine = await listMyIssueRequests(getToken);
-        if (isCancelled) return;
-        setIssueRequests(mine);
-      } catch {
-        if (isCancelled) return;
-        setErrorMessage("Could not load your room requests.");
-      }
-    }
-
-    void loadMine();
-    return () => {
-      isCancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   async function submitRequest(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -450,7 +424,10 @@ export default function RequestIssuePage() {
             ? "Submitted with evidence files for moderator review."
             : "Submitted for moderator review.",
       );
-      await refreshMine();
+      await queryClient.invalidateQueries({
+        queryKey: croxQueryKeys.issueRequests.all,
+      });
+      await queryClient.invalidateQueries({ queryKey: croxQueryKeys.issues.all });
     } catch (error) {
       setErrorMessage(
         error instanceof Error

@@ -2,8 +2,9 @@
 
 import { useAuth } from "@clerk/nextjs";
 import { Icon } from "@iconify/react";
+import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 
 import { IssuePinMap } from "@/components/app/issue-pin-map";
 import { RoomCardSkeleton } from "@/components/app/loading-skeletons";
@@ -14,6 +15,7 @@ import {
   type IssueRequestStatus,
 } from "@/lib/crox-issue-requests";
 import { listIssues, type Issue } from "@/lib/crox-issues";
+import { croxQueryKeys } from "@/lib/crox-query-keys";
 import { cn } from "@/lib/utils";
 
 const statusMeta = {
@@ -46,41 +48,34 @@ const statusMeta = {
   { label: string; icon: string; className: string; next: string }
 >;
 
+const EMPTY_REQUESTS: IssueRequest[] = [];
+const EMPTY_ISSUES: Issue[] = [];
+
 export default function RequestsPage() {
   const { getToken } = useAuth();
-  const [requests, setRequests] = useState<IssueRequest[]>([]);
-  const [issues, setIssues] = useState<Issue[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const requestsQuery = useQuery({
+    queryKey: croxQueryKeys.issueRequests.mine(),
+    queryFn: () => listMyIssueRequests(getToken),
+  });
+  const issuesQuery = useQuery({
+    queryKey: croxQueryKeys.issues.list(),
+    queryFn: () => listIssues(getToken),
+  });
+  const requests = requestsQuery.data ?? EMPTY_REQUESTS;
+  const issues = issuesQuery.data ?? EMPTY_ISSUES;
+  const isLoading = requestsQuery.isLoading || issuesQuery.isLoading;
+  const errorMessage =
+    requestsQuery.error instanceof Error
+      ? requestsQuery.error.message
+      : issuesQuery.error instanceof Error
+        ? issuesQuery.error.message
+        : requestsQuery.error || issuesQuery.error
+          ? "Could not load your requests."
+          : null;
 
-  async function loadRequests({ showLoading = true }: { showLoading?: boolean } = {}) {
-    if (showLoading) setIsLoading(true);
-    setErrorMessage(null);
-
-    try {
-      const [myRequests, publishedIssues] = await Promise.all([
-        listMyIssueRequests(getToken),
-        listIssues(getToken),
-      ]);
-      setRequests(myRequests);
-      setIssues(publishedIssues);
-    } catch (error) {
-      setErrorMessage(
-        error instanceof Error ? error.message : "Could not load your requests.",
-      );
-    } finally {
-      setIsLoading(false);
-    }
+  async function refetchRequests() {
+    await Promise.all([requestsQuery.refetch(), issuesQuery.refetch()]);
   }
-
-  useEffect(() => {
-    const timeoutId = window.setTimeout(() => {
-      void loadRequests({ showLoading: false });
-    }, 0);
-
-    return () => window.clearTimeout(timeoutId);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   const issueByRequestId = useMemo(() => {
     return new Map(
@@ -140,7 +135,7 @@ export default function RequestsPage() {
           <div className="rounded-xl bg-destructive/10 p-4 ring-1 ring-destructive/20">
             <div className="flex items-start justify-between gap-3">
               <p className="text-sm font-semibold text-destructive">{errorMessage}</p>
-              <Button type="button" size="sm" variant="secondary" onClick={() => void loadRequests()}>
+              <Button type="button" size="sm" variant="secondary" onClick={() => void refetchRequests()}>
                 Retry
               </Button>
             </div>

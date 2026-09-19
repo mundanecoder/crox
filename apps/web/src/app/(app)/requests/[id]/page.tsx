@@ -2,9 +2,10 @@
 
 import { useAuth } from "@clerk/nextjs";
 import { Icon } from "@iconify/react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useState } from "react";
 
 import { IssueAttachmentList } from "@/components/app/issue-attachment-list";
 import { IssueBylineChoice } from "@/components/app/issue-byline-choice";
@@ -27,6 +28,7 @@ import {
   type IssueRequestStatus,
 } from "@/lib/crox-issue-requests";
 import { can } from "@/lib/crox-permissions";
+import { croxQueryKeys } from "@/lib/crox-query-keys";
 import {
   issueScopeOptions,
   issueTopicOptions,
@@ -97,47 +99,68 @@ export default function IssueRequestDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const { getToken } = useAuth();
+  const queryClient = useQueryClient();
   const { user } = useCurrentCroxUser();
-  const [request, setRequest] = useState<IssueRequest | null>(null);
-  const [reviewReason, setReviewReason] = useState("");
-  const [isLoading, setIsLoading] = useState(true);
+  const [reviewReasonDraft, setReviewReasonDraft] = useState<{
+    requestId: string;
+    value: string;
+  } | null>(null);
   const [actionStatus, setActionStatus] = useState<"approved" | "rejected" | null>(
     null,
   );
   const [isEditing, setIsEditing] = useState(false);
-  const [isSavingEdit, setIsSavingEdit] = useState(false);
-  const [isDeleting, setIsDeleting] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const canReview = can(user, "issue_request:review_issue_request");
+  const requestQuery = useQuery({
+    queryKey: croxQueryKeys.issueRequests.detail(params.id),
+    queryFn: () => getIssueRequest(params.id, getToken),
+    enabled: Boolean(params.id),
+  });
+  const request = requestQuery.data ?? null;
+  const reviewReason =
+    reviewReasonDraft?.requestId === params.id
+      ? reviewReasonDraft.value
+      : request?.review_reason ?? "";
+  const isLoading = requestQuery.isLoading;
+  const queryErrorMessage =
+    requestQuery.error instanceof Error
+      ? requestQuery.error.message
+      : requestQuery.error
+        ? "Issue request could not be loaded."
+        : null;
+  const reviewMutation = useMutation({
+    mutationFn: ({
+      status,
+      reason,
+    }: {
+      status: "approved" | "rejected";
+      reason: string;
+    }) => reviewIssueRequest(params.id, { status, review_reason: reason }, getToken),
+  });
+  const editMutation = useMutation({
+    mutationFn: (payload: IssueRequestCreatePayload) =>
+      updateIssueRequest(params.id, payload, getToken),
+  });
+  const deleteMutation = useMutation({
+    mutationFn: (issueRequestId: string) => deleteIssueRequest(issueRequestId, getToken),
+  });
 
-  async function loadRequest({ showLoading = true }: { showLoading?: boolean } = {}) {
-    if (showLoading) setIsLoading(true);
-    setErrorMessage(null);
-    setStatusMessage(null);
-
-    try {
-      const nextRequest = await getIssueRequest(params.id, getToken);
-      setRequest(nextRequest);
-      setReviewReason(nextRequest.review_reason ?? "");
-      setIsEditing(false);
-    } catch (error) {
-      setErrorMessage(
-        error instanceof Error ? error.message : "Issue request could not be loaded.",
-      );
-    } finally {
-      setIsLoading(false);
-    }
+  async function refetchRequest() {
+    await queryClient.invalidateQueries({
+      queryKey: croxQueryKeys.issueRequests.detail(params.id),
+    });
+    await queryClient.invalidateQueries({
+      queryKey: croxQueryKeys.issueRequests.attachments(params.id),
+    });
+    await queryClient.invalidateQueries({
+      queryKey: croxQueryKeys.issueRequests.mine(),
+    });
+    await queryClient.invalidateQueries({
+      queryKey: croxQueryKeys.issueRequests.all,
+    });
+    return requestQuery.refetch();
   }
-
-  useEffect(() => {
-    const timeoutId = window.setTimeout(() => {
-      void loadRequest({ showLoading: false });
-    }, 0);
-
-    return () => window.clearTimeout(timeoutId);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [params.id]);
 
   async function submitReview(status: "approved" | "rejected") {
     const reason = reviewReason.trim();
@@ -151,18 +174,21 @@ export default function IssueRequestDetailPage() {
     setStatusMessage(null);
 
     try {
-      const updatedRequest = await reviewIssueRequest(
-        params.id,
-        { status, review_reason: reason },
-        getToken,
+      const updatedRequest = await reviewMutation.mutateAsync({ status, reason });
+      queryClient.setQueryData(
+        croxQueryKeys.issueRequests.detail(params.id),
+        updatedRequest,
       );
-      setRequest(updatedRequest);
-      setReviewReason(updatedRequest.review_reason ?? "");
+      await refetchRequest();
       setStatusMessage(
         updatedRequest.pending_update_created_at === null
           ? "Review decision saved. Public room is up to date."
           : "Review decision saved.",
       );
+      setReviewReasonDraft({
+        requestId: params.id,
+        value: updatedRequest.review_reason ?? "",
+      });
     } catch (error) {
       setErrorMessage(
         error instanceof Error ? error.message : "Review decision could not be saved.",
@@ -173,26 +199,30 @@ export default function IssueRequestDetailPage() {
   }
 
   async function submitEdit(payload: IssueRequestCreatePayload) {
-    setIsSavingEdit(true);
     setErrorMessage(null);
     setStatusMessage(null);
 
     try {
-      const updatedRequest = await updateIssueRequest(params.id, payload, getToken);
-      setRequest(updatedRequest);
-      setReviewReason(updatedRequest.review_reason ?? "");
+      const updatedRequest = await editMutation.mutateAsync(payload);
+      queryClient.setQueryData(
+        croxQueryKeys.issueRequests.detail(params.id),
+        updatedRequest,
+      );
+      await refetchRequest();
       setIsEditing(false);
       setStatusMessage(
         updatedRequest.pending_update_created_at
           ? "Edit saved for moderator approval. The public issue room is unchanged for now."
           : "Request updated.",
       );
+      setReviewReasonDraft({
+        requestId: params.id,
+        value: updatedRequest.review_reason ?? "",
+      });
     } catch (error) {
       setErrorMessage(
         error instanceof Error ? error.message : "Issue request could not be updated.",
       );
-    } finally {
-      setIsSavingEdit(false);
     }
   }
 
@@ -203,19 +233,20 @@ export default function IssueRequestDetailPage() {
     );
     if (!confirmed) return;
 
-    setIsDeleting(true);
     setErrorMessage(null);
     setStatusMessage(null);
 
     try {
-      await deleteIssueRequest(request.id, getToken);
+      await deleteMutation.mutateAsync(request.id);
+      await queryClient.invalidateQueries({
+        queryKey: croxQueryKeys.issueRequests.all,
+      });
+      await queryClient.invalidateQueries({ queryKey: croxQueryKeys.issues.all });
       router.push("/requests");
     } catch (error) {
       setErrorMessage(
         error instanceof Error ? error.message : "Issue request could not be deleted.",
       );
-    } finally {
-      setIsDeleting(false);
     }
   }
 
@@ -245,15 +276,17 @@ export default function IssueRequestDetailPage() {
       </header>
 
       <section className="space-y-4 px-4 py-5 pb-24">
-        {errorMessage ? (
+        {errorMessage || queryErrorMessage ? (
           <div className="rounded-xl bg-destructive/10 p-4 ring-1 ring-destructive/20">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="text-sm font-semibold text-destructive">{errorMessage}</p>
+              <p className="text-sm font-semibold text-destructive">
+                {errorMessage ?? queryErrorMessage}
+              </p>
               <Button
                 type="button"
                 size="sm"
                 variant="secondary"
-                onClick={() => void loadRequest()}
+                onClick={() => void refetchRequest()}
               >
                 Retry
               </Button>
@@ -281,16 +314,16 @@ export default function IssueRequestDetailPage() {
             }
             canEdit={user?.id === request.creator_user_id}
             canReview={canReview}
-            isDeleting={isDeleting}
+            isDeleting={deleteMutation.isPending}
             isEditing={isEditing}
-            isSavingEdit={isSavingEdit}
+            isSavingEdit={editMutation.isPending}
             request={request}
             reviewReason={reviewReason}
             onCancelEdit={() => setIsEditing(false)}
             onDelete={() => void deleteRequest()}
             onEdit={() => setIsEditing(true)}
             onEditSubmit={(payload) => void submitEdit(payload)}
-            onReasonChange={setReviewReason}
+            onReasonChange={(value) => setReviewReasonDraft({ requestId: params.id, value })}
             onReview={(status) => void submitReview(status)}
           />
         ) : null}

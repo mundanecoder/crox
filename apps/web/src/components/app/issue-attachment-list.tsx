@@ -3,6 +3,7 @@
 /* eslint-disable @next/next/no-img-element -- Signed attachment URLs are temporary storage URLs, not stable Next image sources. */
 import { useAuth } from "@clerk/nextjs";
 import { Icon } from "@iconify/react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 
 import {
@@ -18,6 +19,9 @@ import {
   type IssueRequestAttachment,
   uploadIssueRequestAttachment,
 } from "@/lib/crox-issue-requests";
+import { croxQueryKeys } from "@/lib/crox-query-keys";
+
+const EMPTY_ATTACHMENTS: IssueRequestAttachment[] = [];
 
 type RequestPostPreview = {
   title: string;
@@ -56,19 +60,31 @@ export function IssueAttachmentList({
   requestPreview?: RequestPostPreview;
 }) {
   const { getToken } = useAuth();
-  const [attachments, setAttachments] = useState<IssueRequestAttachment[]>([]);
+  const queryClient = useQueryClient();
   const [selectedFiles, setSelectedFiles] = useState<SelectedIssueAttachment[]>([]);
   const [previewUrls, setPreviewUrls] = useState<Record<string, string>>({});
   const [activePreview, setActivePreview] = useState<{
     attachment: IssueRequestAttachment;
     url: string;
   } | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
   const [isUploading, setIsUploading] = useState(false);
   const [reviewingAttachmentId, setReviewingAttachmentId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [openingId, setOpeningId] = useState<string | null>(null);
+  const attachmentsQuery = useQuery({
+    queryKey: croxQueryKeys.issueRequests.attachments(issueRequestId),
+    queryFn: () => listIssueRequestAttachments(issueRequestId, getToken),
+    enabled: Boolean(issueRequestId),
+  });
+  const attachments = attachmentsQuery.data ?? EMPTY_ATTACHMENTS;
+  const isLoading = attachmentsQuery.isLoading;
+  const queryErrorMessage =
+    attachmentsQuery.error instanceof Error
+      ? attachmentsQuery.error.message
+      : attachmentsQuery.error
+        ? "Attachments could not be loaded."
+        : null;
   const attachmentSummary = useMemo<IssueAttachmentSummary>(() => {
     const reviewableImages = attachments.filter(
       (attachment) =>
@@ -98,34 +114,19 @@ export function IssueAttachmentList({
     };
   }, [attachments]);
 
-  async function loadAttachments({ showLoading = true }: { showLoading?: boolean } = {}) {
-    if (showLoading) setIsLoading(true);
-    setErrorMessage(null);
-
-    try {
-      const nextAttachments = await listIssueRequestAttachments(issueRequestId, getToken);
-      setAttachments(nextAttachments);
-      return nextAttachments;
-    } catch (error) {
-      setErrorMessage(
-        error instanceof Error ? error.message : "Attachments could not be loaded.",
-      );
-      return [];
-    } finally {
-      setIsLoading(false);
-    }
+  async function refetchAttachments() {
+    const result = await attachmentsQuery.refetch();
+    await queryClient.invalidateQueries({
+      queryKey: croxQueryKeys.issueRequests.detail(issueRequestId),
+    });
+    await queryClient.invalidateQueries({
+      queryKey: croxQueryKeys.issueRequests.reviewers(),
+    });
+    await queryClient.invalidateQueries({
+      queryKey: croxQueryKeys.issueRequests.all,
+    });
+    return result.data ?? [];
   }
-
-  useEffect(() => {
-    const timeoutId = window.setTimeout(() => {
-      void loadAttachments();
-    }, 0);
-
-    return () => {
-      window.clearTimeout(timeoutId);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [getToken, issueRequestId]);
 
   useEffect(() => {
     if (!isLoading) {
@@ -227,7 +228,7 @@ export function IssueAttachmentList({
       });
       setSelectedFiles([]);
       setStatusMessage("Evidence submitted for moderator approval.");
-      await loadAttachments({ showLoading: false });
+      await refetchAttachments();
       const previewableAttachment =
         uploadedAttachments.find((attachment) => canPreviewInline(attachment)) ??
         uploadedAttachments[0];
@@ -270,7 +271,7 @@ export function IssueAttachmentList({
           ? "Evidence approved for public view."
           : "Evidence rejected.",
       );
-      await loadAttachments({ showLoading: false });
+      await refetchAttachments();
       onReviewed?.();
     } catch (error) {
       setErrorMessage(
@@ -294,9 +295,9 @@ export function IssueAttachmentList({
         ) : null}
       </div>
 
-      {errorMessage ? (
+      {errorMessage || queryErrorMessage ? (
         <p className="mt-3 rounded-lg bg-destructive/10 px-3 py-2 text-xs font-semibold text-destructive">
-          {errorMessage}
+          {errorMessage ?? queryErrorMessage}
         </p>
       ) : null}
 
