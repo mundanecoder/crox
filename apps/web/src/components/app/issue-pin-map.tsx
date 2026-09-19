@@ -10,6 +10,7 @@ import {
 } from "maplibre-gl";
 import { useEffect, useRef } from "react";
 
+import { ensureMapLibreWorkerUrl } from "@/lib/maplibre-worker";
 import { cn } from "@/lib/utils";
 
 export function IssuePinMap({
@@ -29,6 +30,8 @@ export function IssuePinMap({
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
+
+    ensureMapLibreWorkerUrl();
 
     const map = new Map({
       container: containerRef.current,
