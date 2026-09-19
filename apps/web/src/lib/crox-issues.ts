@@ -2,6 +2,7 @@ import {
   croxApiErrorMessage,
   croxApiFetch,
   croxPublicApiFetch,
+  croxPublicMediaUrl,
 } from "@/lib/crox-api";
 import type {
   IssueComment as IssueRoomComment,
@@ -319,6 +320,19 @@ export type IssueEngagement = {
   is_affected: boolean;
 };
 
+function toPublicIssueMediaUrls(issue: Issue): Issue {
+  return {
+    ...issue,
+    primary_image_url: issue.primary_image_file_name
+      ? croxPublicMediaUrl(`issues/${issue.slug}/primary-image`)
+      : issue.primary_image_url,
+    evidence_files: issue.evidence_files.map((file) => ({
+      ...file,
+      url: file.url ? croxPublicMediaUrl(`evidence/${file.id}`) : file.url,
+    })),
+  };
+}
+
 export async function listIssues(getToken: GetToken) {
   const response = await croxApiFetch("/api/v1/issues", {
     getToken,
@@ -328,7 +342,7 @@ export async function listIssues(getToken: GetToken) {
     throw new Error(await croxApiErrorMessage(response, "Issues could not be loaded."));
   }
 
-  return (await response.json()) as Issue[];
+  return ((await response.json()) as Issue[]).map(toPublicIssueMediaUrls);
 }
 
 export async function listPublicIssues() {
@@ -340,7 +354,7 @@ export async function listPublicIssues() {
     throw new Error(await croxApiErrorMessage(response, "Issues could not be loaded."));
   }
 
-  return (await response.json()) as Issue[];
+  return ((await response.json()) as Issue[]).map(toPublicIssueMediaUrls);
 }
 
 export async function listModerationIssues(
@@ -395,7 +409,7 @@ export async function updateModerationIssueStatus(
     );
   }
 
-  return (await response.json()) as Issue;
+  return toPublicIssueMediaUrls((await response.json()) as Issue);
 }
 
 export async function updateModerationIssueRoomPolicy(

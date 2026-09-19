@@ -973,11 +973,19 @@ def issue_response(
     response.activity_items = [
         IssueActivityResponse.model_validate(item) for item in activity or []
     ]
-    if issue.primary_image_storage_key is None:
+    primary_image_attachment = next(
+        (
+            attachment
+            for attachment in evidence or []
+            if attachment.storage_key == issue.primary_image_storage_key
+        ),
+        None,
+    )
+    if primary_image_attachment is None:
         return response
     try:
         response.primary_image_url = storage_signer.create_download_url(
-            storage_key=issue.primary_image_storage_key,
+            storage_key=primary_image_attachment.storage_key,
             expires_in_seconds=900,
         )
     except StorageConfigurationError:

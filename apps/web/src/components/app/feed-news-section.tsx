@@ -11,11 +11,13 @@ import {
   Newspaper,
   X,
 } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { PreviewableImage } from "@/components/app/image-preview-dialog";
 import { listNews, type NewsItem, type NewsScope } from "@/lib/crox-news";
+import { croxQueryKeys } from "@/lib/crox-query-keys";
 import { cn } from "@/lib/utils";
 
 const storageKey = "crox.feed.news.preferences.v1";
@@ -79,11 +81,8 @@ function readStoredPreference() {
 export function FeedNewsSection() {
   const topicRailRef = useRef<HTMLDivElement | null>(null);
   const [preference, setPreference] = useState<NewsPreference>(readStoredPreference);
-  const [items, setItems] = useState<NewsItem[]>([]);
-  const [selectedNews, setSelectedNews] = useState<NewsItem | null>(null);
+  const [selectedNewsId, setSelectedNewsId] = useState<string | null>(null);
   const [isOpen, setIsOpen] = useState(true);
-  const [isLoading, setIsLoading] = useState(true);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const activeLocation = useMemo(() => {
     if (preference.scope === "world") return "World";
@@ -92,52 +91,42 @@ export function FeedNewsSection() {
     return [preference.district, preference.state].filter(Boolean).join(", ");
   }, [preference]);
 
-  useEffect(() => {
-    window.localStorage.setItem(storageKey, JSON.stringify(preference));
-  }, [preference]);
-
-  useEffect(() => {
-    if (!preference.enabled) {
-      return;
-    }
-
-    let cancelled = false;
-
-    listNews({
+  const newsFilters = useMemo(
+    () => ({
       scope: preference.scope,
       query: preference.topic,
       state:
         preference.scope === "state" || preference.scope === "district"
           ? preference.state
           : undefined,
-      district: preference.scope === "district" ? preference.district : undefined,
+      district:
+        preference.scope === "district" ? preference.district : undefined,
       limit: 6,
-    })
-      .then((feed) => {
-        if (!cancelled) setItems(feed.items);
-      })
-      .catch((error) => {
-        if (!cancelled) {
-          setItems([]);
-          setErrorMessage(
-            error instanceof Error ? error.message : "News could not be loaded.",
-          );
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setIsLoading(false);
-      });
+    }),
+    [preference],
+  );
 
-    return () => {
-      cancelled = true;
-    };
+  const newsQuery = useQuery({
+    queryKey: croxQueryKeys.news.list(newsFilters),
+    queryFn: () => listNews(newsFilters),
+    enabled: preference.enabled,
+    placeholderData: (previousData) => previousData,
+  });
+  const items = newsQuery.data?.items ?? [];
+  const isLoading = newsQuery.isPending && preference.enabled;
+  const errorMessage =
+    newsQuery.error instanceof Error
+      ? newsQuery.error.message
+      : newsQuery.error
+        ? "News could not be loaded."
+        : null;
+
+  useEffect(() => {
+    window.localStorage.setItem(storageKey, JSON.stringify(preference));
   }, [preference]);
 
   function updatePreference(next: Partial<NewsPreference>) {
-    const nextEnabled = next.enabled ?? preference.enabled;
-    setIsLoading(nextEnabled);
-    setErrorMessage(null);
-    if (!nextEnabled) setItems([]);
+    if (next.enabled === false) setSelectedNewsId(null);
     setPreference((current) => ({ ...current, ...next }));
   }
 
@@ -341,7 +330,7 @@ export function FeedNewsSection() {
             <button
               key={item.id}
               type="button"
-              onClick={() => setSelectedNews(item)}
+              onClick={() => setSelectedNewsId(item.id)}
               className="group grid min-w-0 grid-cols-[5.5rem_minmax(0,1fr)] overflow-hidden rounded-xl bg-muted/18 text-left ring-1 ring-border/20 transition hover:bg-muted/28 dark:ring-white/8"
             >
               <NewsThumb item={item} />
@@ -364,8 +353,13 @@ export function FeedNewsSection() {
         </div>
       ) : null}
 
-      {selectedNews ? (
-        <NewsDetail item={selectedNews} onClose={() => setSelectedNews(null)} />
+      {selectedNewsId ? (
+        <NewsDetail
+          items={items}
+          selectedNewsId={selectedNewsId}
+          onSelectedNewsChange={setSelectedNewsId}
+          onClose={() => setSelectedNewsId(null)}
+        />
       ) : null}
     </section>
   );
@@ -408,12 +402,30 @@ function NewsThumb({ item }: { item: NewsItem }) {
 }
 
 function NewsDetail({
-  item,
+  items,
+  selectedNewsId,
+  onSelectedNewsChange,
   onClose,
 }: {
-  item: NewsItem;
+  items: NewsItem[];
+  selectedNewsId: string;
+  onSelectedNewsChange: (newsId: string) => void;
   onClose: () => void;
 }) {
+  const activeIndex = Math.max(
+    0,
+    items.findIndex((item) => item.id === selectedNewsId),
+  );
+  const item = items[activeIndex];
+
+  if (!item) return null;
+
+  function moveStory(direction: -1 | 1) {
+    const nextItem = items[activeIndex + direction];
+    if (!nextItem) return;
+    onSelectedNewsChange(nextItem.id);
+  }
+
   return (
     <div className="fixed inset-0 z-50 bg-background/80 px-4 py-6 backdrop-blur-sm">
       <div
@@ -422,9 +434,14 @@ function NewsDetail({
         className="mx-auto max-h-[calc(100vh-3rem)] max-w-2xl overflow-y-auto rounded-xl bg-background ring-1 ring-border/35 dark:ring-white/10"
       >
         <div className="flex items-center justify-between gap-3 border-b border-border/30 p-4 dark:border-white/8">
-          <p className="text-xs font-black uppercase tracking-[0.14em] text-brand">
-            {item.source_name}
-          </p>
+          <div className="min-w-0">
+            <p className="text-xs font-black uppercase tracking-[0.14em] text-brand">
+              {item.source_name}
+            </p>
+            <p className="mt-0.5 text-xs font-semibold text-muted-foreground">
+              Story {activeIndex + 1} of {items.length}
+            </p>
+          </div>
           <Button
             type="button"
             size="sm"
@@ -456,7 +473,7 @@ function NewsDetail({
             </PreviewableImage>
           ) : null}
           <h2 className="font-serif text-2xl font-semibold leading-8">{item.title}</h2>
-          <p className="mt-3 text-sm leading-7 text-muted-foreground">
+          <p className="mt-3 max-h-56 overflow-y-auto pr-1 text-sm leading-7 text-muted-foreground [scrollbar-width:thin]">
             {cleanText(item.detailed_summary || item.classification_summary || item.summary)}
           </p>
           <div className="mt-5 flex items-center justify-between gap-3 border-t border-border/30 pt-4 dark:border-white/8">
@@ -465,15 +482,39 @@ function NewsDetail({
                 .filter(Boolean)
                 .join(" · ")}
             </span>
-            <a
-              href={item.url}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex h-8 items-center gap-1 rounded-md bg-brand px-3 text-xs font-black text-primary-foreground"
-            >
-              Read source
-              <ExternalLink className="size-3.5" aria-hidden="true" />
-            </a>
+            <div className="flex shrink-0 items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={() => moveStory(-1)}
+                disabled={activeIndex === 0}
+                className="size-8 px-0"
+                aria-label="Previous story"
+              >
+                <ChevronLeft className="size-4" aria-hidden="true" />
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={() => moveStory(1)}
+                disabled={activeIndex >= items.length - 1}
+                className="size-8 px-0"
+                aria-label="Next story"
+              >
+                <ChevronRight className="size-4" aria-hidden="true" />
+              </Button>
+              <a
+                href={item.url}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex h-8 items-center gap-1 rounded-md bg-brand px-3 text-xs font-black text-primary-foreground"
+              >
+                Read source
+                <ExternalLink className="size-3.5" aria-hidden="true" />
+              </a>
+            </div>
           </div>
         </div>
       </div>

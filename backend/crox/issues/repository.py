@@ -8,6 +8,7 @@ from crox.issue_requests.models import (
     IssueRequestAttachment,
     IssueRequestAttachmentStatus,
     IssueRequestAttachmentType,
+    IssueRequestAttachmentVisibility,
     IssueRequestStatus,
 )
 from crox.issues.models import (
@@ -168,10 +169,27 @@ class IssueRepository:
                 .where(
                     IssueRequestAttachment.issue_request_id
                     == issue.source_issue_request_id,
-                    IssueRequestAttachment.status
-                    == IssueRequestAttachmentStatus.APPROVED,
+                    *_public_evidence_filters(),
                 )
                 .order_by(desc(IssueRequestAttachment.created_at))
+            )
+        )
+
+    def get_current_public_primary_image(
+        self, issue: Issue
+    ) -> IssueRequestAttachment | None:
+        if (
+            issue.source_issue_request_id is None
+            or issue.primary_image_storage_key is None
+        ):
+            return None
+
+        return self._db.scalar(
+            select(IssueRequestAttachment).where(
+                IssueRequestAttachment.issue_request_id == issue.source_issue_request_id,
+                IssueRequestAttachment.attachment_type == IssueRequestAttachmentType.IMAGE,
+                IssueRequestAttachment.storage_key == issue.primary_image_storage_key,
+                *_public_evidence_filters(),
             )
         )
 
@@ -226,8 +244,7 @@ class IssueRepository:
                 .where(
                     IssueRequestAttachment.issue_request_id
                     == issue.source_issue_request_id,
-                    IssueRequestAttachment.status
-                    == IssueRequestAttachmentStatus.APPROVED,
+                    *_public_evidence_filters(),
                 )
             ).all():
                 items.append(
@@ -585,7 +602,7 @@ class IssueRepository:
             .join(IssueRequest, IssueRequest.id == Issue.source_issue_request_id)
             .where(
                 IssueRequestAttachment.id == attachment_id,
-                IssueRequestAttachment.status == IssueRequestAttachmentStatus.APPROVED,
+                *_public_evidence_filters(),
                 Issue.status == IssueStatus.OPEN,
                 IssueRequest.status == IssueRequestStatus.APPROVED,
             )
@@ -1492,7 +1509,7 @@ class IssueRepository:
             .where(
                 IssueRequestAttachment.issue_request_id == issue_request.id,
                 IssueRequestAttachment.attachment_type == IssueRequestAttachmentType.IMAGE,
-                IssueRequestAttachment.status == IssueRequestAttachmentStatus.APPROVED,
+                *_public_evidence_filters(),
             )
             .order_by(desc(IssueRequestAttachment.created_at))
         )
@@ -1511,3 +1528,15 @@ def _normalize_scope_text(value: object) -> str:
     if not isinstance(value, str):
         return ""
     return value.strip().lower()
+
+
+def _public_evidence_filters():
+    return (
+        IssueRequestAttachment.status.in_(
+            [
+                IssueRequestAttachmentStatus.APPROVED,
+                IssueRequestAttachmentStatus.REMOVAL_REQUESTED,
+            ]
+        ),
+        IssueRequestAttachment.visibility == IssueRequestAttachmentVisibility.PUBLIC,
+    )

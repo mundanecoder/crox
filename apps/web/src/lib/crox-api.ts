@@ -4,6 +4,10 @@ const API_ORIGIN =
   process.env.NEXT_PUBLIC_CROX_API_URL ??
   process.env.NEXT_PUBLIC_API_BASE_URL ??
   "http://127.0.0.1:8000";
+const PUBLIC_MEDIA_ORIGIN =
+  process.env.NEXT_PUBLIC_CROX_PUBLIC_MEDIA_ORIGIN ??
+  process.env.NEXT_PUBLIC_CROX_APP_URL ??
+  API_ORIGIN;
 
 export function croxApiUrl(path: string) {
   if (!API_ORIGIN) {
@@ -11,6 +15,13 @@ export function croxApiUrl(path: string) {
   }
 
   return new URL(path, API_ORIGIN).toString();
+}
+
+export function croxPublicMediaUrl(path: string) {
+  return new URL(
+    `/api/v1/media/public/${path.replace(/^\/+/, "")}`,
+    PUBLIC_MEDIA_ORIGIN,
+  ).toString();
 }
 
 type CroxApiFetchOptions = Omit<RequestInit, "headers"> & {

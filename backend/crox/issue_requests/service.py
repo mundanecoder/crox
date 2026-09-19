@@ -14,6 +14,13 @@ from crox.duplicates.bloom import (
     build_issue_bloom_filter,
     is_possible_duplicate,
 )
+from crox.issue_requests.evidence_transitions import (
+    EvidenceTransitionCommand,
+    EvidenceTransitionContext,
+    EvidenceTransitionError,
+    apply_evidence_transition,
+)
+from crox.issue_requests.evidence_policy import allowed_evidence_actions
 from crox.issue_requests.models import (
     DuplicateCheckStatus,
     IssueClipPolicy,
@@ -22,15 +29,30 @@ from crox.issue_requests.models import (
     IssueEvidencePolicy,
     IssueOwnershipMode,
     IssueRequest,
+    IssueRequestAttachmentEventType,
+    IssueRequestAttachmentVisibility,
+    IssueRequestEvidenceType,
+    IssueRequestRetentionStatus,
     IssueRequestAttachmentStatus,
     IssueRequestStatus,
+    IssueRequestTombstoneReason,
     RoomType,
 )
 from crox.issue_requests.repository import IssueRequestRepository
 from crox.issue_requests.schemas import (
     IssueRequestAssignment,
     IssueRequestAttachmentCreate,
+    IssueRequestAttachmentForceRemove,
+    IssueRequestAttachmentHide,
+    IssueRequestAttachmentModeratorResponse,
+    IssueRequestAttachmentRemovalApproval,
+    IssueRequestAttachmentRemovalDenial,
+    IssueRequestAttachmentRemovalRequest,
+    IssueRequestAttachmentReplacementCreate,
+    IssueRequestAttachmentRequesterResponse,
+    IssueRequestAttachmentRestore,
     IssueRequestAttachmentReview,
+    IssueRequestAttachmentUpdate,
     IssueRequestAttachmentUploadCreate,
     IssueRequestCreate,
     IssueRequestReview,
@@ -162,6 +184,14 @@ class IssueRequestService:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Issue request not found.",
             )
+        if (
+            IssueRequestRetentionStatus(issue_request.retention_status)
+            != IssueRequestRetentionStatus.ACTIVE
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Issue request not found.",
+            )
 
         actor_role = PlatformRole(actor.platform_role)
         is_owner = issue_request.creator_user_id == actor.user_id
@@ -185,14 +215,33 @@ class IssueRequestService:
             )
 
         creator_user_id = issue_request.creator_user_id
-        self._repository.delete_request(issue_request)
+        tombstone_reason = (
+            IssueRequestTombstoneReason.REQUESTER_DELETED
+            if is_owner
+            else IssueRequestTombstoneReason.ADMIN_REMOVED
+        )
+        previous_retention_status = IssueRequestRetentionStatus(
+            issue_request.retention_status
+        )
+        tombstoned_at = datetime.now(UTC)
+        self._repository.tombstone_request(
+            issue_request=issue_request,
+            actor_user_id=actor.user_id,
+            actor_role=actor_role.value,
+            reason=tombstone_reason,
+            tombstoned_at=tombstoned_at,
+        )
         AuditLogRepository(self._repository.db).record(
-            event_type="issue_request.deleted",
+            event_type="issue_request.tombstoned",
             actor_user_id=actor.user_id,
             target_user_id=creator_user_id,
             metadata_json={
                 "issue_request_id": issue_request_id,
                 "actor_platform_role": actor_role.value,
+                "previous_retention_status": previous_retention_status.value,
+                "new_retention_status": IssueRequestRetentionStatus.TOMBSTONED.value,
+                "request_status": IssueRequestStatus(issue_request.status).value,
+                "tombstone_reason": tombstone_reason.value,
             },
         )
 
@@ -284,13 +333,7 @@ class IssueRequestService:
         return self._repository.save(issue_request)
 
     def get_visible_to_actor(self, issue_request_id: str, actor: ActorContext):
-        issue_request = self._repository.get_by_id(issue_request_id)
-        if issue_request is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Issue request not found.",
-            )
-
+        issue_request = self._get_active_issue_request_or_404(issue_request_id)
         if issue_request.creator_user_id == actor.user_id:
             return issue_request
 
@@ -304,12 +347,29 @@ class IssueRequestService:
             issue_request.status == IssueRequestStatus.SUBMITTED
             or issue_request.pending_update_created_at is not None
         ):
+            if PlatformRole(actor.platform_role) in {
+                PlatformRole.MODERATOR,
+                PlatformRole.SUPER_MODERATOR,
+            }:
+                self._ensure_user_can_review_request_scope(
+                    user_id=actor.user_id,
+                    issue_request=issue_request,
+                )
             return issue_request
 
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You cannot view this issue request.",
         )
+
+    def _get_active_issue_request_or_404(self, issue_request_id: str):
+        issue_request = self._repository.get_active_by_id(issue_request_id)
+        if issue_request is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Issue request not found.",
+            )
+        return issue_request
 
     def create_attachment_upload_url(
         self,
@@ -320,7 +380,7 @@ class IssueRequestService:
         storage_signer: StorageSigner,
     ):
         issue_request = self._require_creator(issue_request_id, actor)
-        self._require_evidence_upload_allowed(issue_request)
+        self._require_ordinary_evidence_upload_allowed(issue_request)
         storage_key = self._build_storage_key(
             issue_request_id=issue_request_id,
             file_name=payload.file_name,
@@ -346,6 +406,7 @@ class IssueRequestService:
         payload: IssueRequestAttachmentCreate,
     ):
         issue_request = self._require_creator(issue_request_id, actor)
+        self._require_ordinary_evidence_upload_allowed(issue_request)
         expected_prefix = f"issue-requests/{issue_request_id}/"
         if not payload.storage_key.startswith(expected_prefix):
             raise HTTPException(
@@ -362,6 +423,82 @@ class IssueRequestService:
             content_type=payload.content_type,
             size_bytes=payload.size_bytes,
             storage_key=payload.storage_key,
+            evidence_type=payload.evidence_type,
+            actor_role=actor.platform_role,
+        )
+        if issue_request.status == IssueRequestStatus.APPROVED:
+            self._ensure_pending_update_from_current(issue_request)
+            self._repository.save(issue_request)
+        return attachment
+
+    def replace_rejected_attachment_for_actor(
+        self,
+        *,
+        issue_request_id: str,
+        attachment_id: str,
+        actor: ActorContext,
+        payload: IssueRequestAttachmentReplacementCreate,
+    ):
+        issue_request = self._require_creator(issue_request_id, actor)
+        self._require_rejected_evidence_replacement_allowed(issue_request)
+        if issue_request.status not in {
+            IssueRequestStatus.SUBMITTED,
+            IssueRequestStatus.APPROVED,
+        }:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Rejected evidence can only be replaced on open or approved requests.",
+            )
+
+        parent = self._repository.get_attachment_by_id_for_update(attachment_id)
+        if parent is None or parent.issue_request_id != issue_request_id:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Attachment not found.",
+            )
+        if parent.uploader_user_id != actor.user_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You cannot replace this evidence.",
+            )
+        if (
+            IssueRequestAttachmentStatus(parent.status)
+            != IssueRequestAttachmentStatus.REJECTED
+            or IssueRequestAttachmentVisibility(parent.visibility)
+            != IssueRequestAttachmentVisibility.PRIVATE
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Only rejected private evidence can be replaced.",
+            )
+
+        expected_prefix = f"issue-requests/{issue_request_id}/"
+        if not payload.storage_key.startswith(expected_prefix):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Attachment storage key does not match this issue request.",
+            )
+        if payload.storage_key == parent.storage_key:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Replacement evidence must use a new storage key.",
+            )
+
+        attachment = self._repository.create_attachment(
+            issue_request_id=issue_request_id,
+            uploader_user_id=actor.user_id,
+            attachment_type=self._attachment_type_for_content_type(
+                payload.content_type
+            ),
+            file_name=payload.file_name,
+            content_type=payload.content_type,
+            size_bytes=payload.size_bytes,
+            storage_key=payload.storage_key,
+            evidence_type=payload.evidence_type,
+            actor_role=actor.platform_role,
+            replaces_evidence_id=parent.id,
+            event_type=IssueRequestAttachmentEventType.EVIDENCE_REPLACEMENT_CREATED,
+            event_metadata={"replaces_evidence_id": parent.id},
         )
         if issue_request.status == IssueRequestStatus.APPROVED:
             self._ensure_pending_update_from_current(issue_request)
@@ -379,7 +516,7 @@ class IssueRequestService:
         storage_signer: StorageSigner,
     ):
         issue_request = self._require_creator(issue_request_id, actor)
-        self._require_evidence_upload_allowed(issue_request)
+        self._require_ordinary_evidence_upload_allowed(issue_request)
         if not file_name.strip():
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -422,6 +559,7 @@ class IssueRequestService:
             content_type=content_type,
             size_bytes=len(body),
             storage_key=storage_key,
+            actor_role=actor.platform_role,
         )
         if issue_request.status == IssueRequestStatus.APPROVED:
             self._ensure_pending_update_from_current(issue_request)
@@ -434,8 +572,70 @@ class IssueRequestService:
         issue_request_id: str,
         actor: ActorContext,
     ):
-        self.get_visible_to_actor(issue_request_id, actor)
+        issue_request = self._get_active_issue_request_or_404(issue_request_id)
+        self._ensure_actor_can_view_attachment_metadata(
+            actor=actor,
+            issue_request=issue_request,
+        )
         return self._repository.list_attachments(issue_request_id)
+
+    def list_attachment_responses_visible_to_actor(
+        self,
+        *,
+        issue_request_id: str,
+        actor: ActorContext,
+    ) -> list[IssueRequestAttachmentRequesterResponse]:
+        issue_request = self._get_active_issue_request_or_404(issue_request_id)
+        self._ensure_actor_can_view_attachment_metadata(
+            actor=actor,
+            issue_request=issue_request,
+        )
+        return [
+            self._requester_attachment_response(
+                issue_request=issue_request,
+                attachment=attachment,
+                actor=actor,
+            )
+            for attachment in self._repository.list_attachments(issue_request_id)
+        ]
+
+    def attachment_requester_response_for_actor(
+        self,
+        *,
+        issue_request_id: str,
+        attachment,
+        actor: ActorContext,
+    ) -> IssueRequestAttachmentRequesterResponse:
+        issue_request = self._get_active_issue_request_or_404(issue_request_id)
+        if attachment.issue_request_id != issue_request_id:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Attachment not found.",
+            )
+        return self._requester_attachment_response(
+            issue_request=issue_request,
+            attachment=attachment,
+            actor=actor,
+        )
+
+    def attachment_moderator_response_for_actor(
+        self,
+        *,
+        issue_request_id: str,
+        attachment,
+        actor: ActorContext,
+    ) -> IssueRequestAttachmentModeratorResponse:
+        issue_request = self._get_active_issue_request_or_404(issue_request_id)
+        if attachment.issue_request_id != issue_request_id:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Attachment not found.",
+            )
+        return self._moderator_attachment_response(
+            issue_request=issue_request,
+            attachment=attachment,
+            actor=actor,
+        )
 
     def create_attachment_download_url(
         self,
@@ -445,13 +645,26 @@ class IssueRequestService:
         actor: ActorContext,
         storage_signer: StorageSigner,
     ):
-        self.get_visible_to_actor(issue_request_id, actor)
+        issue_request = self.get_visible_to_actor(issue_request_id, actor)
         attachment = self._repository.get_attachment_by_id(attachment_id)
         if attachment is None or attachment.issue_request_id != issue_request_id:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Attachment not found.",
             )
+        if (
+            IssueRequestAttachmentStatus(attachment.status)
+            == IssueRequestAttachmentStatus.CANCELLED
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Attachment not found.",
+            )
+        self._ensure_actor_can_download_attachment(
+            actor=actor,
+            issue_request=issue_request,
+            attachment=attachment,
+        )
         try:
             return storage_signer.create_download_url(
                 storage_key=attachment.storage_key,
@@ -463,6 +676,349 @@ class IssueRequestService:
                 detail=str(exc),
             ) from exc
 
+    def update_attachment_for_actor(
+        self,
+        *,
+        issue_request_id: str,
+        attachment_id: str,
+        actor: ActorContext,
+        payload: IssueRequestAttachmentUpdate,
+    ):
+        attachment = self._require_owned_pending_private_attachment(
+            issue_request_id=issue_request_id,
+            attachment_id=attachment_id,
+            actor=actor,
+            action_name="edit",
+        )
+        return self._repository.update_pending_attachment_evidence_type(
+            attachment=attachment,
+            evidence_type=IssueRequestEvidenceType(payload.evidence_type),
+            actor_user_id=actor.user_id,
+            actor_role=actor.platform_role,
+        )
+
+    def cancel_attachment_for_actor(
+        self,
+        *,
+        issue_request_id: str,
+        attachment_id: str,
+        actor: ActorContext,
+    ) -> None:
+        attachment = self._require_owned_pending_private_attachment(
+            issue_request_id=issue_request_id,
+            attachment_id=attachment_id,
+            actor=actor,
+            action_name="delete",
+        )
+        self._repository.cancel_pending_attachment(
+            attachment=attachment,
+            actor_user_id=actor.user_id,
+            actor_role=actor.platform_role,
+        )
+
+    def request_attachment_removal_for_actor(
+        self,
+        *,
+        issue_request_id: str,
+        attachment_id: str,
+        actor: ActorContext,
+        payload: IssueRequestAttachmentRemovalRequest,
+    ):
+        issue_request = self._get_active_issue_request_or_404(issue_request_id)
+        self._require_evidence_removal_request_allowed(issue_request)
+
+        attachment = self._repository.get_attachment_by_id_for_update(attachment_id)
+        if attachment is None or attachment.issue_request_id != issue_request_id:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Attachment not found.",
+            )
+        if attachment.uploader_user_id != actor.user_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You cannot request removal for this evidence.",
+            )
+        if (
+            IssueRequestAttachmentStatus(attachment.status)
+            != IssueRequestAttachmentStatus.APPROVED
+            or IssueRequestAttachmentVisibility(attachment.visibility)
+            != IssueRequestAttachmentVisibility.PUBLIC
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Only approved public evidence can be requested for removal.",
+            )
+
+        try:
+            apply_evidence_transition(
+                attachment=attachment,
+                command=EvidenceTransitionCommand.REQUEST_REMOVAL,
+                context=EvidenceTransitionContext(
+                    actor_id=actor.user_id,
+                    actor_role=actor.platform_role,
+                    reason_code=payload.reason_code,
+                    public_reason=payload.public_reason,
+                ),
+                record_event=self._repository.record_attachment_event,
+            )
+        except EvidenceTransitionError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=str(exc),
+            ) from exc
+        return self._repository.save_attachment(attachment)
+
+    def deny_attachment_removal_for_moderation(
+        self,
+        *,
+        issue_request_id: str,
+        attachment_id: str,
+        actor: ActorContext,
+        payload: IssueRequestAttachmentRemovalDenial,
+    ):
+        issue_request = self._get_active_issue_request_or_404(issue_request_id)
+
+        attachment = self._repository.get_attachment_by_id_for_update(attachment_id)
+        if attachment is None or attachment.issue_request_id != issue_request_id:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Attachment not found.",
+            )
+        self._ensure_actor_can_resolve_evidence_removal(
+            actor=actor,
+            issue_request=issue_request,
+        )
+
+        if (
+            IssueRequestAttachmentStatus(attachment.status)
+            != IssueRequestAttachmentStatus.REMOVAL_REQUESTED
+            or IssueRequestAttachmentVisibility(attachment.visibility)
+            not in {
+                IssueRequestAttachmentVisibility.PUBLIC,
+                IssueRequestAttachmentVisibility.HIDDEN,
+            }
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Only evidence with a pending removal request can be denied.",
+            )
+
+        try:
+            apply_evidence_transition(
+                attachment=attachment,
+                command=EvidenceTransitionCommand.DENY_REMOVAL,
+                context=EvidenceTransitionContext(
+                    actor_id=actor.user_id,
+                    actor_role=actor.platform_role,
+                    public_reason=payload.public_reason,
+                ),
+                record_event=self._repository.record_attachment_event,
+            )
+        except EvidenceTransitionError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=str(exc),
+            ) from exc
+        return self._repository.save_attachment(attachment)
+
+    def approve_attachment_removal_for_moderation(
+        self,
+        *,
+        issue_request_id: str,
+        attachment_id: str,
+        actor: ActorContext,
+        payload: IssueRequestAttachmentRemovalApproval,
+    ):
+        issue_request = self._get_active_issue_request_or_404(issue_request_id)
+
+        attachment = self._repository.get_attachment_by_id_for_update(attachment_id)
+        if attachment is None or attachment.issue_request_id != issue_request_id:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Attachment not found.",
+            )
+        self._ensure_actor_can_resolve_evidence_removal(
+            actor=actor,
+            issue_request=issue_request,
+        )
+
+        if (
+            IssueRequestAttachmentStatus(attachment.status)
+            != IssueRequestAttachmentStatus.REMOVAL_REQUESTED
+            or IssueRequestAttachmentVisibility(attachment.visibility)
+            not in {
+                IssueRequestAttachmentVisibility.PUBLIC,
+                IssueRequestAttachmentVisibility.HIDDEN,
+            }
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Only evidence with a pending removal request can be approved.",
+            )
+
+        try:
+            apply_evidence_transition(
+                attachment=attachment,
+                command=EvidenceTransitionCommand.APPROVE_REMOVAL,
+                context=EvidenceTransitionContext(
+                    actor_id=actor.user_id,
+                    actor_role=actor.platform_role,
+                    reason_code=payload.reason_code,
+                    public_reason=payload.public_reason,
+                ),
+                record_event=self._repository.record_attachment_event,
+            )
+        except EvidenceTransitionError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=str(exc),
+            ) from exc
+
+        saved_attachment = self._repository.save_attachment(attachment)
+        if issue_request.status == IssueRequestStatus.APPROVED:
+            IssueService(self._repository.db).sync_from_issue_request(
+                issue_request=issue_request,
+            )
+        return saved_attachment
+
+    def restore_hidden_attachment_for_moderation(
+        self,
+        *,
+        issue_request_id: str,
+        attachment_id: str,
+        actor: ActorContext,
+        payload: IssueRequestAttachmentRestore,
+    ):
+        issue_request = self._get_active_issue_request_or_404(issue_request_id)
+
+        attachment = self._repository.get_attachment_by_id_for_update(attachment_id)
+        if attachment is None or attachment.issue_request_id != issue_request_id:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Attachment not found.",
+            )
+        self._ensure_actor_can_resolve_evidence_removal(
+            actor=actor,
+            issue_request=issue_request,
+        )
+
+        if (
+            IssueRequestAttachmentStatus(attachment.status)
+            != IssueRequestAttachmentStatus.HIDDEN
+            or IssueRequestAttachmentVisibility(attachment.visibility)
+            != IssueRequestAttachmentVisibility.HIDDEN
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Only hidden evidence can be restored.",
+            )
+        if not self._hidden_state_is_public_visibility_suppression(
+            attachment_id=attachment.id
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    "Only approved evidence hidden for public visibility suppression "
+                    "can be restored."
+                ),
+            )
+
+        try:
+            apply_evidence_transition(
+                attachment=attachment,
+                command=EvidenceTransitionCommand.RESTORE,
+                context=EvidenceTransitionContext(
+                    actor_id=actor.user_id,
+                    actor_role=actor.platform_role,
+                    internal_reason=payload.internal_reason,
+                    public_reason=payload.public_reason,
+                ),
+                record_event=self._repository.record_attachment_event,
+            )
+        except EvidenceTransitionError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=str(exc),
+            ) from exc
+
+        saved_attachment = self._repository.save_attachment(attachment)
+        if issue_request.status == IssueRequestStatus.APPROVED:
+            IssueService(self._repository.db).sync_from_issue_request(
+                issue_request=issue_request,
+            )
+        return saved_attachment
+
+    def force_remove_attachment_for_admin(
+        self,
+        *,
+        issue_request_id: str,
+        attachment_id: str,
+        actor: ActorContext,
+        payload: IssueRequestAttachmentForceRemove,
+    ):
+        issue_request = self._get_active_issue_request_or_404(issue_request_id)
+
+        attachment = self._repository.get_attachment_by_id_for_update(attachment_id)
+        if attachment is None or attachment.issue_request_id != issue_request_id:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Attachment not found.",
+            )
+        self._ensure_actor_can_force_remove_evidence(actor=actor)
+
+        if not _attachment_can_be_force_removed(attachment):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Only active public or hidden evidence can be force removed.",
+            )
+
+        try:
+            apply_evidence_transition(
+                attachment=attachment,
+                command=EvidenceTransitionCommand.FORCE_REMOVE,
+                context=EvidenceTransitionContext(
+                    actor_id=actor.user_id,
+                    actor_role=actor.platform_role,
+                    reason_code=payload.reason_code,
+                    internal_reason=payload.internal_reason,
+                    public_reason=payload.public_reason,
+                ),
+                record_event=self._repository.record_attachment_event,
+            )
+        except EvidenceTransitionError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=str(exc),
+            ) from exc
+
+        saved_attachment = self._repository.save_attachment(attachment)
+        if issue_request.status == IssueRequestStatus.APPROVED:
+            IssueService(self._repository.db).sync_from_issue_request(
+                issue_request=issue_request,
+            )
+        return saved_attachment
+
+    def _hidden_state_is_public_visibility_suppression(
+        self,
+        *,
+        attachment_id: str,
+    ) -> bool:
+        events = self._repository.list_attachment_events(attachment_id=attachment_id)
+        if not events:
+            return False
+
+        latest_event = events[-1]
+        return (
+            latest_event.event_type
+            == IssueRequestAttachmentEventType.EVIDENCE_HIDDEN
+            and latest_event.from_status == IssueRequestAttachmentStatus.APPROVED
+            and latest_event.to_status == IssueRequestAttachmentStatus.HIDDEN
+            and latest_event.from_visibility == IssueRequestAttachmentVisibility.PUBLIC
+            and latest_event.to_visibility == IssueRequestAttachmentVisibility.HIDDEN
+            and (latest_event.metadata_json or {}).get("hide_context")
+            == "public_visibility_suppression"
+        )
+
     def review_attachment(
         self,
         *,
@@ -471,17 +1027,12 @@ class IssueRequestService:
         reviewer: ActorContext,
         payload: IssueRequestAttachmentReview,
     ):
-        issue_request = self._repository.get_by_id(issue_request_id)
-        if issue_request is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Issue request not found.",
-            )
+        issue_request = self._get_active_issue_request_or_404(issue_request_id)
         self._ensure_actor_can_review_request_scope(
             actor=reviewer,
             issue_request=issue_request,
         )
-        attachment = self._repository.get_attachment_by_id(attachment_id)
+        attachment = self._repository.get_attachment_by_id_for_update(attachment_id)
         if attachment is None or attachment.issue_request_id != issue_request_id:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -489,10 +1040,28 @@ class IssueRequestService:
             )
 
         reviewed_at = datetime.now(UTC)
-        attachment.status = payload.status
-        attachment.reviewed_by_user_id = reviewer.user_id
-        attachment.review_reason = payload.review_reason.strip() or None
-        attachment.reviewed_at = reviewed_at
+        command = (
+            EvidenceTransitionCommand.APPROVE
+            if payload.status == IssueRequestAttachmentStatus.APPROVED
+            else EvidenceTransitionCommand.REJECT
+        )
+        try:
+            apply_evidence_transition(
+                attachment=attachment,
+                command=command,
+                context=EvidenceTransitionContext(
+                    actor_id=reviewer.user_id,
+                    actor_role=reviewer.platform_role,
+                    review_reason=payload.review_reason,
+                    now=reviewed_at,
+                ),
+                record_event=self._repository.record_attachment_event,
+            )
+        except EvidenceTransitionError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=str(exc),
+            ) from exc
         saved_attachment = self._repository.save_attachment(attachment)
 
         if issue_request.status == IssueRequestStatus.APPROVED:
@@ -512,6 +1081,93 @@ class IssueRequestService:
                 )
 
         return saved_attachment
+
+    def hide_attachment_for_moderation(
+        self,
+        *,
+        issue_request_id: str,
+        attachment_id: str,
+        actor: ActorContext,
+        payload: IssueRequestAttachmentHide,
+    ):
+        issue_request = self._get_active_issue_request_or_404(issue_request_id)
+        self._ensure_actor_can_review_request_scope(
+            actor=actor,
+            issue_request=issue_request,
+        )
+        attachment = self._repository.get_attachment_by_id_for_update(attachment_id)
+        if attachment is None or attachment.issue_request_id != issue_request_id:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Attachment not found.",
+            )
+
+        current_status = IssueRequestAttachmentStatus(attachment.status)
+        hide_context = _hide_context_for_status(current_status)
+        try:
+            apply_evidence_transition(
+                attachment=attachment,
+                command=EvidenceTransitionCommand.HIDE,
+                context=EvidenceTransitionContext(
+                    actor_id=actor.user_id,
+                    actor_role=actor.platform_role,
+                    reason_code=payload.reason_code,
+                    internal_reason=payload.internal_reason,
+                    public_reason=payload.public_reason,
+                    urgent=(
+                        current_status
+                        == IssueRequestAttachmentStatus.REMOVAL_REQUESTED
+                    ),
+                    metadata={"hide_context": hide_context},
+                ),
+                record_event=self._repository.record_attachment_event,
+            )
+        except EvidenceTransitionError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=str(exc),
+            ) from exc
+
+        saved_attachment = self._repository.save_attachment(attachment)
+        if issue_request.status == IssueRequestStatus.APPROVED:
+            IssueService(self._repository.db).sync_from_issue_request(
+                issue_request=issue_request,
+            )
+        return saved_attachment
+
+    def _require_owned_pending_private_attachment(
+        self,
+        *,
+        issue_request_id: str,
+        attachment_id: str,
+        actor: ActorContext,
+        action_name: str,
+    ):
+        self._get_active_issue_request_or_404(issue_request_id)
+        attachment = self._repository.get_attachment_by_id_for_update(attachment_id)
+        if attachment is None or attachment.issue_request_id != issue_request_id:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Attachment not found.",
+            )
+        if attachment.uploader_user_id != actor.user_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"You cannot {action_name} this evidence.",
+            )
+        if (
+            IssueRequestAttachmentStatus(attachment.status)
+            != IssueRequestAttachmentStatus.PENDING_REVIEW
+            or IssueRequestAttachmentVisibility(attachment.visibility)
+            != IssueRequestAttachmentVisibility.PRIVATE
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    "Only pending private evidence can be changed before review."
+                ),
+            )
+        return attachment
 
     def list_review_queue(
         self,
@@ -548,12 +1204,7 @@ class IssueRequestService:
         actor: ActorContext,
         payload: IssueRequestAssignment,
     ):
-        issue_request = self._repository.get_by_id(issue_request_id)
-        if issue_request is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Issue request not found.",
-            )
+        issue_request = self._get_active_issue_request_or_404(issue_request_id)
         self._ensure_actor_can_review_request_scope(
             actor=actor,
             issue_request=issue_request,
@@ -614,12 +1265,7 @@ class IssueRequestService:
         reviewer: ActorContext,
         payload: IssueRequestReview,
     ):
-        issue_request = self._repository.get_by_id(issue_request_id)
-        if issue_request is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Issue request not found.",
-            )
+        issue_request = self._get_active_issue_request_or_404(issue_request_id)
         self._ensure_actor_can_review_request_scope(
             actor=reviewer,
             issue_request=issue_request,
@@ -648,6 +1294,7 @@ class IssueRequestService:
                     issue_request_id=issue_request.id,
                     status=IssueRequestAttachmentStatus.APPROVED,
                     reviewer_user_id=reviewer.user_id,
+                    reviewer_actor_role=reviewer.platform_role,
                     reviewed_at=reviewed_at,
                     review_reason=issue_request.review_reason,
                 )
@@ -664,6 +1311,7 @@ class IssueRequestService:
                 issue_request_id=issue_request.id,
                 status=IssueRequestAttachmentStatus.REJECTED,
                 reviewer_user_id=reviewer.user_id,
+                reviewer_actor_role=reviewer.platform_role,
                 reviewed_at=reviewed_at,
                 review_reason=payload.review_reason.strip() or None,
             )
@@ -699,6 +1347,7 @@ class IssueRequestService:
                 issue_request_id=issue_request.id,
                 status=IssueRequestAttachmentStatus.REJECTED,
                 reviewer_user_id=reviewer.user_id,
+                reviewer_actor_role=reviewer.platform_role,
                 reviewed_at=reviewed_at,
                 review_reason=issue_request.review_reason,
             )
@@ -731,6 +1380,7 @@ class IssueRequestService:
                 else IssueRequestAttachmentStatus.REJECTED
             ),
             reviewer_user_id=reviewer.user_id,
+            reviewer_actor_role=reviewer.platform_role,
             reviewed_at=reviewed_at,
             review_reason=issue_request.review_reason,
         )
@@ -1229,6 +1879,145 @@ class IssueRequestService:
             issue_request=issue_request,
         )
 
+    def _ensure_actor_can_view_attachment_metadata(
+        self,
+        *,
+        actor: ActorContext,
+        issue_request,
+    ) -> None:
+        if issue_request.creator_user_id == actor.user_id:
+            return
+
+        can_view_queue = checker.can(
+            actor,
+            AuthzFeature.ISSUE_REQUEST,
+            AuthzAction.VIEW_QUEUE,
+            self._repository.db,
+        )
+        if not can_view_queue:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You cannot view this issue request.",
+            )
+
+        actor_role = PlatformRole(actor.platform_role)
+        if actor_role in {PlatformRole.MODERATOR, PlatformRole.SUPER_MODERATOR}:
+            self._ensure_user_can_review_request_scope(
+                user_id=actor.user_id,
+                issue_request=issue_request,
+            )
+
+    def _requester_attachment_response(
+        self,
+        *,
+        issue_request,
+        attachment,
+        actor: ActorContext,
+    ) -> IssueRequestAttachmentRequesterResponse:
+        response = IssueRequestAttachmentRequesterResponse.model_validate(attachment)
+        return response.model_copy(
+            update={
+                "allowed_actions": self._allowed_attachment_actions(
+                    actor=actor,
+                    issue_request=issue_request,
+                    attachment=attachment,
+                )
+            }
+        )
+
+    def _moderator_attachment_response(
+        self,
+        *,
+        issue_request,
+        attachment,
+        actor: ActorContext,
+    ) -> IssueRequestAttachmentModeratorResponse:
+        response = IssueRequestAttachmentModeratorResponse.model_validate(attachment)
+        return response.model_copy(
+            update={
+                "allowed_actions": self._allowed_attachment_actions(
+                    actor=actor,
+                    issue_request=issue_request,
+                    attachment=attachment,
+                )
+            }
+        )
+
+    def _allowed_attachment_actions(
+        self,
+        *,
+        actor: ActorContext,
+        issue_request,
+        attachment,
+    ):
+        can_review_scope = self._actor_can_review_request_scope(
+            actor=actor,
+            issue_request=issue_request,
+        )
+        can_restore_public_suppressed_hidden = (
+            IssueRequestAttachmentStatus(attachment.status)
+            == IssueRequestAttachmentStatus.HIDDEN
+            and self._hidden_state_is_public_visibility_suppression(
+                attachment_id=attachment.id
+            )
+        )
+        return list(
+            allowed_evidence_actions(
+                actor=actor,
+                issue_request=issue_request,
+                attachment=attachment,
+                can_review_scope=can_review_scope,
+                can_restore_public_suppressed_hidden=can_restore_public_suppressed_hidden,
+            )
+        )
+
+    def _actor_can_review_request_scope(
+        self,
+        *,
+        actor: ActorContext,
+        issue_request,
+    ) -> bool:
+        actor_role = PlatformRole(actor.platform_role)
+        if actor_role not in {PlatformRole.MODERATOR, PlatformRole.SUPER_MODERATOR}:
+            return False
+        try:
+            self._ensure_user_can_review_request_scope(
+                user_id=actor.user_id,
+                issue_request=issue_request,
+            )
+        except HTTPException:
+            return False
+        return True
+
+    def _ensure_actor_can_resolve_evidence_removal(
+        self,
+        *,
+        actor: ActorContext,
+        issue_request,
+    ) -> None:
+        actor_role = PlatformRole(actor.platform_role)
+        if actor_role in {PlatformRole.ADMIN, PlatformRole.SUPER_ADMIN}:
+            return
+        if actor_role != PlatformRole.SUPER_MODERATOR:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only super moderators or admins can resolve evidence removal requests.",
+            )
+        self._ensure_user_can_review_request_scope(
+            user_id=actor.user_id,
+            issue_request=issue_request,
+        )
+
+    @staticmethod
+    def _ensure_actor_can_force_remove_evidence(*, actor: ActorContext) -> None:
+        actor_role = PlatformRole(actor.platform_role)
+        if actor_role in {PlatformRole.ADMIN, PlatformRole.SUPER_ADMIN}:
+            return
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only admins can force remove evidence.",
+        )
+
     def _ensure_reviewer_can_be_assigned_to_request(
         self,
         *,
@@ -1287,18 +2076,46 @@ class IssueRequestService:
                 detail="Evidence uploads are disabled for this issue room.",
             )
 
+    def _require_ordinary_evidence_upload_allowed(
+        self, issue_request: IssueRequest
+    ) -> None:
+        self._require_evidence_upload_allowed(issue_request)
+        if issue_request.status not in {
+            IssueRequestStatus.SUBMITTED,
+            IssueRequestStatus.APPROVED,
+        }:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Evidence can only be added to open or approved requests.",
+            )
+
+    def _require_rejected_evidence_replacement_allowed(
+        self, issue_request: IssueRequest
+    ) -> None:
+        self._require_evidence_upload_allowed(issue_request)
+
+    def _require_evidence_removal_request_allowed(
+        self, issue_request: IssueRequest
+    ) -> None:
+        self._require_evidence_upload_allowed(issue_request)
+        if issue_request.status not in {
+            IssueRequestStatus.SUBMITTED,
+            IssueRequestStatus.APPROVED,
+        }:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    "Evidence removal can only be requested on open or approved requests."
+                ),
+            )
+
     def _require_creator(
         self,
         issue_request_id: str,
         actor: ActorContext,
         forbidden_detail: str = "You cannot add evidence to this issue request.",
     ):
-        issue_request = self._repository.get_by_id(issue_request_id)
-        if issue_request is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Issue request not found.",
-            )
+        issue_request = self._get_active_issue_request_or_404(issue_request_id)
         if issue_request.creator_user_id != actor.user_id:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -1309,6 +2126,77 @@ class IssueRequestService:
     def _build_storage_key(self, *, issue_request_id: str, file_name: str) -> str:
         suffix = PurePosixPath(file_name).name.strip() or "attachment"
         return f"issue-requests/{issue_request_id}/{uuid4()}-{suffix}"
+
+    def _ensure_actor_can_download_attachment(
+        self,
+        *,
+        actor: ActorContext,
+        issue_request: IssueRequest,
+        attachment,
+    ) -> None:
+        attachment_status = IssueRequestAttachmentStatus(attachment.status)
+        attachment_visibility = IssueRequestAttachmentVisibility(attachment.visibility)
+
+        if attachment_status in {
+            IssueRequestAttachmentStatus.HIDDEN,
+            IssueRequestAttachmentStatus.CANCELLED,
+            IssueRequestAttachmentStatus.REMOVED,
+        }:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Attachment not found.",
+            )
+
+        if (
+            attachment_status
+            in {
+                IssueRequestAttachmentStatus.APPROVED,
+                IssueRequestAttachmentStatus.REMOVAL_REQUESTED,
+            }
+            and attachment_visibility == IssueRequestAttachmentVisibility.PUBLIC
+        ):
+            return
+
+        if (
+            attachment_status
+            in {
+                IssueRequestAttachmentStatus.PENDING_REVIEW,
+                IssueRequestAttachmentStatus.REJECTED,
+            }
+            and attachment_visibility == IssueRequestAttachmentVisibility.PRIVATE
+        ):
+            if attachment.uploader_user_id == actor.user_id:
+                return
+            if self._can_actor_download_private_review_evidence(
+                actor=actor,
+                issue_request=issue_request,
+            ):
+                return
+
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Attachment not found.",
+        )
+
+    def _can_actor_download_private_review_evidence(
+        self,
+        *,
+        actor: ActorContext,
+        issue_request: IssueRequest,
+    ) -> bool:
+        actor_role = PlatformRole(actor.platform_role)
+        if actor_role in {PlatformRole.ADMIN, PlatformRole.SUPER_ADMIN}:
+            return True
+        if actor_role not in {PlatformRole.MODERATOR, PlatformRole.SUPER_MODERATOR}:
+            return False
+        try:
+            self._ensure_user_can_review_request_scope(
+                user_id=actor.user_id,
+                issue_request=issue_request,
+            )
+        except HTTPException:
+            return False
+        return True
 
     def _attachment_type_for_content_type(self, content_type: str):
         from crox.issue_requests.models import IssueRequestAttachmentType
@@ -1328,6 +2216,41 @@ class IssueRequestService:
         }:
             return IssueRequestAttachmentType.DOCUMENT
         return IssueRequestAttachmentType.OTHER
+
+
+def _hide_context_for_status(
+    attachment_status: IssueRequestAttachmentStatus,
+) -> str:
+    if attachment_status == IssueRequestAttachmentStatus.PENDING_REVIEW:
+        return "moderation_quarantine"
+    if attachment_status == IssueRequestAttachmentStatus.APPROVED:
+        return "public_visibility_suppression"
+    if attachment_status == IssueRequestAttachmentStatus.REMOVAL_REQUESTED:
+        return "urgent_removal_review_hide"
+    return "invalid_hide_source"
+
+
+def _attachment_can_be_force_removed(attachment) -> bool:
+    attachment_status = IssueRequestAttachmentStatus(attachment.status)
+    attachment_visibility = IssueRequestAttachmentVisibility(attachment.visibility)
+    return (
+        (
+            attachment_status == IssueRequestAttachmentStatus.APPROVED
+            and attachment_visibility == IssueRequestAttachmentVisibility.PUBLIC
+        )
+        or (
+            attachment_status == IssueRequestAttachmentStatus.REMOVAL_REQUESTED
+            and attachment_visibility
+            in {
+                IssueRequestAttachmentVisibility.PUBLIC,
+                IssueRequestAttachmentVisibility.HIDDEN,
+            }
+        )
+        or (
+            attachment_status == IssueRequestAttachmentStatus.HIDDEN
+            and attachment_visibility == IssueRequestAttachmentVisibility.HIDDEN
+        )
+    )
 
 
 def _approved_help_types_for_review(

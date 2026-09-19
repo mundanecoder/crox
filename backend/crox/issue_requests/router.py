@@ -17,8 +17,17 @@ from crox.issue_requests.schemas import (
     IssueRequestAssignment,
     IssueRequestAttachmentCreate,
     IssueRequestAttachmentDownloadResponse,
+    IssueRequestAttachmentForceRemove,
+    IssueRequestAttachmentHide,
+    IssueRequestAttachmentRemovalApproval,
+    IssueRequestAttachmentModeratorResponse,
+    IssueRequestAttachmentRemovalDenial,
+    IssueRequestAttachmentRemovalRequest,
+    IssueRequestAttachmentReplacementCreate,
+    IssueRequestAttachmentRestore,
     IssueRequestAttachmentReview,
-    IssueRequestAttachmentResponse,
+    IssueRequestAttachmentRequesterResponse,
+    IssueRequestAttachmentUpdate,
     IssueRequestAttachmentUploadCreate,
     IssueRequestAttachmentUploadResponse,
     IssueRequestCreate,
@@ -175,7 +184,7 @@ def create_issue_request_attachment_upload_url(
 
 @router.post(
     "/{issue_request_id}/attachments",
-    response_model=IssueRequestAttachmentResponse,
+    response_model=IssueRequestAttachmentRequesterResponse,
     status_code=status.HTTP_201_CREATED,
 )
 def create_issue_request_attachment(
@@ -183,18 +192,23 @@ def create_issue_request_attachment(
     payload: IssueRequestAttachmentCreate,
     actor: ActorContext = Depends(get_unrestricted_actor_context),
     db: Session = Depends(get_db),
-) -> IssueRequestAttachmentResponse:
-    attachment = IssueRequestService(db).create_attachment(
+) -> IssueRequestAttachmentRequesterResponse:
+    service = IssueRequestService(db)
+    attachment = service.create_attachment(
         issue_request_id=issue_request_id,
         actor=actor,
         payload=payload,
     )
-    return IssueRequestAttachmentResponse.model_validate(attachment)
+    return service.attachment_requester_response_for_actor(
+        issue_request_id=issue_request_id,
+        attachment=attachment,
+        actor=actor,
+    )
 
 
 @router.post(
     "/{issue_request_id}/attachments/upload",
-    response_model=IssueRequestAttachmentResponse,
+    response_model=IssueRequestAttachmentRequesterResponse,
     status_code=status.HTTP_201_CREATED,
 )
 async def upload_issue_request_attachment(
@@ -204,9 +218,10 @@ async def upload_issue_request_attachment(
     actor: ActorContext = Depends(get_unrestricted_actor_context),
     db: Session = Depends(get_db),
     storage_signer: StorageSigner = Depends(get_storage_signer),
-) -> IssueRequestAttachmentResponse:
+) -> IssueRequestAttachmentRequesterResponse:
     body = await request.body()
-    attachment = IssueRequestService(db).upload_attachment(
+    service = IssueRequestService(db)
+    attachment = service.upload_attachment(
         issue_request_id=issue_request_id,
         actor=actor,
         file_name=file_name,
@@ -214,25 +229,26 @@ async def upload_issue_request_attachment(
         body=body,
         storage_signer=storage_signer,
     )
-    return IssueRequestAttachmentResponse.model_validate(attachment)
+    return service.attachment_requester_response_for_actor(
+        issue_request_id=issue_request_id,
+        attachment=attachment,
+        actor=actor,
+    )
 
 
 @router.get(
     "/{issue_request_id}/attachments",
-    response_model=list[IssueRequestAttachmentResponse],
+    response_model=list[IssueRequestAttachmentRequesterResponse],
 )
 def list_issue_request_attachments(
     issue_request_id: str,
     actor: ActorContext = Depends(get_actor_context),
     db: Session = Depends(get_db),
-) -> list[IssueRequestAttachmentResponse]:
-    return [
-        IssueRequestAttachmentResponse.model_validate(attachment)
-        for attachment in IssueRequestService(db).list_attachments_visible_to_actor(
-            issue_request_id=issue_request_id,
-            actor=actor,
-        )
-    ]
+) -> list[IssueRequestAttachmentRequesterResponse]:
+    return IssueRequestService(db).list_attachment_responses_visible_to_actor(
+        issue_request_id=issue_request_id,
+        actor=actor,
+    )
 
 
 @router.post(
@@ -259,8 +275,218 @@ def create_issue_request_attachment_download_url(
 
 
 @router.patch(
+    "/{issue_request_id}/attachments/{attachment_id}",
+    response_model=IssueRequestAttachmentRequesterResponse,
+)
+def update_issue_request_attachment(
+    issue_request_id: str,
+    attachment_id: str,
+    payload: IssueRequestAttachmentUpdate,
+    actor: ActorContext = Depends(get_actor_context),
+    db: Session = Depends(get_db),
+) -> IssueRequestAttachmentRequesterResponse:
+    service = IssueRequestService(db)
+    attachment = service.update_attachment_for_actor(
+        issue_request_id=issue_request_id,
+        attachment_id=attachment_id,
+        actor=actor,
+        payload=payload,
+    )
+    return service.attachment_requester_response_for_actor(
+        issue_request_id=issue_request_id,
+        attachment=attachment,
+        actor=actor,
+    )
+
+
+@router.delete(
+    "/{issue_request_id}/attachments/{attachment_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_issue_request_attachment(
+    issue_request_id: str,
+    attachment_id: str,
+    actor: ActorContext = Depends(get_actor_context),
+    db: Session = Depends(get_db),
+) -> Response:
+    IssueRequestService(db).cancel_attachment_for_actor(
+        issue_request_id=issue_request_id,
+        attachment_id=attachment_id,
+        actor=actor,
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/{issue_request_id}/attachments/{attachment_id}/replacement",
+    response_model=IssueRequestAttachmentRequesterResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_issue_request_attachment_replacement(
+    issue_request_id: str,
+    attachment_id: str,
+    payload: IssueRequestAttachmentReplacementCreate,
+    actor: ActorContext = Depends(get_actor_context),
+    db: Session = Depends(get_db),
+) -> IssueRequestAttachmentRequesterResponse:
+    service = IssueRequestService(db)
+    attachment = service.replace_rejected_attachment_for_actor(
+        issue_request_id=issue_request_id,
+        attachment_id=attachment_id,
+        actor=actor,
+        payload=payload,
+    )
+    return service.attachment_requester_response_for_actor(
+        issue_request_id=issue_request_id,
+        attachment=attachment,
+        actor=actor,
+    )
+
+
+@router.post(
+    "/{issue_request_id}/attachments/{attachment_id}/request-removal",
+    response_model=IssueRequestAttachmentRequesterResponse,
+)
+def request_issue_request_attachment_removal(
+    issue_request_id: str,
+    attachment_id: str,
+    payload: IssueRequestAttachmentRemovalRequest,
+    actor: ActorContext = Depends(get_actor_context),
+    db: Session = Depends(get_db),
+) -> IssueRequestAttachmentRequesterResponse:
+    service = IssueRequestService(db)
+    attachment = service.request_attachment_removal_for_actor(
+        issue_request_id=issue_request_id,
+        attachment_id=attachment_id,
+        actor=actor,
+        payload=payload,
+    )
+    return service.attachment_requester_response_for_actor(
+        issue_request_id=issue_request_id,
+        attachment=attachment,
+        actor=actor,
+    )
+
+
+@router.post(
+    "/{issue_request_id}/attachments/{attachment_id}/deny-removal",
+    response_model=IssueRequestAttachmentModeratorResponse,
+)
+def deny_issue_request_attachment_removal(
+    issue_request_id: str,
+    attachment_id: str,
+    payload: IssueRequestAttachmentRemovalDenial,
+    actor: ActorContext = Depends(
+        require_permission(
+            AuthzFeature.ISSUE_REQUEST, AuthzAction.REVIEW_ISSUE_REQUEST
+        )
+    ),
+    db: Session = Depends(get_db),
+) -> IssueRequestAttachmentModeratorResponse:
+    service = IssueRequestService(db)
+    attachment = service.deny_attachment_removal_for_moderation(
+        issue_request_id=issue_request_id,
+        attachment_id=attachment_id,
+        actor=actor,
+        payload=payload,
+    )
+    return service.attachment_moderator_response_for_actor(
+        issue_request_id=issue_request_id,
+        attachment=attachment,
+        actor=actor,
+    )
+
+
+@router.post(
+    "/{issue_request_id}/attachments/{attachment_id}/approve-removal",
+    response_model=IssueRequestAttachmentModeratorResponse,
+)
+def approve_issue_request_attachment_removal(
+    issue_request_id: str,
+    attachment_id: str,
+    payload: IssueRequestAttachmentRemovalApproval,
+    actor: ActorContext = Depends(
+        require_permission(
+            AuthzFeature.ISSUE_REQUEST, AuthzAction.REVIEW_ISSUE_REQUEST
+        )
+    ),
+    db: Session = Depends(get_db),
+) -> IssueRequestAttachmentModeratorResponse:
+    service = IssueRequestService(db)
+    attachment = service.approve_attachment_removal_for_moderation(
+        issue_request_id=issue_request_id,
+        attachment_id=attachment_id,
+        actor=actor,
+        payload=payload,
+    )
+    return service.attachment_moderator_response_for_actor(
+        issue_request_id=issue_request_id,
+        attachment=attachment,
+        actor=actor,
+    )
+
+
+@router.post(
+    "/{issue_request_id}/attachments/{attachment_id}/restore",
+    response_model=IssueRequestAttachmentModeratorResponse,
+)
+def restore_issue_request_attachment(
+    issue_request_id: str,
+    attachment_id: str,
+    payload: IssueRequestAttachmentRestore,
+    actor: ActorContext = Depends(
+        require_permission(
+            AuthzFeature.ISSUE_REQUEST, AuthzAction.REVIEW_ISSUE_REQUEST
+        )
+    ),
+    db: Session = Depends(get_db),
+) -> IssueRequestAttachmentModeratorResponse:
+    service = IssueRequestService(db)
+    attachment = service.restore_hidden_attachment_for_moderation(
+        issue_request_id=issue_request_id,
+        attachment_id=attachment_id,
+        actor=actor,
+        payload=payload,
+    )
+    return service.attachment_moderator_response_for_actor(
+        issue_request_id=issue_request_id,
+        attachment=attachment,
+        actor=actor,
+    )
+
+
+@router.post(
+    "/{issue_request_id}/attachments/{attachment_id}/force-remove",
+    response_model=IssueRequestAttachmentModeratorResponse,
+)
+def force_remove_issue_request_attachment(
+    issue_request_id: str,
+    attachment_id: str,
+    payload: IssueRequestAttachmentForceRemove,
+    actor: ActorContext = Depends(
+        require_permission(
+            AuthzFeature.ISSUE_REQUEST, AuthzAction.REVIEW_ISSUE_REQUEST
+        )
+    ),
+    db: Session = Depends(get_db),
+) -> IssueRequestAttachmentModeratorResponse:
+    service = IssueRequestService(db)
+    attachment = service.force_remove_attachment_for_admin(
+        issue_request_id=issue_request_id,
+        attachment_id=attachment_id,
+        actor=actor,
+        payload=payload,
+    )
+    return service.attachment_moderator_response_for_actor(
+        issue_request_id=issue_request_id,
+        attachment=attachment,
+        actor=actor,
+    )
+
+
+@router.patch(
     "/{issue_request_id}/attachments/{attachment_id}/review",
-    response_model=IssueRequestAttachmentResponse,
+    response_model=IssueRequestAttachmentModeratorResponse,
 )
 def review_issue_request_attachment(
     issue_request_id: str,
@@ -272,14 +498,48 @@ def review_issue_request_attachment(
         )
     ),
     db: Session = Depends(get_db),
-) -> IssueRequestAttachmentResponse:
-    attachment = IssueRequestService(db).review_attachment(
+) -> IssueRequestAttachmentModeratorResponse:
+    service = IssueRequestService(db)
+    attachment = service.review_attachment(
         issue_request_id=issue_request_id,
         attachment_id=attachment_id,
         reviewer=actor,
         payload=payload,
     )
-    return IssueRequestAttachmentResponse.model_validate(attachment)
+    return service.attachment_moderator_response_for_actor(
+        issue_request_id=issue_request_id,
+        attachment=attachment,
+        actor=actor,
+    )
+
+
+@router.post(
+    "/{issue_request_id}/attachments/{attachment_id}/hide",
+    response_model=IssueRequestAttachmentModeratorResponse,
+)
+def hide_issue_request_attachment(
+    issue_request_id: str,
+    attachment_id: str,
+    payload: IssueRequestAttachmentHide,
+    actor: ActorContext = Depends(
+        require_permission(
+            AuthzFeature.ISSUE_REQUEST, AuthzAction.REVIEW_ISSUE_REQUEST
+        )
+    ),
+    db: Session = Depends(get_db),
+) -> IssueRequestAttachmentModeratorResponse:
+    service = IssueRequestService(db)
+    attachment = service.hide_attachment_for_moderation(
+        issue_request_id=issue_request_id,
+        attachment_id=attachment_id,
+        actor=actor,
+        payload=payload,
+    )
+    return service.attachment_moderator_response_for_actor(
+        issue_request_id=issue_request_id,
+        attachment=attachment,
+        actor=actor,
+    )
 
 
 @router.patch("/{issue_request_id}/assignment", response_model=IssueRequestResponse)
