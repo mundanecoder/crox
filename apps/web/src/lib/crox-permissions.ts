@@ -69,6 +69,8 @@ export type CroxUser = {
   preferred_languages: string[];
   interest_topics: string[];
   participation_intent: string | null;
+  participation_intents: string[];
+  profession: string | null;
   help_note: string | null;
   profile_visibility: CroxProfileVisibility;
   show_display_name_on_profile: boolean;
