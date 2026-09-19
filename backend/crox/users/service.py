@@ -163,6 +163,8 @@ class UserService:
         user.preferred_languages = payload.preferred_languages
         user.interest_topics = payload.interest_topics
         user.participation_intent = payload.participation_intent
+        user.participation_intents = payload.participation_intents
+        user.profession = payload.profession
         user.help_note = payload.help_note
         user.onboarding_completed_at = datetime.now(UTC)
         try:

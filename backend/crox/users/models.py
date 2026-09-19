@@ -53,6 +53,10 @@ class User(Base):
     preferred_languages: Mapped[list[str]] = mapped_column(JSON, default=list)
     interest_topics: Mapped[list[str]] = mapped_column(JSON, default=list)
     participation_intent: Mapped[str | None] = mapped_column(String, nullable=True)
+    participation_intents: Mapped[list[str]] = mapped_column(
+        JSON, default=list, server_default="[]"
+    )
+    profession: Mapped[str | None] = mapped_column(String(length=120), nullable=True)
     help_note: Mapped[str | None] = mapped_column(String, nullable=True)
     profile_visibility: Mapped[ProfileVisibility] = mapped_column(
         String, default=ProfileVisibility.PUBLIC.value

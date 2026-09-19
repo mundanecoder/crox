@@ -7,6 +7,18 @@ from crox.moderators.schemas import ModeratorAssignmentResponse
 from crox.users.models import AccountStatus, PlatformRole, ProfileVisibility
 
 
+ONBOARDING_PARTICIPATION_INTENTS = {
+    "follow",
+    "share",
+    "evidence",
+    "verify",
+    "discuss",
+    "expertise",
+    "journalism",
+    "community_support",
+}
+
+
 class CurrentUserResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -23,6 +35,8 @@ class CurrentUserResponse(BaseModel):
     preferred_languages: list[str]
     interest_topics: list[str]
     participation_intent: str | None
+    participation_intents: list[str]
+    profession: str | None
     help_note: str | None
     profile_visibility: ProfileVisibility
     show_display_name_on_profile: bool
@@ -152,6 +166,8 @@ class OnboardingUpdateRequest(BaseModel):
     preferred_languages: list[str] = Field(min_length=1, max_length=8)
     interest_topics: list[str] = Field(min_length=1, max_length=5)
     participation_intent: str = Field(min_length=2, max_length=40)
+    participation_intents: list[str] = Field(default_factory=list, max_length=4)
+    profession: str | None = Field(default=None, max_length=120)
     help_note: str = Field(min_length=10, max_length=420)
 
     @field_validator(
@@ -176,3 +192,25 @@ class OnboardingUpdateRequest(BaseModel):
         if not cleaned:
             raise ValueError("Choose at least one option.")
         return cleaned
+
+    @field_validator("participation_intents")
+    @classmethod
+    def strip_and_validate_participation_intents(cls, values: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for value in values:
+            intent = value.strip()
+            if not intent:
+                continue
+            if intent not in ONBOARDING_PARTICIPATION_INTENTS:
+                raise ValueError("Choose a valid Croxz use.")
+            if intent not in cleaned:
+                cleaned.append(intent)
+        return cleaned
+
+    @field_validator("profession")
+    @classmethod
+    def strip_optional_profession(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        text = value.strip()
+        return text or None

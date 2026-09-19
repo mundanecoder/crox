@@ -15,7 +15,7 @@ class AlembicConfigTest(unittest.TestCase):
         config = Config("alembic.ini")
         script = ScriptDirectory.from_config(config)
 
-        self.assertEqual(script.get_heads(), ["20260919_0056"])
+        self.assertEqual(script.get_heads(), ["20260919_0057"])
 
     def test_initial_migration_creates_auth_foundation_tables(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -45,6 +45,8 @@ class AlembicConfigTest(unittest.TestCase):
             columns = {column["name"] for column in inspect(engine).get_columns("users")}
             self.assertIn("onboarding_completed_at", columns)
             self.assertIn("interest_topics", columns)
+            self.assertIn("participation_intents", columns)
+            self.assertIn("profession", columns)
             self.assertIn("avatar_url", columns)
             self.assertIn("username_updated_at", columns)
             self.assertIn("show_display_name_on_profile", columns)

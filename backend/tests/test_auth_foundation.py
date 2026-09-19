@@ -666,6 +666,73 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(saved["onboarding_completed_at"])
         self.assertEqual(fetched["onboarding_completed_at"], saved["onboarding_completed_at"])
 
+    async def test_onboarding_accepts_new_participation_model(self) -> None:
+        payload = {
+            "username": "citizen-three",
+            "state": "Assam",
+            "district": "Kamrup Metropolitan",
+            "age_group": "25-34",
+            "preferred_languages": ["English", "Hindi"],
+            "interest_topics": ["public-interest"],
+            "participation_intent": "follow",
+            "participation_intents": ["follow", "share", "expertise"],
+            "profession": "Civil engineer",
+            "help_note": "Wants to use Croxz for: Follow what's happening, Share what you see, Share expertise.",
+        }
+
+        response = await self.client.put(
+            "/api/v1/users/me/onboarding",
+            json=payload,
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["participation_intent"], "follow")
+        self.assertEqual(body["participation_intents"], ["follow", "share", "expertise"])
+        self.assertEqual(body["profession"], "Civil engineer")
+
+    async def test_onboarding_rejects_invalid_participation_intents(self) -> None:
+        response = await self.client.put(
+            "/api/v1/users/me/onboarding",
+            json={
+                "username": "citizen-four",
+                "state": "Assam",
+                "district": "Barpeta",
+                "age_group": "25-34",
+                "preferred_languages": ["English", "Hindi"],
+                "interest_topics": ["public-interest"],
+                "participation_intent": "follow",
+                "participation_intents": ["follow", "random_role"],
+                "help_note": "Wants to use Croxz for: Follow what's happening.",
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(response.status_code, 422)
+
+    async def test_onboarding_keeps_legacy_participation_payload_compatible(self) -> None:
+        response = await self.client.put(
+            "/api/v1/users/me/onboarding",
+            json={
+                "username": "citizen-five",
+                "state": "Assam",
+                "district": "Barpeta",
+                "age_group": "25-34",
+                "preferred_languages": ["English"],
+                "interest_topics": ["education"],
+                "participation_intent": "affected",
+                "help_note": "I can report local updates.",
+            },
+            headers={"Authorization": "Bearer valid-user"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["participation_intent"], "affected")
+        self.assertEqual(body["participation_intents"], [])
+        self.assertIsNone(body["profession"])
+
     async def test_onboarding_rejects_username_already_used_by_another_user(self) -> None:
         payload = {
             "username": "dipankar",
