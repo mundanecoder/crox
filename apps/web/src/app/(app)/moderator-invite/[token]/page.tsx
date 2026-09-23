@@ -2,7 +2,6 @@
 
 import { useAuth, useUser } from "@clerk/nextjs";
 import { Icon } from "@iconify/react";
-import Link from "next/link";
 import { useParams } from "next/navigation";
 import { FormEvent, useEffect, useState } from "react";
 
@@ -231,7 +230,7 @@ export default function ModeratorInvitePage() {
 
             <div className="flex flex-wrap justify-end gap-2">
               <Button type="button" variant="secondary" asChild>
-                <Link href="/feed">Back to Croxz</Link>
+                <a href="/feed">Back to Croxz</a>
               </Button>
               <Button
                 disabled={isSubmitting || invitation.status !== "pending"}

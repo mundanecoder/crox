@@ -1,6 +1,4 @@
 "use client";
-
-import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import type { CSSProperties } from "react";
 
@@ -78,19 +76,17 @@ const logoParts: LogoPart[] = [
 ];
 
 export function CroxOnboardingLaunch() {
-  const router = useRouter();
   const [phase, setPhase] = useState<"issues" | "reflection" | "brand">("issues");
   const [activeLine, setActiveLine] = useState(0);
   const [activeWord, setActiveWord] = useState(0);
-  const [isReducedMotion, setIsReducedMotion] = useState(false);
+  const [isReducedMotion] = useState(
+    () =>
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+  );
   const [isLogoAssembled, setIsLogoAssembled] = useState(false);
   const [isLogoSettled, setIsLogoSettled] = useState(false);
   const [showWordmark, setShowWordmark] = useState(false);
-
-  useEffect(() => {
-    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    setIsReducedMotion(reduceMotion);
-  }, []);
 
   useEffect(() => {
     if (phase !== "reflection") return;
@@ -134,17 +130,21 @@ export function CroxOnboardingLaunch() {
     const timers: number[] = [];
 
     if (isReducedMotion) {
-      setIsLogoAssembled(true);
-      setIsLogoSettled(true);
-      setShowWordmark(true);
       timers.push(
-        window.setTimeout(() => router.replace("/feed"), reducedMotionRedirectDelayMs),
+        window.setTimeout(() => {
+          setIsLogoAssembled(true);
+          setIsLogoSettled(true);
+          setShowWordmark(true);
+        }, 0),
+      );
+      timers.push(
+        window.setTimeout(() => window.location.replace("/feed"), reducedMotionRedirectDelayMs),
       );
     } else {
       const frame = window.requestAnimationFrame(() => setIsLogoAssembled(true));
       timers.push(window.setTimeout(() => setIsLogoSettled(true), 860));
       timers.push(window.setTimeout(() => setShowWordmark(true), 1060));
-      timers.push(window.setTimeout(() => router.replace("/feed"), brandRedirectDelayMs));
+      timers.push(window.setTimeout(() => window.location.replace("/feed"), brandRedirectDelayMs));
 
       return () => {
         window.cancelAnimationFrame(frame);
@@ -155,7 +155,7 @@ export function CroxOnboardingLaunch() {
     return () => {
       timers.forEach(window.clearTimeout);
     };
-  }, [isReducedMotion, phase, router]);
+  }, [isReducedMotion, phase]);
 
   return (
     <main className="relative isolate flex min-h-screen items-center justify-center overflow-hidden bg-background px-5 text-foreground">

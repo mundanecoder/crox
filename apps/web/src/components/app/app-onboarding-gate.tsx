@@ -10,6 +10,10 @@ import {
   AccountGateSkeleton,
 } from "@/components/app/loading-skeletons";
 import { useCurrentCroxUser } from "@/hooks/current-crox-user-provider";
+import {
+  currentPathWithSearchAndHash,
+  signInRedirectPath,
+} from "@/lib/protected-navigation";
 
 export function AppOnboardingGate({ children }: { children: ReactNode }) {
   const router = useRouter();
@@ -19,10 +23,15 @@ export function AppOnboardingGate({ children }: { children: ReactNode }) {
     Boolean(user) && !user?.onboarding_completed_at;
 
   useEffect(() => {
+    if (isAuthLoaded && !isSignedIn) {
+      window.location.replace(signInRedirectPath(currentPathWithSearchAndHash()));
+      return;
+    }
+
     if (mustCompleteOnboarding) {
       router.replace("/onboarding");
     }
-  }, [mustCompleteOnboarding, router]);
+  }, [isAuthLoaded, isSignedIn, mustCompleteOnboarding, router]);
 
   if (!isAuthLoaded || !isSignedIn || isLoading || mustCompleteOnboarding) {
     return <AccountGateSkeleton />;

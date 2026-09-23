@@ -23,7 +23,6 @@ import {
   UsersRound,
 } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { type FormEvent, useState } from "react";
 
 import { CroxLogoMark, CroxzWordmark } from "@/components/app/crox-logo-mark";
@@ -86,7 +85,6 @@ function getPasswordAuthErrorMessage(error: unknown, fallback: string) {
 
 export function CroxAuthCard({ mode }: CroxAuthCardProps) {
   const isSignUp = mode === "sign-up";
-  const router = useRouter();
   const { signOut } = useClerk();
   const { signIn } = useSignIn();
   const { signUp } = useSignUp();
@@ -202,11 +200,7 @@ export function CroxAuthCard({ mode }: CroxAuthCardProps) {
                 : authDestination;
               const url = decorateUrl(destination);
 
-              if (url.startsWith("http")) {
-                window.location.href = url;
-              } else {
-                router.push(url);
-              }
+              window.location.assign(url);
             },
           });
           return;
@@ -252,11 +246,7 @@ export function CroxAuthCard({ mode }: CroxAuthCardProps) {
                 : authDestination;
               const url = decorateUrl(destination);
 
-              if (url.startsWith("http")) {
-                window.location.href = url;
-              } else {
-                router.push(url);
-              }
+              window.location.assign(url);
             },
           });
           return;
@@ -325,11 +315,7 @@ export function CroxAuthCard({ mode }: CroxAuthCardProps) {
                 : authDestination;
               const url = decorateUrl(destination);
 
-              if (url.startsWith("http")) {
-                window.location.href = url;
-              } else {
-                router.push(url);
-              }
+              window.location.assign(url);
             },
           });
           return;
@@ -362,11 +348,7 @@ export function CroxAuthCard({ mode }: CroxAuthCardProps) {
                 : authDestination;
               const url = decorateUrl(destination);
 
-              if (url.startsWith("http")) {
-                window.location.href = url;
-              } else {
-                router.push(url);
-              }
+              window.location.assign(url);
             },
           });
           return;
@@ -498,10 +480,10 @@ export function CroxAuthCard({ mode }: CroxAuthCardProps) {
                     </div>
                     <div className="mt-4 grid gap-2 sm:grid-cols-3">
                       <Button size="sm" variant="secondary" asChild>
-                        <Link href="/profile">Profile</Link>
+                        <a href="/profile">Profile</a>
                       </Button>
                       <Button size="sm" className="bg-emerald-600 text-white hover:bg-emerald-700" asChild>
-                        <Link href="/feed">Open Feed</Link>
+                        <a href="/feed">Open Feed</a>
                       </Button>
                       <Button type="button" size="sm" variant="secondary" onClick={switchAccount}>
                         <RotateCcw className="size-3.5" aria-hidden="true" />
