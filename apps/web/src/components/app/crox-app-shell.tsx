@@ -131,7 +131,7 @@ export function CroxAppShell({
               const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
 
               return (
-                <Link
+                <a
                   key={item.href}
                   href={item.href}
                   className={cn(
@@ -143,7 +143,7 @@ export function CroxAppShell({
                 >
                   <Icon icon={item.icon} className="size-4 shrink-0" aria-hidden="true" />
                   {item.label}
-                </Link>
+                </a>
               );
             })}
             {visibleRoleNavItems.length > 0 ? (
@@ -152,7 +152,7 @@ export function CroxAppShell({
                   const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
 
                   return (
-                    <Link
+                    <a
                       key={item.href}
                       href={item.href}
                       className={cn(
@@ -164,7 +164,7 @@ export function CroxAppShell({
                     >
                       <Icon icon={item.icon} className="size-4 shrink-0" aria-hidden="true" />
                       {item.label}
-                    </Link>
+                    </a>
                   );
                 })}
               </div>
@@ -188,10 +188,10 @@ export function CroxAppShell({
             </Button>
           ) : (
             <Button size="sm" className="mt-5 w-full rounded-lg bg-brand text-primary-foreground hover:bg-brand/90" asChild>
-              <Link href="/request-issue">
+              <a href="/request-issue">
                 <Icon icon="material-symbols:add-rounded" className="size-4 shrink-0" aria-hidden="true" />
                 Request room
-              </Link>
+              </a>
             </Button>
           )}
 
@@ -290,7 +290,7 @@ export function CroxAppShell({
                   const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
 
                   return (
-                    <Link
+                    <a
                       key={item.href}
                       href={item.href}
                       onClick={() => setIsMobileMoreOpen(false)}
@@ -303,7 +303,7 @@ export function CroxAppShell({
                     >
                       <Icon icon={item.icon} className="size-4 shrink-0" aria-hidden="true" />
                       <span className="min-w-0 truncate">{item.label}</span>
-                    </Link>
+                    </a>
                   );
                 })}
                 <div className="col-span-2 rounded-xl bg-brand/10 p-2 ring-1 ring-brand/15">
@@ -365,7 +365,7 @@ export function CroxAppShell({
                 {item.label}
               </button>
             ) : (
-              <Link
+              <a
                 key={item.href}
                 href={item.href}
                 className={cn(
@@ -376,14 +376,14 @@ export function CroxAppShell({
                       ? "text-brand"
                       : "text-muted-foreground",
                 )}
-              >
-                <Icon
-                  icon={item.icon}
-                  className={cn("size-4 shrink-0", item.href === "/request-issue" && "size-5")}
-                  aria-hidden="true"
-                />
-                {item.label}
-              </Link>
+                >
+                  <Icon
+                    icon={item.icon}
+                    className={cn("size-4 shrink-0", item.href === "/request-issue" && "size-5")}
+                    aria-hidden="true"
+                  />
+                  {item.label}
+              </a>
             );
           })}
           <button
@@ -576,22 +576,22 @@ function CroxAccountMenu() {
           </div>
 
           <div className="p-2">
-            <Link
+            <a
               href="/profile"
               onClick={() => setIsOpen(false)}
               className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] font-semibold transition hover:bg-muted/45"
             >
               <Icon icon="material-symbols:person-rounded" className="size-4 text-brand" aria-hidden="true" />
               View civic profile
-            </Link>
-            <Link
+            </a>
+            <a
               href="/settings"
               onClick={() => setIsOpen(false)}
               className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] font-semibold transition hover:bg-muted/45"
             >
               <Icon icon="material-symbols:settings-rounded" className="size-4 text-brand" aria-hidden="true" />
               Settings and theme
-            </Link>
+            </a>
           </div>
 
           <div className="border-t border-border/25 p-2 dark:border-white/8">

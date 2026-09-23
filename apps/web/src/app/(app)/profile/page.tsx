@@ -177,7 +177,7 @@ export default function ProfilePage() {
             </div>
           </div>
           <Button variant="secondary" asChild>
-            <Link href="/settings">Edit profile</Link>
+            <a href="/settings">Edit profile</a>
           </Button>
         </div>
 

@@ -18,7 +18,7 @@ export function ClipsRouteViewer({ clips }: { clips: IssueVideoUpdate[] }) {
       return;
     }
 
-    router.push("/feed");
+    window.location.replace("/feed");
   }
 
   return (

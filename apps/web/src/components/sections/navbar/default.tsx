@@ -11,7 +11,6 @@ import {
   User,
   X,
 } from "lucide-react";
-import Link from "next/link";
 import { useState } from "react";
 
 import { CroxLogoMark, CroxzWordmark } from "@/components/app/crox-logo-mark";
@@ -57,12 +56,12 @@ export default function Navbar({
               </a>
             ))}
             <Show when="signed-in">
-              <Link
+              <a
                 href="/feed"
                 className="text-sm font-semibold text-brand transition-colors hover:text-foreground"
               >
                 Feed
-              </Link>
+              </a>
             </Show>
           </div>
 
@@ -146,20 +145,20 @@ export default function Navbar({
                 when="signed-out"
                 fallback={
                   <div className="grid gap-1">
-                    <Link
+                    <a
                       href="/feed"
                       onClick={() => setIsMobileMenuOpen(false)}
                       className="rounded-lg px-3 py-2 text-sm font-semibold text-brand transition hover:bg-muted/65 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       Feed
-                    </Link>
-                    <Link
+                    </a>
+                    <a
                       href="/profile"
                       onClick={() => setIsMobileMenuOpen(false)}
                       className="rounded-lg px-3 py-2 text-sm font-semibold text-foreground/75 transition hover:bg-muted/65 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       Civic profile
-                    </Link>
+                    </a>
                   </div>
                 }
               >
@@ -244,22 +243,22 @@ function CroxNavbarAccountMenu() {
             ) : null}
           </div>
           <div className="p-1.5">
-            <Link
+            <a
               href="/profile"
               onClick={() => setIsOpen(false)}
               className="flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold transition hover:bg-muted/45"
             >
               <User className="size-4 text-brand" aria-hidden="true" />
               Civic profile
-            </Link>
-            <Link
+            </a>
+            <a
               href="/settings"
               onClick={() => setIsOpen(false)}
               className="flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold transition hover:bg-muted/45"
             >
               <Settings className="size-4 text-brand" aria-hidden="true" />
               Settings
-            </Link>
+            </a>
             <button
               type="button"
               onClick={handleSignOut}

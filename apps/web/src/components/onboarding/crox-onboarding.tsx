@@ -175,7 +175,7 @@ export function CroxOnboarding() {
       !isCroxUserLoading &&
       croxUser?.onboarding_completed_at
     ) {
-      router.replace("/feed");
+      window.location.replace("/feed");
     }
   }, [
     croxUser?.onboarding_completed_at,
