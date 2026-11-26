@@ -1790,6 +1790,40 @@ class AuthFoundationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.json()["email"], "citizen@example.com")
         self.assertEqual(response.json()["display_name"], "Crox Citizen")
 
+    async def test_current_user_links_exact_email_when_normalized_duplicates_exist(self) -> None:
+        session_factory = self.app.state.db_session_factory
+        with session_factory() as db:
+            UserRepository(db).create_clerk_user(
+                clerk_user_id="user_spaced_clerk_id",
+                email="  CITIZEN@example.com  ",
+                display_name="Spaced Email User",
+            )
+            exact_user = UserRepository(db).create_clerk_user(
+                clerk_user_id="user_exact_clerk_id",
+                email="citizen@example.com",
+                display_name="Exact Email User",
+            )
+            exact_user_id = exact_user.id
+            db.commit()
+
+        response = await self.client.get(
+            "/api/v1/users/me",
+            headers={
+                "Authorization": "Bearer valid-user",
+                "Origin": "http://localhost:3000",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.headers["access-control-allow-origin"],
+            "http://localhost:3000",
+        )
+        self.assertEqual(response.json()["id"], exact_user_id)
+        self.assertEqual(response.json()["clerk_user_id"], "user_123")
+        self.assertEqual(response.json()["email"], "citizen@example.com")
+        self.assertEqual(response.json()["display_name"], "Crox Citizen")
+
     async def test_clerk_user_updated_webhook_updates_internal_user(self) -> None:
         session_factory = self.app.state.db_session_factory
         with session_factory() as db:

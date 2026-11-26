@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import case, delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from crox.issues.models import Issue, IssueComment, IssueCommentStatus, IssueStatus
@@ -30,7 +30,15 @@ class UserRepository:
     def get_by_email(self, email: str) -> User | None:
         normalized_email = email.strip().lower()
         return self._db.scalar(
-            select(User).where(func.lower(func.trim(User.email)) == normalized_email)
+            select(User)
+            .where(func.lower(func.trim(User.email)) == normalized_email)
+            .order_by(
+                case(
+                    (func.lower(User.email) == normalized_email, 0),
+                    else_=1,
+                ),
+                User.created_at,
+            )
         )
 
     def get_by_id(self, user_id: str) -> User | None:
